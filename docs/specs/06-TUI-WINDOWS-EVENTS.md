@@ -1,83 +1,83 @@
-# 06 — Motore TUI, Finestre MDI, Syntax Highlighting ed Eventi (`aurora-tui`, `aurora-syntax`)
+# 06 — TUI Engine, MDI Windows, Syntax Highlighting, and Events (`aurora-tui`, `aurora-syntax`)
 
-Fonti: `DOC/LANGUAGE.DOX` (Windows, Video, Syntax Highlighting, Keyboard, Mouse, Menus, Appendici C–E), `DOC/USER.DOX`, `FEATURES.DOC`.
+Sources: `DOC/LANGUAGE.DOX` (Windows, Video, Syntax Highlighting, Keyboard, Mouse, Menus, Appendices C–E), `DOC/USER.DOX`, `FEATURES.DOC`.
 
 ---
 
-## 1. Schermo Virtuale e Renderer TUI (`aurora-tui`)
+## 1. Virtual Screen and TUI Renderer (`aurora-tui`)
 
-### 1.1 Architettura a celle (Cell Buffer)
-Aurora/32 nasce come editor text-mode con finestre sovrapponibili ultra-veloci. In `aurora-tui` replichiamo esattamente questo modello:
+### 1.1 Cell-Based Architecture (Cell Buffer)
+Aurora/32 was built as an ultra-fast text-mode editor with overlapping windows. In `aurora-tui`, we replicate this exact model:
 
 ```rust
 pub struct Cell {
-    pub ch: char,           // Carattere Unicode (CP437 box-drawing tradotti automaticamente)
-    pub fg: Color,          // 16 colori classici (palette Aurora) + supporto 256/RGB opzionale
+    pub ch: char,           // Unicode character (CP437 box-drawing auto-translated)
+    pub fg: Color,          // 16 classic colors (Aurora palette) + optional 256/RGB support
     pub bg: Color,
 }
 ```
 
-- **Virtual Screen**: dimensione configurabile anche **più grande del terminale fisico**, con panning (`pan`, `panto`, `getvidtop`/`bot`/`left`/`right`).
-- **Double Buffering + Diff Renderer**: `display` compone tutte le finestre visibili in z-order (dal fondo verso la cima) sul back-buffer virtuale, calcola il diff rispetto al front-buffer e invia al terminale (`crossterm`) **solo le celle cambiate** in un unico `flush` bufferizzato.
-- **`setdisplay`**: abilita/disabilita l'aggiornamento schermo per operazioni batch senza flicker.
-- **Palette colori**: mantiene la palette a 16 colori VGA/CGA di Aurora (`setpalette`, `getpalette`, attributo byte `(bg << 4) | fg`), mappata sui colori ANSI/RGB del terminale.
-- **Trait `TerminalBackend`**:
-  - `CrosstermBackend`: implementazione reale per Windows Terminal, conhost, Linux (xterm, kitty, alacritty, tmux, SSH), macOS Terminal/iTerm2.
-  - `HeadlessBackend`: implementazione in memoria per test automatici e snapshot TUI senza TTY.
+- **Virtual Screen**: configurable size even **larger than the physical terminal**, with panning (`pan`, `panto`, `getvidtop`/`bot`/`left`/`right`).
+- **Double Buffering + Diff Renderer**: `display` composites all visible windows in z-order (bottom to top) onto the virtual back-buffer, computes the diff against the front-buffer, and sends **only changed cells** to the terminal (`crossterm`) in a single buffered `flush`.
+- **`setdisplay`**: enables/disables screen updates for flicker-free batch operations.
+- **Color palette**: preserves Aurora's 16-color VGA/CGA palette (`setpalette`, `getpalette`, attribute byte `(bg << 4) | fg`), mapped to terminal ANSI/RGB colors.
+- **`TerminalBackend` trait**:
+  - `CrosstermBackend`: production implementation for Windows Terminal, conhost, Linux (xterm, kitty, alacritty, tmux, SSH), macOS Terminal/iTerm2.
+  - `HeadlessBackend`: in-memory implementation for automated TUI tests and snapshots without a TTY.
 
 ---
 
-## 2. Sistema Finestre MDI
+## 2. MDI Window System
 
-Ogni finestra (`WinId`) possiede:
-- **Geometria**: rettangolo virtuale `(x1, y1, x2, y2)`, stato hidden/visible, z-order (`getcurrwin`, `getbotwin`, `getnextwin`, `getprevwin`, `setnextwin`, `setprevwin`), relazione `parent`/`child` (per dialoghi e controlli!).
-- **Cornice (`setframe`, `setborder`, `setshadow`, `setshadow2`)**:
-  - Bordi configurabili (singolo, doppio, misto, nessuno, caratteri custom — con traduzione automatica CP437 → Unicode `┌─┐│└┘╔═╗║╚╝`).
-  - Titoli (multipli: alto/basso, sinistra/centro/destra — `settitle`, `gettitle`, `say`).
-  - Controlli sulla barra titolo (`setwinctrl`, `getwinctrl`, es. chiusura, minimize, maximize).
-  - Scrollbar verticale e orizzontale con calcolo posizione thumb (`getwinscr`).
-  - Ombreggiatura 1x o 1/2 carattere (`setshadow`, `setshadow2`).
-  - Menu bar opzionale integrata nella cornice (`menubar`, `hilitebar`).
-- **Client Area — Due modalità**:
-  1. **Buffer Window** (`setwincurs`): collegata a un `(CursId, BufId)` con viewport `(view_top, view_left)`, scrolling (`scrollrow`, `scrollcol`, `rollrow`, `rollcol`, `adjustrow`, `adjustcol`, `pageup`, `pagedown`), evidenziazione riga cursore, righe modificate, mark, fold chiusi, `eotstring`, syntax highlighting (`setsyntax`) ed evidenziazione temporanea (`hilite`).
-  2. **Video Window**: griglia libera di celle per dialoghi, menu, listbox, status bar, ASCII chart (`gotoxy`, `writestr`, `writeline`, `fillrect`, `getattr`, `getstr`, `getx`, `gety`, `gotoscreen`).
-- **Event Object**: ogni finestra è associata a un oggetto AML (`setwinobj`, `getwinobj`) che riceve gli eventi quando la finestra ha il focus o viene cliccata.
-- **Hit-testing (`getregion`)**: dato `(vx, vy)`, determina su quale finestra e quale regione (client, titolo, bordo N/S/E/W/angoli, controlli, scrollbar, menubar) si trova il puntatore del mouse.
-
----
-
-## 3. Motore Syntax Highlighting (`aurora-syntax`)
-
-Replica fedelmente il modello `syntax` + `keyword` di Aurora/32 (compatibile con tutti i 26 file in `D:\a\SYN\*.AML`):
-
-- **Template `syntax`** (associato a un oggetto AML, es. `xc`, `xaml`, `xjav`, `xhtm`, `xcs`):
-  - Opzioni (case-insensitive, numeri, hex, ecc.).
-  - Set di caratteri identificatore e simboli/operatori.
-  - Delimitatori commenti **single-line** (es. `//`, `;`, `--`, `#`, `REM`) e **multi-line** (fino a coppie start/end come `/* */`, `<!-- -->`, `{ }`, `(* *)`).
-  - Delimitatori **stringhe e caratteri** (`"`, `'`, escape `\`).
-  - Colori distinti per: testo normale, keyword (gruppi multipli!), simboli, numeri, stringhe, commenti single-line, commenti multi-line, parole dinamiche (`hiliteword`).
-- **Tabella `keyword`**: lookup O(1) via hash map case-sensitive o case-insensitive a seconda delle opzioni del template.
-- **Stato multi-linea incrementale**: ogni riga del buffer memorizza lo stato di uscita del lexer (es. `Normal`, `InBlockComment(id)`, `InString(delim)`), invalidato automaticamente quando una riga viene modificata.
+Each window (`WinId`) maintains:
+- **Geometry**: virtual rectangle `(x1, y1, x2, y2)`, hidden/visible state, z-order (`getcurrwin`, `getbotwin`, `getnextwin`, `getprevwin`, `setnextwin`, `setprevwin`), `parent`/`child` relationship (for dialogs and controls!).
+- **Frame (`setframe`, `setborder`, `setshadow`, `setshadow2`)**:
+  - Configurable borders (single, double, mixed, none, custom characters — with automatic CP437 → Unicode translation `┌─┐│└┘╔═╗║╚╝`).
+  - Titles (multiple: top/bottom, left/center/right — `settitle`, `gettitle`, `say`).
+  - Title-bar controls (`setwinctrl`, `getwinctrl`, e.g., close, minimize, maximize).
+  - Vertical and horizontal scrollbars with thumb position calculation (`getwinscr`).
+  - 1-cell or half-cell drop shadows (`setshadow`, `setshadow2`).
+  - Optional frame-integrated menu bar (`menubar`, `hilitebar`).
+- **Client Area — Two Modes**:
+  1. **Buffer Window** (`setwincurs`): bound to a `(CursId, BufId)` with viewport `(view_top, view_left)`, scrolling (`scrollrow`, `scrollcol`, `rollrow`, `rollcol`, `adjustrow`, `adjustcol`, `pageup`, `pagedown`), cursor-line highlighting, modified lines, marks, closed folds, `eotstring`, syntax highlighting (`setsyntax`), and temporary highlighting (`hilite`).
+  2. **Video Window**: freeform cell grid for dialogs, menus, listboxes, status bars, ASCII chart (`gotoxy`, `writestr`, `writeline`, `fillrect`, `getattr`, `getstr`, `getx`, `gety`, `gotoscreen`).
+- **Event Object**: each window is bound to an AML object (`setwinobj`, `getwinobj`) that receives events when the window has focus or is clicked.
+- **Hit-testing (`getregion`)**: given `(vx, vy)`, determines which window and which region (client, title, N/S/E/W borders/corners, controls, scrollbars, menubar) lies under the mouse pointer.
 
 ---
 
-## 4. Coda Eventi, Tastiera e Mouse
+## 3. Syntax Highlighting Engine (`aurora-syntax`)
 
-### 4.1 Event Loop ricorsivo (`process` / `dispatch` / `endprocess`)
-Caratteristica architetturale fondamentale di Aurora:
-- `process` avvia un ciclo che invoca `dispatch` finché non viene chiamato `endprocess`.
-- Può essere chiamato **ricorsivamente** (es. l'editor principale chiama `process`; l'apertura di un menu o di un dialog modale cambia `seteventobj` e chiama un secondo `process` annidato; alla chiusura chiama `endprocess` tornando al chiamante!).
-- La coda eventi (`queue`, `queueobject`, `queuekey`, `purgequeue`, `sizequeue`, `event?`) accoglie:
-  - Eventi tastiera (`KeyCode`)
-  - Eventi mouse (`<lbutton>`, `<lbuttonup>`, `<rbutton>`, `<rbuttonup>`, `<cbutton>`, `<cbuttonup>`, `<move>`, `<ldouble>`, `<rdouble>`, `<cdouble>`, `<ltriple>`, `<rtriple>`, `<ctriple>`, `<chord>`)
-  - Eventi timer (`settimer`, `setrepeat`, `setalarm`)
-  - Eventi utente / interni (`<paint>`, `<status>`, `<display>`, `<destroy>`, `<loading>`, `<saving>`, `<compiling>`, `<printing>`, eventi custom).
+Faithfully replicates Aurora/32's `syntax` + `keyword` model (compatible with all 26 files in `D:\a\SYN\*.AML`):
 
-### 4.2 Mapping Tastiera `crossterm` ↔ AML (Appendix C)
-- Ogni combinazione `KeyCode + KeyModifiers` viene normalizzata in un codice univoco AML mappabile bidirezionalmente con `geteventcode` / `geteventname`:
-  - Caratteri stampabili + modificatori (`<alt a>`, `<ctrl a>`, `<ctrl shift ...>`).
-  - Tasti funzione `<f1>`..`<f24>` con `alt`/`ctrl`/`shift`.
-  - Navigazione e speciali: `<enter>`, `<esc>`, `<tab>`, `<backspace>`, `<ins>`, `<del>`, `<home>`, `<end>`, `<pgup>`, `<pgdn>`, `<up>`, `<down>`, `<left>`, `<right>`, `<center>`.
+- **`syntax` template** (attached to an AML object, e.g., `xc`, `xaml`, `xjav`, `xhtm`, `xcs`):
+  - Options (case-insensitive, numbers, hex, etc.).
+  - Identifier character sets and symbols/operators.
+  - **Single-line** comment delimiters (e.g., `//`, `;`, `--`, `#`, `REM`) and **multi-line** comment delimiters (start/end pairs like `/* */`, `<!-- -->`, `{ }`, `(* *)`).
+  - **String and character** delimiters (`"`, `'`, escape `\`).
+  - Distinct colors for: normal text, keywords (multiple groups!), symbols, numbers, strings, single-line comments, multi-line comments, dynamic words (`hiliteword`).
+- **`keyword` table**: O(1) lookup via case-sensitive or case-insensitive hash map depending on template options.
+- **Incremental multi-line state**: each buffer line stores the lexer exit state (e.g., `Normal`, `InBlockComment(id)`, `InString(delim)`), automatically invalidated when a line is modified.
+
+---
+
+## 4. Event Queue, Keyboard, and Mouse
+
+### 4.1 Recursive Event Loop (`process` / `dispatch` / `endprocess`)
+A foundational architectural trait of Aurora:
+- `process` starts a loop calling `dispatch` until `endprocess` is invoked.
+- Can be called **recursively** (e.g., the main editor calls `process`; opening a menu or modal dialog switches `seteventobj` and calls a second nested `process`; closing calls `endprocess`, returning control to the caller!).
+- The event queue (`queue`, `queueobject`, `queuekey`, `purgequeue`, `sizequeue`, `event?`) handles:
+  - Keyboard events (`KeyCode`)
+  - Mouse events (`<lbutton>`, `<lbuttonup>`, `<rbutton>`, `<rbuttonup>`, `<cbutton>`, `<cbuttonup>`, `<move>`, `<ldouble>`, `<rdouble>`, `<cdouble>`, `<ltriple>`, `<rtriple>`, `<ctriple>`, `<chord>`)
+  - Timer events (`settimer`, `setrepeat`, `setalarm`)
+  - User / internal events (`<paint>`, `<status>`, `<display>`, `<destroy>`, `<loading>`, `<saving>`, `<compiling>`, `<printing>`, custom events).
+
+### 4.2 `crossterm` ↔ AML Keyboard Mapping (Appendix C)
+- Every `KeyCode + KeyModifiers` combination is normalized into a unique AML code bidirectionally mappable via `geteventcode` / `geteventname`:
+  - Printable characters + modifiers (`<alt a>`, `<ctrl a>`, `<ctrl shift ...>`).
+  - Function keys `<f1>`..`<f24>` with `alt`/`ctrl`/`shift`.
+  - Navigation and special keys: `<enter>`, `<esc>`, `<tab>`, `<backspace>`, `<ins>`, `<del>`, `<home>`, `<end>`, `<pgup>`, `<pgdn>`, `<up>`, `<down>`, `<left>`, `<right>`, `<center>`.
   - Keypad (`<grey*>`, `<grey+>`, `<grey->`, `<grey/>`, `<greyenter>`).
-- Supporto *Kitty keyboard protocol* (ove disponibile sul terminale) per distinguere combinazioni avanzate come `<shift enter>`, `<ctrl '>`, `<ctrl />`, `<ctrl tab>` anche su Linux/macOS!
-- **Mouse**: rilevamento click multipli (double/triple click via finestra temporale configurabile) e `<chord>` (pressione simultanea tasto sinistro+destro).
+- *Kitty keyboard protocol* support (where available in the terminal) to distinguish advanced combinations such as `<shift enter>`, `<ctrl '>`, `<ctrl />`, `<ctrl tab>` on Linux/macOS as well!
+- **Mouse**: multi-click detection (double/triple click via configurable time window) and `<chord>` (simultaneous left+right button press).

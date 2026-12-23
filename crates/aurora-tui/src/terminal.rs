@@ -1,3 +1,7 @@
+// Copyright (c) 2026 Matteo Baccan
+// https://github.com/matteobaccan/Aurora
+// SPDX-License-Identifier: MIT
+
 //! Driver terminale raw-mode multipiattaforma (Windows Win32 Console API + Unix termios/VT100)
 //! senza dipendenze esterne. Supporta tastiera completa, mouse click/move/wheel e resize.
 

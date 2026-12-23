@@ -1,3 +1,7 @@
+// Copyright (c) 2026 Matteo Baccan
+// https://github.com/matteobaccan/Aurora
+// SPDX-License-Identifier: MIT
+
 //! Binario principale `aurora` — editor console multipiattaforma compatibile con Aurora/32 v3.3.
 //!
 //! - Avviato senza argomenti apre il **File Manager** nella cartella corrente (stile classico Aurora).

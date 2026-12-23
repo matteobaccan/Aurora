@@ -1,3 +1,7 @@
+// Copyright (c) 2026 Matteo Baccan
+// https://github.com/matteobaccan/Aurora
+// SPDX-License-Identifier: MIT
+
 //! Parser per il dialetto Regular Expression di Aurora/32 (`DOC/REGEXP.DOX`).
 //!
 //! Precedenza esatta di Aurora (dalla più alta alla più bassa):

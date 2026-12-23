@@ -1,3 +1,7 @@
+// Copyright (c) 2026 Matteo Baccan
+// https://github.com/matteobaccan/Aurora
+// SPDX-License-Identifier: MIT
+
 //! Lexer per Aurora Macro Language (AML).
 //! Supporta sorgenti UTF-8 e legacy CP437, commenti `//` e `/* */`, interi dec/hex (`0x..` e `..h`),
 //! stringhe `'...'`/`"..."` con escape, nomi evento/tasto `<ctrl f10>`, direttive `#if`/`#exec`.

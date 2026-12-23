@@ -14,8 +14,13 @@ members = [
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
-license = "MIT OR Apache-2.0"
-authors = ["Aurora-RS Contributors"]
+license = "MIT"
+authors = ["Matteo Baccan <matteo.baccan@gmail.com>"]
+repository = "https://github.com/matteobaccan/Aurora"
+homepage = "https://github.com/matteobaccan/Aurora"
+description = "Cross-platform Rust rewrite of The Aurora Editor/32 v3.3 with AML macro engine, MDI TUI, interactive File Manager, and bit-exact VGA palette"
+keywords = ["editor", "tui", "aurora", "aml", "terminal"]
+categories = ["command-line-utilities", "text-editors"]
 
 [workspace.dependencies]
 aurora-core = { path = "crates/aurora-core" }

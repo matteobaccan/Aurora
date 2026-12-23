@@ -1,189 +1,189 @@
-# 03 — Catalogo Completo delle Funzioni Built-in (`A.EXE` → Rust)
+# 03 — Complete Catalog of Built-in Functions (`A.EXE` → Rust)
 
-Questo documento elenca **tutte le funzioni built-in** del motore Aurora/32 v3.3 (estratte da `DOC/QUICKFUN.DOX`, `DOC/FUNCTION.DOX` e verificate rispetto a `a.asm`), raggruppate per categoria e assegnate al crate Rust responsabile.
-
----
-
-## 1. Oggetti (`aurora-aml`) — 16 funzioni
-
-| Funzione | Descrizione |
-|---|---|
-| `createobject` | Crea dinamicamente un nuovo oggetto (con eventuali genitori) |
-| `destroyobject` | Distrugge un oggetto (inviando prima `<destroy>`) |
-| `destroyvar` | Rimuove una variabile pubblica di un oggetto |
-| `function?` | Verifica se esiste una funzione pubblica |
-| `getcurrobj` | Restituisce l'oggetto attualmente in esecuzione |
-| `geteventobj` | Restituisce l'oggetto evento corrente |
-| `inheritkeys` | Abilita/disabilita l'ereditarietà dei keybinding |
-| `lookup` | Legge il valore di una variabile pubblica di un oggetto |
-| `object?` | Verifica se un oggetto esiste |
-| `objtype?` | Verifica la gerarchia di ereditarietà di un oggetto |
-| `set` | Imposta il valore di una variabile pubblica di un oggetto |
-| `seteventobj` | Cambia l'oggetto evento corrente |
-| `setfunction` | Ridefinisce una funzione pubblica a runtime |
-| `setobjtype` | Cambia la lista dei genitori di un oggetto specificato |
-| `settype` | Cambia la lista dei genitori dell'oggetto corrente |
-| `variable?` | Verifica se esiste una variabile pubblica |
+This document lists **all built-in functions** of the Aurora/32 v3.3 engine (extracted from `DOC/QUICKFUN.DOX`, `DOC/FUNCTION.DOX`, and verified against `a.asm`), grouped by category and assigned to the responsible Rust crate.
 
 ---
 
-## 2. Gestione Eventi (`aurora-aml` + `aurora-tui`) — 17 funzioni
+## 1. Objects (`aurora-aml`) — 16 functions
 
-| Funzione | Descrizione |
+| Function | Description |
 |---|---|
-| `call` | Esegue un evento nell'oggetto corrente |
-| `dispatch` | Attende e smista il prossimo evento dalla coda |
-| `endprocess` | Esce da un'invocazione ricorsiva di `process` |
-| `event?` | Verifica presenza di eventi in coda (opzione `'u'` = solo user events) |
-| `getcurrobj` | Oggetto in esecuzione |
-| `geteventcount` | Conteggio eventi reali processati |
-| `geteventobj` | Oggetto evento corrente |
-| `pass` | Chiama la funzione corrente nell'oggetto genitore |
-| `passprev` | Chiama la funzione corrente nell'oggetto preempted |
-| `process` | Entra nel loop eventi (ricorsivo, usato per dialoghi/menu modali!) |
-| `purgequeue` | Svuota la coda eventi |
-| `queue` | Accoda un evento |
-| `queueobject` | Accoda un evento destinato a uno specifico oggetto |
-| `send` | Invia sincronamente un evento all'oggetto evento corrente |
-| `sendobject` | Invia sincronamente un evento a uno specifico oggetto |
-| `seteventobj` | Cambia l'oggetto evento corrente |
-| `sizequeue` | Ridimensiona la coda eventi |
+| `createobject` | Dynamically creates a new object (with optional parents) |
+| `destroyobject` | Destroys an object (sending `<destroy>` first) |
+| `destroyvar` | Removes a public variable from an object |
+| `function?` | Checks whether a public function exists |
+| `getcurrobj` | Returns the currently executing object |
+| `geteventobj` | Returns the current event object |
+| `inheritkeys` | Enables/disables keybinding inheritance |
+| `lookup` | Reads the value of an object's public variable |
+| `object?` | Checks whether an object exists |
+| `objtype?` | Checks an object's inheritance hierarchy |
+| `set` | Sets the value of an object's public variable |
+| `seteventobj` | Changes the current event object |
+| `setfunction` | Redefines a public function at runtime |
+| `setobjtype` | Changes the parent list of a specified object |
+| `settype` | Changes the parent list of the current object |
+| `variable?` | Checks whether a public variable exists |
 
-### Eventi interni generati dal motore (8)
+---
+
+## 2. Event Handling (`aurora-aml` + `aurora-tui`) — 17 functions
+
+| Function | Description |
+|---|---|
+| `call` | Executes an event in the current object |
+| `dispatch` | Waits for and dispatches the next event from the queue |
+| `endprocess` | Exits a recursive `process` invocation |
+| `event?` | Checks for queued events (option `'u'` = user events only) |
+| `getcurrobj` | Currently executing object |
+| `geteventcount` | Count of real events processed |
+| `geteventobj` | Current event object |
+| `pass` | Calls the current function in the parent object |
+| `passprev` | Calls the current function in the preempted object |
+| `process` | Enters the event loop (recursive, used for modal dialogs/menus!) |
+| `purgequeue` | Clears the event queue |
+| `queue` | Enqueues an event |
+| `queueobject` | Enqueues an event targeting a specific object |
+| `send` | Synchronously sends an event to the current event object |
+| `sendobject` | Synchronously sends an event to a specific object |
+| `seteventobj` | Changes the current event object |
+| `sizequeue` | Resizes the event queue |
+
+### Internal Events Generated by the Engine (8)
 `<compiling>`, `<destroy>`, `<display>`, `<loading>`, `<paint>`, `<printing>`, `<saving>`, `<status>`.
 
 ---
 
-## 3. Compilazione ed Esecuzione Macro (`aurora-aml`) — 8 funzioni
+## 3. Macro Compilation and Execution (`aurora-aml`) — 8 functions
 
 `compilemacro`, `eval`, `geterror`, `getcurrfile`, `loadobject`, `resident`, `runmacro`, `seterror`.
 
 ---
 
-## 4. Stringhe (`aurora-aml` + `aurora-regex`) — 20 funzioni
+## 4. Strings (`aurora-aml` + `aurora-regex`) — 20 functions
 
 `bin2hex`, `bin2int`, `char`, `char2`, `char4`, `concat`, `copystr`, `flipcase`, `hex2bin`, `icompare`, `joinstr`, `locase`, `parse`, `pos`, `poschar`, `posnot`, `splitstr`, `sub`, `thousands`, `upcase`.
 
-> Nota: `pos`, `sub`, `parse` supportano l'opzione `'x'` (RegExp Aurora), `'i'` (case-insensitive), `'r'` (ricerca inversa).
+> Note: `pos`, `sub`, and `parse` support options `'x'` (Aurora RegExp), `'i'` (case-insensitive), and `'r'` (reverse search).
 
 ---
 
-## 5. Varie e Sistema Base (`aurora-aml` + `aurora-core`) — 15 funzioni
+## 5. Miscellaneous and Base System (`aurora-aml` + `aurora-core`) — 15 functions
 
-| Funzione | Note di portabilità in Aurora-RS |
+| Function | Portability Notes in Aurora-RS |
 |---|---|
-| `arg`, `array`, `array?`, `base`, `numeric?`, `rand`, `eval` | 100% portabili in Rust |
-| `delay`, `halt`, `system` | Portabili (`std::thread::sleep`, `std::process::exit`, `std::process::Command`; opzione `'w'` per wait) |
-| `beep` | Bell terminale (`\x07`) se `speaker ON` |
-| `addr`, `machine`, `peek`, `poke` | Stub sicuri (nessun file `.AML` esistente li utilizza; ritornano errore controllato se invocati) |
+| `arg`, `array`, `array?`, `base`, `numeric?`, `rand`, `eval` | 100% portable in Rust |
+| `delay`, `halt`, `system` | Portable (`std::thread::sleep`, `std::process::exit`, `std::process::Command`; option `'w'` to wait) |
+| `beep` | Terminal bell (`\x07`) when `speaker ON` |
+| `addr`, `machine`, `peek`, `poke` | Safe stubs (no existing `.AML` file uses them; return a controlled error if invoked) |
 
 ---
 
-## 6. Buffer di Testo (`aurora-buffer`) — 44 funzioni
+## 6. Text Buffers (`aurora-buffer`) — 44 functions
 
 `actualcol`, `actualrow`, `addline`, `apparentcol`, `apparentrow`, `asciibuf`, `bufchanged?`, `buffer?`, `bufferflag`, `createbbuf`, `createbuf`, `currbuf`, `delchar`, `delline`, `destroybuf`, `findbuf`, `getbinarylen`, `getbufname`, `getbuftabs`, `getchar`, `getcurrbuf`, `getlinebeg`, `getlinelen`, `getlines`, `getlinesize`, `getloadinfo`, `getprevbuf`, `getrealtext`, `gettext`, `gotobuf`, `insabove`, `insertbuf`, `insline`, `instext`, `joinline`, `lineflag`, `loadbuf`, `ovltext`, `printbuf`, `savebuf`, `setbufname`, `setbuftabs`, `splitline`, `undosize`, `writetext`.
 
 ---
 
-## 7. Cursori (`aurora-buffer`) — 23 funzioni
+## 7. Cursors (`aurora-buffer`) — 23 functions
 
 `col`, `colorcursor`, `createcursor`, `currcursor`, `cursor?`, `destroycursor`, `down`, `getcol`, `getcurrcurs`, `getcurswin`, `getprevcurs`, `getrow`, `gotopos`, `insert?`, `lastpos`, `left`, `movepos`, `popcursor`, `pushcursor`, `right`, `row`, `setcursor`, `up`.
 
 ---
 
-## 8. Bookmark (`aurora-buffer`) — 8 funzioni
+## 8. Bookmarks (`aurora-buffer`) — 8 functions
 
 `book?`, `currbook`, `destroybook`, `getbookbuf`, `getcurrbook`, `getprevbook`, `gotobook`, `setbook`.
 
 ---
 
-## 9. Marcature / Marks (`aurora-buffer`) — 24 funzioni
+## 9. Marks (`aurora-buffer`) — 24 functions
 
 `colormark`, `copymark`, `currmark`, `destroymark`, `extendmark`, `getcurrmark`, `getmarkbot`, `getmarkbuf`, `getmarkcols`, `getmarkleft`, `getmarkright`, `getmarkrows`, `getmarktop`, `getmarktype`, `getmarkuse`, `getprevmark`, `inmark?`, `mark?`, `markchar`, `markcolumn`, `markline`, `markstream`, `stopmark`, `usemark`.
 
 ---
 
-## 10. Operazioni su Blocchi (`aurora-buffer`) — 14 funzioni
+## 10. Block Operations (`aurora-buffer`) — 14 functions
 
 `caseblock`, `copyblock`, `copyblockover`, `deleteblock`, `fillblock`, `foldblock`, `formatblock`, `justblock`, `moveblock`, `printblock`, `saveblock`, `shiftblock`, `sortblock`, `tabblock`.
 
 ---
 
-## 11. Undo / Redo (`aurora-buffer`) — 6 funzioni
+## 11. Undo / Redo (`aurora-buffer`) — 6 functions
 
 `redo`, `undo`, `undobegin`, `undocursor`, `undoend`, `undosize`.
 
 ---
 
-## 12. Ricerca e Sostituzione (`aurora-buffer` + `aurora-regex`) — 2 funzioni
+## 12. Search and Replace (`aurora-buffer` + `aurora-regex`) — 2 functions
 
-`find`, `replace` (con tutte le opzioni Aurora: `i` ignore case, `r` reverse, `g` global, `w` whole word, `x` regexp, `b` marked block, `f` skip/search folds, `a` all, `s` sub-expression, ecc.).
+`find`, `replace` (with all Aurora options: `i` ignore case, `r` reverse, `g` global, `w` whole word, `x` regexp, `b` marked block, `f` skip/search folds, `a` all, `s` sub-expression, etc.).
 
 ---
 
-## 13. Folding (`aurora-buffer`) — 8 funzioni
+## 13. Folding (`aurora-buffer`) — 8 functions
 
 `closefold`, `createfold`, `destroyfold`, `fold?`, `foldblock`, `foldoptions`, `getfold`, `openfold`.
 
 ---
 
-## 14. Timer (`aurora-tui` / runtime) — 5 funzioni
+## 14. Timers (`aurora-tui` / runtime) — 5 functions
 
 `destroytimer`, `setalarm`, `setrepeat`, `settimer`, `timer?`.
 
 ---
 
-## 15. Finestre e Video Output (`aurora-tui`) — 62 funzioni
+## 15. Windows and Video Output (`aurora-tui`) — 62 functions
 
-### Gestione finestre (53)
+### Window Management (53)
 `createwindow`, `destroywindow`, `display`, `eotstring`, `frame?`, `getborder`, `getbotwin`, `getchild`, `getcolor`, `getcoord`, `getcurrwin`, `getnextwin`, `getparent`, `getprevwin`, `getregion`, `gettitle`, `getviewbot`, `getviewcols`, `getviewleft`, `getviewright`, `getviewrows`, `getviewtop`, `getwinbuf`, `getwincount`, `getwinctrl`, `getwincurs`, `getwinobj`, `getwinscr`, `gotowindow`, `hidecursor`, `hidewindow`, `hilite`, `movewindow`, `setborder`, `setcolor`, `setframe`, `setnextwin`, `setparent`, `setprevwin`, `setshadow`, `setshadow2`, `settitle`, `setwinctrl`, `setwincurs`, `setwinobj`, `showcursor`, `showwindow`, `sizewindow`, `tilewindow`, `virtocol`, `virtorow`, `window?`, `windowflag`, `wintype?`.
 
-### Video output in finestre non-buffer (9)
+### Video Output in Non-Buffer Windows (9)
 `fillrect`, `getattr`, `getstr`, `getx`, `gety`, `gotoscreen`, `gotoxy`, `writeline`, `writestr`.
 
 ---
 
-## 16. Scrolling (`aurora-tui` + `aurora-buffer`) — 8 funzioni
+## 16. Scrolling (`aurora-tui` + `aurora-buffer`) — 8 functions
 
 `adjustcol`, `adjustrow`, `pagedown`, `pageup`, `rollcol`, `rollrow`, `scrollcol`, `scrollrow`.
 
 ---
 
-## 17. Video e Schermo Virtuale (`aurora-tui`) — 15 funzioni
+## 17. Video and Virtual Screen (`aurora-tui`) — 15 functions
 
 `getpalette`, `getvidbot`, `getvidcols`, `getvidleft`, `getvidright`, `getvidrows`, `getvidtop`, `mono?`, `pan`, `panto`, `setdisplay`, `setpalette`, `setvideo`, `showentry`, `videoborder`.
 
 ---
 
-## 18. Syntax Highlighting (`aurora-syntax`) — 3 funzioni (+ statement `keyword`)
+## 18. Syntax Highlighting (`aurora-syntax`) — 3 functions (+ `keyword` statement)
 
 `getsyntax`, `setsyntax`, `syntax`.
 
 ---
 
-## 19. File System (`aurora-buffer` / `aurora-core`) — 23 funzioni
+## 19. File System (`aurora-buffer` / `aurora-core`) — 23 functions
 
 `bootpath`, `closefile`, `copyfile`, `createdir`, `currpath`, `deletefile`, `directory?`, `file?`, `fileattr?`, `filepos`, `getbootpath`, `getcurrpath`, `getdisk`, `locatefile`, `openfile`, `qualify`, `readfile`, `renamefile`, `scanfile`, `setbootpath`, `setfileattr`, `touchfile`, `writefile`.
 
 ---
 
-## 20. Inizializzazione & Informazioni di Sistema (`aurora-core`) — 15 funzioni
+## 20. Initialization & System Information (`aurora-core`) — 15 functions
 
 - **Init (7)**: `cursorsize`, `international`, `kbdoptions`, `memoptions`, `printformat`, `speaker`, `swapfiles`.
 - **Info (8)**: `getdate`, `getenv`, `getexe`, `getfileinfo`, `getos`, `getrawtime`, `gettime`, `getversion`.
 
 ---
 
-## 21. Tastiera, Mouse, Menu, Prompt & Key Macro (`aurora-tui`) — 20 funzioni
+## 21. Keyboard, Mouse, Menus, Prompts & Key Macros (`aurora-tui`) — 20 functions
 
-- **Tastiera (11)**: `break?`, `breakoff`, `geteventcode`, `geteventname`, `getkey`, `inheritkeys`, `kbdoptions`, `keyhit?`, `queuekey`, `sendkey`, `shiftkey?`.
+- **Keyboard (11)**: `break?`, `breakoff`, `geteventcode`, `geteventname`, `getkey`, `inheritkeys`, `kbdoptions`, `keyhit?`, `queuekey`, `sendkey`, `shiftkey?`.
 - **Mouse (6)**: `button?`, `getmousex`, `getmousey`, `getregion`, `virtocol`, `virtorow`.
-- **Menu (3)**: `getmenu`, `getmenubar`, `hilitebar`.
-- **Prompt (1)**: `say`.
-- **Key Macro (1)**: `playing?`.
+- **Menus (3)**: `getmenu`, `getmenubar`, `hilitebar`.
+- **Prompts (1)**: `say`.
+- **Key Macros (1)**: `playing?`.
 
 ---
 
-## Note di implementazione
+## Implementation Notes
 
-Per ogni funzione built-in, la firma esatta, i valori di ritorno, i parametri opzionali e i flag a lettera singola (es. `'i'`, `'r'`, `'x'`, `'b'`, `'l'`, `'c'`) vanno sempre verificati contro `DOC/FUNCTION.DOX` prima della codifica, con almeno un unit test per ciascuna opzione documentata.
+For every built-in function, the exact signature, return values, optional parameters, and single-letter flags (e.g., `'i'`, `'r'`, `'x'`, `'b'`, `'l'`, `'c'`) must always be verified against `DOC/FUNCTION.DOX` before implementation, with at least one unit test per documented option.

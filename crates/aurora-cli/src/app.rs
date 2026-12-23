@@ -1,3 +1,7 @@
+// Copyright (c) 2026 Matteo Baccan
+// https://github.com/matteobaccan/Aurora
+// SPDX-License-Identifier: MIT
+
 //! Applicazione interattiva completa di Aurora-RS:
 //! - Avvia `MAIN.AML` (caricando `COLOR.AML` 74 slot, `MENU.AML` 23 menu, `KBD.AML`, `SYNTAX.AML`)
 //! - Se lanciato senza file, apre subito il **File Manager** (`WindowKind::FileManager`, verde `FMGR_*`)

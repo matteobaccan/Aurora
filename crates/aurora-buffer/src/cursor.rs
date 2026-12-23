@@ -1,3 +1,7 @@
+// Copyright (c) 2026 Matteo Baccan
+// https://github.com/matteobaccan/Aurora
+// SPDX-License-Identifier: MIT
+
 //! Cursori e Bookmark di Aurora (`createcursor`, `pushcursor`/`popcursor`, `lastpos`, `setbook`).
 
 use aurora_core::{BookId, BufId, ColorAttr, CursId, Position, WinId};

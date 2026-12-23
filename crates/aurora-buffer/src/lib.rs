@@ -1,3 +1,7 @@
+// Copyright (c) 2026 Matteo Baccan
+// https://github.com/matteobaccan/Aurora
+// SPDX-License-Identifier: MIT
+
 //! Motore multi-buffer, cursori, bookmark, marcature, blocchi, undo/redo, folding e hex mode.
 
 pub mod buffer;

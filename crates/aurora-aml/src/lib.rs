@@ -1,3 +1,7 @@
+// Copyright (c) 2026 Matteo Baccan
+// https://github.com/matteobaccan/Aurora
+// SPDX-License-Identifier: MIT
+
 //! Preprocessore, Lexer, Parser, AST, Compilatore e VM per Aurora Macro Language (AML).
 
 pub mod ast;

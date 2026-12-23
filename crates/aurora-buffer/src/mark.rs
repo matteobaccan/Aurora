@@ -1,3 +1,7 @@
+// Copyright (c) 2026 Matteo Baccan
+// https://github.com/matteobaccan/Aurora
+// SPDX-License-Identifier: MIT
+
 //! Marcature (Marks) di Aurora: `line`, `column`, `char`, `stream`.
 
 use aurora_core::{BufId, ColorAttr, MarkId, Position};

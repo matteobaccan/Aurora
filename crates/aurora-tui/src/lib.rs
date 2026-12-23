@@ -1,3 +1,7 @@
+// Copyright (c) 2026 Matteo Baccan
+// https://github.com/matteobaccan/Aurora
+// SPDX-License-Identifier: MIT
+
 //! Virtual Screen, finestre MDI sovrapponibili, bordi, ombre, scrollbar, menu/menubar,
 //! rendering buffer/hex/syntax con coerenza al 100% su `AuroraPalette` e backend terminale.
 

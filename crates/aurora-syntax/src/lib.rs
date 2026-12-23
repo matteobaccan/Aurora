@@ -1,3 +1,7 @@
+// Copyright (c) 2026 Matteo Baccan
+// https://github.com/matteobaccan/Aurora
+// SPDX-License-Identifier: MIT
+
 //! Motore di Syntax Highlighting di Aurora/32 (`syntax` + `keyword` + `hiliteword`).
 //!
 //! Compatibile con tutti i 26 file in `D:\a\SYN\*.AML`:

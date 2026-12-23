@@ -1,43 +1,43 @@
-# 01 — Architettura di Aurora-RS
+# 01 — Aurora-RS Architecture
 
-## 1. Principi progettuali
+## 1. Design Principles
 
-1. **Fedeltà architetturale ad Aurora/32**: il core Rust espone lo stesso modello concettuale di `A.EXE` (buffer, cursori, mark, bookmark, fold, finestre, oggetti AML, coda eventi) così da eseguire direttamente il vasto patrimonio `.AML` esistente.
-2. **Modularità stretta (Cargo workspace)**: ogni sottosistema è un crate indipendente, testabile senza terminale (headless) e con confini chiari.
-3. **Multipiattaforma nativa (Windows, Linux, macOS)**:
-   - Nessuna chiamata Win32 diretta nel core.
-   - Percorsi gestiti con `std::path`, con layer di normalizzazione compatibile con AML (es. separatore `/` o `\` tollerato nei path AML, `getpath`/`getname`/`getext`/`qualify` coerenti).
-   - Terminale astratto tramite `crossterm` dietro un trait `TerminalBackend` (che permette anche un `MockBackend` per test automatici della TUI!).
-4. **Modernizzazione controllata**:
-   - **Testo interno UTF-8**, con layer trasparente di decodifica/ricodifica per **CP437**, **CP850**, **Windows-1252**, **ISO-8859-1**, **UTF-16**, e **modalità binaria/hex** byte-esatta (senza corruzione di byte arbitrari).
-   - **Rimozione dei limiti del 1998**: niente limite a 32.000 colonne, niente swap file DOS (`aurora@1.swp`, lasciati come no-op compatibili per `swapfiles`/`memoptions`), niente limite stringa 64 KB o array 8.000 elementi (mantenendo comunque compatibilità semantica con i tipi a 32 bit di AML).
-   - **Gestione memoria moderna**: i file normali vivono in RAM con strutture efficienti (es. `Vec<Line>` o rope/piece-table); per file molto grandi (> soglia configurabile) supporto opzionale a memory-mapping / caricamento lazy.
+1. **Architectural fidelity to Aurora/32**: the Rust core exposes the same conceptual model as `A.EXE` (buffers, cursors, marks, bookmarks, folds, windows, AML objects, event queue) so that the extensive existing `.AML` codebase can run directly.
+2. **Strict modularity (Cargo workspace)**: each subsystem is an independent crate, testable without a terminal (headless) and with well-defined boundaries.
+3. **Native cross-platform support (Windows, Linux, macOS)**:
+   - No direct Win32 calls in the core.
+   - Paths handled via `std::path`, with an AML-compatible normalization layer (e.g., both `/` and `\` separators accepted in AML paths; consistent `getpath`/`getname`/`getext`/`qualify`).
+   - Terminal abstracted via `crossterm` behind a `TerminalBackend` trait (which also enables a `MockBackend` for automated TUI testing!).
+4. **Controlled modernization**:
+   - **UTF-8 internal text**, with a transparent decode/re-encode layer for **CP437**, **CP850**, **Windows-1252**, **ISO-8859-1**, **UTF-16**, and byte-exact **binary/hex mode** (no corruption of arbitrary bytes).
+   - **Removal of 1998 limits**: no 32,000-column limit, no DOS swap files (`aurora@1.swp`, kept as compatible no-ops for `swapfiles`/`memoptions`), no 64 KB string limit or 8,000-element array limit (while preserving semantic compatibility with AML's 32-bit types).
+   - **Modern memory management**: normal files live in RAM using efficient data structures (e.g., `Vec<Line>` or rope/piece-table); optional memory-mapping / lazy loading support for very large files (> configurable threshold).
 
 ---
 
-## 2. Struttura del Workspace Cargo (`D:\a\aurora-rs\`)
+## 2. Cargo Workspace Layout (`D:\a\aurora-rs\`)
 
 ```text
 aurora-rs/
-├── Cargo.toml                  # Workspace Cargo
+├── Cargo.toml                  # Cargo workspace
 ├── docs/
-│   └── specs/                  # Specifiche complete (00..07)
+│   └── specs/                  # Complete specifications (00..07)
 └── crates/
-    ├── aurora-core/            # Tipi condivisi: IDs (BufId, WinId, CursId, MarkId, ObjId),
-    │                           # Error, Color/Attr, Encoding, LineEnding, Config base
-    ├── aurora-regex/           # Motore RegExp dialetto Aurora (REGEXP.DOX)
-    ├── aurora-buffer/          # Multi-buffer, linee, cursori, bookmark, mark, blocchi,
+    ├── aurora-core/            # Shared types: IDs (BufId, WinId, CursId, MarkId, ObjId),
+    │                           # Error, Color/Attr, Encoding, LineEnding, base Config
+    ├── aurora-regex/           # Aurora-dialect RegExp engine (REGEXP.DOX)
+    ├── aurora-buffer/          # Multi-buffer, lines, cursors, bookmarks, marks, blocks,
     │                           # undo/redo, folding, file I/O, encoding & hex mode
-    ├── aurora-syntax/          # Motore syntax highlighting (syntax/keyword)
-    ├── aurora-aml/             # Preprocessore, Lexer, Parser, AST, Compilatore IR/Bytecode,
-    │                           # VM, sistema Oggetti/Ereditarietà, Coda Eventi, Bridge Built-in
-    ├── aurora-tui/             # Virtual Screen, Finestre MDI, Bordi, Scrollbar, Menu,
-    │                           # Renderer diff, Backend crossterm, Input tastiera/mouse
-    ├── aurora-lib/             # Ricostruzione aperta di LIB.X (in AML puro + hook Rust)
-    └── aurora-cli/             # Binario principale `aurora` (CLI, bootpath, integrazione runtime)
+    ├── aurora-syntax/          # Syntax highlighting engine (syntax/keyword)
+    ├── aurora-aml/             # Preprocessor, Lexer, Parser, AST, IR/Bytecode Compiler,
+    │                           # VM, Object/Inheritance system, Event Queue, Built-in Bridge
+    ├── aurora-tui/             # Virtual Screen, MDI Windows, Borders, Scrollbars, Menus,
+    │                           # Diff renderer, crossterm Backend, Keyboard/Mouse input
+    ├── aurora-lib/             # Open reconstruction of LIB.X (pure AML + Rust hooks)
+    └── aurora-cli/             # Main `aurora` binary (CLI, bootpath, runtime integration)
 ```
 
-### Grafo delle dipendenze tra crate
+### Crate Dependency Graph
 
 ```mermaid
 flowchart TD
@@ -59,60 +59,60 @@ flowchart TD
     RE --> CORE
 ```
 
-> Nota: per evitare dipendenze circolari e mantenere `aurora-aml` testabile in headless, `aurora-aml` comunicherà con Buffer, TUI, FS e OS tramite trait (`HostEnvironment` / `EditorHost`), implementati concretamente dall'orchestratore in `aurora-cli` (o da mock nei test unitari).
+> Note: to avoid circular dependencies and keep `aurora-aml` headless-testable, `aurora-aml` communicates with Buffer, TUI, FS, and OS through traits (`HostEnvironment` / `EditorHost`), concretely implemented by the orchestrator in `aurora-cli` (or by mocks in unit tests).
 
 ---
 
-## 3. Modello di esecuzione (Runtime)
+## 3. Execution Model (Runtime)
 
-In Aurora/32 originale:
-1. `A.EXE` inizializza console e memoria.
-2. Carica il file bytecode `ac.x` (o quello indicato da `-x`).
-3. Esegue il top-level (che crea gli oggetti `prf`, `a`, `mon`, `win`, `edit`, `fmgr`, registra menu, tasti, mouse, sintassi).
-4. Entra nel loop eventi (`dispatch` / `process`).
+In the original Aurora/32:
+1. `A.EXE` initializes console and memory.
+2. Loads the bytecode file `ac.x` (or the file specified via `-x`).
+3. Executes the top-level code (which creates the `prf`, `a`, `mon`, `win`, `edit`, `fmgr` objects and registers menus, keys, mouse handlers, and syntax definitions).
+4. Enters the event loop (`dispatch` / `process`).
 
 In **Aurora-RS**:
-- **Modalità primaria (AML diretto + cache bytecode opzionale)**:
-  - All'avvio cerca `main.aml` nel `bootpath` (o il file passato con `-x`), lo preprocessa/parsa/compila in memoria (in pochi millisecondi in Rust!) e lo esegue nella VM.
-  - `compilemacro` può salvare un bytecode proprio di Aurora-RS (es. `.ax` o `.x` con header proprio) per avvii istantanei e segnalazione puntuale degli errori di compilazione (`geterror`), esattamente come `<shift f10>` / *Recompile the Editor*.
+- **Primary mode (direct AML + optional bytecode cache)**:
+  - On startup, locates `main.aml` in `bootpath` (or the file passed via `-x`), preprocesses/parses/compiles it in memory (taking only milliseconds in Rust!), and executes it in the VM.
+  - `compilemacro` can save Aurora-RS's own bytecode format (e.g., `.ax` or `.x` with its own header) for instant startups and accurate compile-error reporting (`geterror`), matching `<shift f10>` / *Recompile the Editor*.
 - **`include amlfile "lib"`**:
-  - In `MAIN.AML` la riga `include amlfile "lib"` caricava `LIB.X` (compilato chiuso).
-  - In Aurora-RS, quando `include` risolve `"lib"`, carica la nostra implementazione open-source (`lib.aml` embedded nel binario o su disco in `aurora-lib`), che definisce gli stessi oggetti (`a`, `mon`, `win`, `prompt`, `edit_fmgr`, `popup`, `fmgr`, `edit`) e tutte le ~114 funzioni di libreria!
+  - In `MAIN.AML`, the line `include amlfile "lib"` loaded `LIB.X` (closed compiled binary).
+  - In Aurora-RS, when `include` resolves `"lib"`, it loads our open-source implementation (`lib.aml` embedded in the binary or on disk in `aurora-lib`), defining the same objects (`a`, `mon`, `win`, `prompt`, `edit_fmgr`, `popup`, `fmgr`, `edit`) and all ~114 library functions!
 
 ---
 
-## 4. Strategia Encoding e Caratteri (UTF-8 + Legacy)
+## 4. Encoding and Character Strategy (UTF-8 + Legacy)
 
-| Aspetto | Comportamento in Aurora-RS |
+| Aspect | Behavior in Aurora-RS |
 |---|---|
-| **Rappresentazione interna righe** | `LineContent`: `Utf8(String)` per file testuali, `Raw(Vec<u8>)` per modalità binaria/hex o file con byte non-UTF-8 preservati lossless. |
-| **Auto-detection al caricamento** | 1) Se richiesto modo binario (`createbbuf` / opzione `'b'`), carica come `Raw` a lunghezza fissa (`binarylen`). 2) Altrimenti prova UTF-8 (con o senza BOM). 3) Se non valido UTF-8, fallback a encoding configurato (default **CP437** / **Windows-1252**). |
-| **File `.AML` / `.DOX` legacy** | I file storici di Aurora (`CONFIG.AML`, `TRAN.AML`, `DOC/*.DOX`) contengono caratteri OEM CP437 (box-drawing `─`, `═`, accenti OEM `Š`/`—`/`•` in `TRAN.AML`, marker `0xFF` nei `.DOX`). Il loader AML supporta sia UTF-8 che CP437 in modo trasparente. |
-| **Box-drawing TUI** | I caratteri CP437 dei bordi (`0xB3`..`0xDF`, ombre `0xB0`..`0xB2`) vengono mappati automaticamente ai corrispondenti glifi Unicode (`│`, `─`, `┌`, `┐`, `└`, `┘`, `╔`, `═`, `░`, `▒`, ecc.) in fase di rendering TUI, garantendo grafica perfetta su qualunque terminale moderno! |
-| **Colonne e coordinate AML** | In AML righe e colonne sono **1-based** (`1..=N`). Le funzioni `actualcol`/`apparentcol` gestiscono l'espansione dei tab e la larghezza display Unicode (`unicode-width`). |
+| **Internal line representation** | `LineContent`: `Utf8(String)` for text files, `Raw(Vec<u8>)` for binary/hex mode or files with non-UTF-8 bytes preserved losslessly. |
+| **Auto-detection on load** | 1) If binary mode is requested (`createbbuf` / option `'b'`), loads as `Raw` with fixed record length (`binarylen`). 2) Otherwise attempts UTF-8 (with or without BOM). 3) If invalid UTF-8, falls back to the configured encoding (default **CP437** / **Windows-1252**). |
+| **Legacy `.AML` / `.DOX` files** | Legacy Aurora files (`CONFIG.AML`, `TRAN.AML`, `DOC/*.DOX`) contain OEM CP437 characters (box-drawing `─`, `═`, OEM accents `Š`/`—`/`•` in `TRAN.AML`, `0xFF` markers in `.DOX`). The AML loader transparently supports both UTF-8 and CP437. |
+| **TUI box-drawing** | CP437 border characters (`0xB3`..`0xDF`, shading `0xB0`..`0xB2`) are automatically mapped to the corresponding Unicode glyphs (`│`, `─`, `┌`, `┐`, `└`, `┘`, `╔`, `═`, `░`, `▒`, etc.) during TUI rendering, ensuring crisp graphics on any modern terminal! |
+| **AML columns and coordinates** | In AML, rows and columns are **1-based** (`1..=N`). `actualcol`/`apparentcol` handle tab expansion and Unicode display width (`unicode-width`). |
 
 ---
 
-## 5. Compatibilità Cross-Platform (`library` e OS)
+## 5. Cross-Platform Compatibility (`library` and OS)
 
-Dall'analisi dei 148 file `.AML` esistenti:
-- Non esistono chiamate a `machine`, `peek`, `poke` o `addr`.
-- Le uniche dichiarazioni `library` in `EXT.AML` sono:
-  - `kernel32.dll :: SetConsoleTitleA` → shimmata via `crossterm::terminal::SetTitle` (funziona su Windows, Linux, macOS).
-  - `shell32.dll :: ShellExecuteA` → shimmata via apertura file/URL di sistema (`cmd /c start`, `xdg-open`, `open`).
-- `getos` restituirà una stringa coerente (configurabile o `"Linux"` / `"macOS"` / `"Win32Console"`), mentre lo statement `library` sarà pienamente supportato a livello di sintassi con un registro di shim portabili per le API comuni e caricamento FFI opzionale (`libloading`) quando richiesto.
+From analyzing the 148 existing `.AML` files:
+- There are no calls to `machine`, `peek`, `poke`, or `addr`.
+- The only `library` declarations in `EXT.AML` are:
+  - `kernel32.dll :: SetConsoleTitleA` → shimmed via `crossterm::terminal::SetTitle` (works on Windows, Linux, macOS).
+  - `shell32.dll :: ShellExecuteA` → shimmed via system file/URL launcher (`cmd /c start`, `xdg-open`, `open`).
+- `getos` returns a consistent string (configurable or `"Linux"` / `"macOS"` / `"Win32Console"`), while the `library` statement is fully supported at the syntax level with a registry of portable shims for common APIs and optional FFI loading (`libloading`) when needed.
 
 ---
 
-## 6. Dipendenze Rust previste (minimali e solide)
+## 6. Planned Rust Dependencies (Minimal and Solid)
 
-| Crate esterno | Utilizzo |
+| External Crate | Usage |
 |---|---|
-| `crossterm` | Terminale multipiattaforma (raw mode, alternate screen, colori, tastiera, mouse, resize, titolo) |
-| `unicode-width` | Larghezza visuale corretta dei caratteri Unicode nelle celle TUI |
-| `encoding_rs` + tabella CP437 | Conversione UTF-8 ↔ Windows-1252 / ISO-8859 / UTF-16 / CP437 |
-| `arboard` *(opzionale, feature flag)* | Clipboard di sistema su Windows, Linux (X11/Wayland), macOS |
-| `chrono` (o `time`) | Date/ore locali, formattazione internazionale, timer/allarmi |
-| `thiserror` | Definizione pulita degli errori interni |
+| `crossterm` | Cross-platform terminal (raw mode, alternate screen, colors, keyboard, mouse, resize, window title) |
+| `unicode-width` | Accurate visual width of Unicode characters in TUI cells |
+| `encoding_rs` + CP437 table | UTF-8 ↔ Windows-1252 / ISO-8859 / UTF-16 / CP437 conversion |
+| `arboard` *(optional, feature flag)* | System clipboard on Windows, Linux (X11/Wayland), macOS |
+| `chrono` (or `time`) | Local dates/times, international formatting, timers/alarms |
+| `thiserror` | Clean internal error definitions |
 
-Il core (`aurora-core`, `aurora-regex`, `aurora-buffer`, `aurora-syntax`, `aurora-aml`) avrà **pochissime o zero dipendenze esterne**, garantendo tempi di compilazione rapidissimi e massima portabilità.
+The core crates (`aurora-core`, `aurora-regex`, `aurora-buffer`, `aurora-syntax`, `aurora-aml`) will have **very few or zero external dependencies**, ensuring fast compile times and maximum portability.

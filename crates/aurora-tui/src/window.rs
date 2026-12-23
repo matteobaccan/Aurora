@@ -1,3 +1,7 @@
+// Copyright (c) 2026 Matteo Baccan
+// https://github.com/matteobaccan/Aurora
+// SPDX-License-Identifier: MIT
+
 //! Sistema Finestre MDI di Aurora/32: z-order, bordi, ombre, titoli, scrollbar,
 //! buffer windows (con syntax highlighting, mark, fold, hex) e video windows.
 

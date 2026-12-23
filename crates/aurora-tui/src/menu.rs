@@ -1,3 +1,7 @@
+// Copyright (c) 2026 Matteo Baccan
+// https://github.com/matteobaccan/Aurora
+// SPDX-License-Identifier: MIT
+
 //! Motore Menu, MenuBar, ToolBar e Pulldown Menu 100% fedele a `MENU.AML` e `COLOR.AML`.
 //!
 //! Supporta:

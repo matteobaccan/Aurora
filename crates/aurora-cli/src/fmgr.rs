@@ -1,3 +1,7 @@
+// Copyright (c) 2026 Matteo Baccan
+// https://github.com/matteobaccan/Aurora
+// SPDX-License-Identifier: MIT
+
 //! File Manager interattivo in stile Aurora/32 (`fmgr`).
 //!
 //! Legge una directory reale, ordina cartelle e file (per nome, estensione o dimensione),

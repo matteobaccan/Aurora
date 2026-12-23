@@ -1,3 +1,7 @@
+// Copyright (c) 2026 Matteo Baccan
+// https://github.com/matteobaccan/Aurora
+// SPDX-License-Identifier: MIT
+
 //! Singolo Buffer di testo Aurora con editing, undo/redo, folding, blocchi, ricerca e file I/O.
 
 use crate::line::Line;

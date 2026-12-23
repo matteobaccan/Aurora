@@ -1,3 +1,7 @@
+// Copyright (c) 2026 Matteo Baccan
+// https://github.com/matteobaccan/Aurora
+// SPDX-License-Identifier: MIT
+
 //! Motore Regular Expression per il dialetto di Aurora/32 (`DOC/REGEXP.DOX`).
 //!
 //! Caratteristiche fedeli ad Aurora/32:

@@ -1,3 +1,7 @@
+// Copyright (c) 2026 Matteo Baccan
+// https://github.com/matteobaccan/Aurora
+// SPDX-License-Identifier: MIT
+
 //! Struttura di una riga di buffer con flag di modifica, stato fold e conversione colonne/tab.
 
 /// Flag associati a una singola riga di testo (`lineflag` in AML).

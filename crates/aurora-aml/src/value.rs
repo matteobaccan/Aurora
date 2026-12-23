@@ -1,3 +1,7 @@
+// Copyright (c) 2026 Matteo Baccan
+// https://github.com/matteobaccan/Aurora
+// SPDX-License-Identifier: MIT
+
 //! Valori dinamici di AML (`Null`, `Int(i32)`, `Str(String)`, `Array`) con conversioni fedeli ad Aurora/32.
 
 use std::fmt;

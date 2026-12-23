@@ -1,3 +1,7 @@
+// Copyright (c) 2026 Matteo Baccan
+// https://github.com/matteobaccan/Aurora
+// SPDX-License-Identifier: MIT
+
 //! Tipi fondamentali condivisi tra tutti i sottosistemi di Aurora-RS.
 
 pub mod palette;

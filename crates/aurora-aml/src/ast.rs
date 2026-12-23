@@ -1,3 +1,7 @@
+// Copyright (c) 2026 Matteo Baccan
+// https://github.com/matteobaccan/Aurora
+// SPDX-License-Identifier: MIT
+
 //! Abstract Syntax Tree (AST) completo di Aurora Macro Language (AML).
 
 use crate::token::Span;

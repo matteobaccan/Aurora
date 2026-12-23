@@ -1,3 +1,7 @@
+// Copyright (c) 2026 Matteo Baccan
+// https://github.com/matteobaccan/Aurora
+// SPDX-License-Identifier: MIT
+
 //! Virtual Screen double-buffered con diff cella-per-cella e palette VGA a 16 colori.
 
 use aurora_core::{ColorAttr, cp437_to_char};

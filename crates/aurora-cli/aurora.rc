@@ -1,0 +1,32 @@
+// Copyright (c) 2026 Matteo Baccan
+// https://github.com/matteobaccan/Aurora
+// SPDX-License-Identifier: MIT
+
+1 ICON "../../assets/aurora.ico"
+
+1 VERSIONINFO
+FILEVERSION     0,1,0,0
+PRODUCTVERSION  0,1,0,0
+FILEOS          0x40004L
+FILETYPE        0x1L
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "CompanyName",      "Matteo Baccan"
+            VALUE "FileDescription",  "Aurora-RS - Cross-platform Rust rewrite of The Aurora Editor/32"
+            VALUE "FileVersion",      "0.1.0.0"
+            VALUE "InternalName",     "aurora"
+            VALUE "LegalCopyright",   "Copyright (c) 2026 Matteo Baccan (MIT License)"
+            VALUE "OriginalFilename", "aurora.exe"
+            VALUE "ProductName",      "Aurora-RS"
+            VALUE "ProductVersion",   "0.1.0"
+            VALUE "Comments",         "https://github.com/matteobaccan/Aurora"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0409, 1200
+    END
+END

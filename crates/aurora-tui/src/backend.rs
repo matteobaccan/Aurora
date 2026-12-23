@@ -1,3 +1,7 @@
+// Copyright (c) 2026 Matteo Baccan
+// https://github.com/matteobaccan/Aurora
+// SPDX-License-Identifier: MIT
+
 //! Backend terminale multipiattaforma (ANSI/VT100 + `HeadlessBackend` per test) e mapping eventi AML.
 
 use crate::screen::CellDiff;

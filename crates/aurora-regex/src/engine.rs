@@ -1,3 +1,7 @@
+// Copyright (c) 2026 Matteo Baccan
+// https://github.com/matteobaccan/Aurora
+// SPDX-License-Identifier: MIT
+
 //! Motore di esecuzione bytecode (NFA a backtracking controllato) per Aurora RegExp.
 
 use crate::parser::{CharClass, Expr, QuantKind};

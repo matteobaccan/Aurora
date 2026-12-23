@@ -1,90 +1,90 @@
-# 04 — Specifica di Ricostruzione di `LIB.X` (`aurora-lib`)
+# 04 — `LIB.X` Reconstruction Specification (`aurora-lib`)
 
-## 1. Perché `LIB.X` è critico
+## 1. Why `LIB.X` Is Critical
 
-Nella distribuzione originale di Aurora/32, [MAIN.AML](file:///D:/a/MAIN.AML) esegue:
+In the original Aurora/32 distribution, [MAIN.AML](file:///D:/a/MAIN.AML) executes:
 ```aml
 include amlfile "lib"
 ```
-che carica il file compilato `LIB.X` (31.574 byte), **l'unico modulo AML distribuito senza il corrispondente sorgente `LIB.AML`**.
+which loads the compiled file `LIB.X` (31,574 bytes) — **the only AML module distributed without its corresponding `LIB.AML` source**.
 
-Fortunatamente:
-1. **Tutte le ~114 funzioni di libreria e i 15 hook `on*`** sono documentati in dettaglio in `DOC/FUNCTION.DOX` e `DOC/LANGUAGE.DOX`.
-2. **La gerarchia completa degli oggetti di `LIB.X`** è documentata in `DOC/LANGUAGE.DOX` (Appendix B).
-3. I file `EXT.AML`, `KBD.AML`, `MENU.AML`, `MOUSE.AML`, `CFG/*.AML` e `MACRO/*.AML` mostrano esattamente come chiamano ed estendono ogni oggetto e funzione di `LIB.X`.
-4. Possiamo scrivere la nostra `lib.aml` open-source (in `crates/aurora-lib/aml/lib.aml`, incorporata nel binario tramite `include_str!` e sovrascrivibile su disco), mantenendo l'architettura identica ad Aurora/32!
+Fortunately:
+1. **All ~114 library functions and 15 `on*` hooks** are thoroughly documented in `DOC/FUNCTION.DOX` and `DOC/LANGUAGE.DOX`.
+2. **The complete object hierarchy of `LIB.X`** is documented in `DOC/LANGUAGE.DOX` (Appendix B).
+3. `EXT.AML`, `KBD.AML`, `MENU.AML`, `MOUSE.AML`, `CFG/*.AML`, and `MACRO/*.AML` show exactly how every object and function in `LIB.X` is called and extended.
+4. We can author our own open-source `lib.aml` (in `crates/aurora-lib/aml/lib.aml`, embedded in the binary via `include_str!` and overridable on disk), preserving an architecture identical to Aurora/32!
 
 ---
 
-## 2. Gerarchia degli Oggetti di Libreria (Appendix B)
+## 2. Library Object Hierarchy (Appendix B)
 
 ```text
 prf
- └── a                     // oggetto radice di tutte le finestre/estensioni
-      ├── mon              // monitor / base eventi globali
-      └── win (a mon)      // finestre spostabili e ridimensionabili
-           ├── prompt      // campi di input / prompt / controlli edit
-           ├── edit_fmgr (a win) // comune a finestre edit e file manager
+ └── a                     // root object for all windows/extensions
+      ├── mon              // monitor / global event base
+      └── win (a mon)      // movable and resizable windows
+           ├── prompt      // input fields / prompts / edit controls
+           ├── edit_fmgr (a win) // shared by edit windows and file manager
            │    ├── fmgr (a edit_fmgr)         // File Manager
-           │    └── edit (a prompt edit_fmgr)  // Finestre di editing testo
-           └── popup       // menu a tendina, popup e liste
+           │    └── edit (a prompt edit_fmgr)  // Text editing windows
+           └── popup       // pull-down menus, popups, and lists
 ```
 
-Dipendenze tipiche da `EXT.AML`, `KBD.AML`, `MENU.AML`, `MOUSE.AML`:
-- `KBD.AML` definisce tasti sugli oggetti `a`, `mon`, `win`, `prompt`, `edit_fmgr`, `edit`, `fmgr`, `popup`, `dialog`.
-- `MENU.AML` definisce menu e menubar sugli oggetti `edit`, `fmgr`, `prompt`.
-- `MOUSE.AML` definisce gestori mouse su `mon`, `win`, `edit_fmgr`, `edit`, `fmgr`, `prompt`, `popup`.
-- `EXT.AML` usa `pass` per estendere funzioni definite in `LIB.X` (es. `close`, `open`, `save`, `onopen`, `onclose`).
+Typical dependencies from `EXT.AML`, `KBD.AML`, `MENU.AML`, `MOUSE.AML`:
+- `KBD.AML` defines keybindings on objects `a`, `mon`, `win`, `prompt`, `edit_fmgr`, `edit`, `fmgr`, `popup`, `dialog`.
+- `MENU.AML` defines menus and menubars on objects `edit`, `fmgr`, `prompt`.
+- `MOUSE.AML` defines mouse handlers on `mon`, `win`, `edit_fmgr`, `edit`, `fmgr`, `prompt`, `popup`.
+- `EXT.AML` uses `pass` to extend functions defined in `LIB.X` (e.g., `close`, `open`, `save`, `onopen`, `onclose`).
 
 ---
 
-## 3. Inventario completo delle ~114 funzioni di `LIB.X` da ricostruire
+## 3. Complete Inventory of the ~114 `LIB.X` Functions to Reconstruct
 
-### 3.1 Gestione Finestre (22)
+### 3.1 Window Management (22)
 `cascade`, `copywin`, `currwin`, `deletewin`, `getsettings`, `max?`, `maximize`, `min?`, `minimize`, `nextwindow`, `pankey`, `prevwindow`, `restore`, `setdraw`, `setting`, `setting?`, `sizekey`, `sizewin`, `splitwin`, `tile`, `toolbar`, `winlist`.
 
 ### 3.2 Video & Mouse (2)
 `videomode`, `trackmouse`.
 
-### 3.3 Menu e Menubar (5)
+### 3.3 Menus and Menubars (5)
 `gotobar`, `gotobar2`, `gotomenu`, `popup`, `submenu`.
 
-### 3.4 Desktop e Persistenza (8)
+### 3.4 Desktop and Persistence (8)
 `begdesk`, `currdesk`, `enddesk`, `opendesk`, `openhistory`, `restoredesk`, `savedesk`, `savehistory`.
 
-### 3.5 Prompt e Dialog Box (19)
-- **Prompt/Box pronti (9)**: `about`, `askbox`, `askbox1`, `askline`, `msgbox`, `okbox`, `pickfile`, `shortbox`, `yncbox`.
-- **Costruttore Dialoghi custom (10)**: `button`, `dialog`, `field`, `getdialog`, `groupbox`, `listbox`, `setgroupbox`, `showdialog`, `whenenter`, `whenselect`.
-  *(Critici: tutte le finestre di configurazione in `CFG/*.AML` e `finddlg`/`repldlg` in `EXT.AML` costruiscono la loro UI con questi 10 mattoni!)*
+### 3.5 Prompts and Dialog Boxes (19)
+- **Ready-made prompts/boxes (9)**: `about`, `askbox`, `askbox1`, `askline`, `msgbox`, `okbox`, `pickfile`, `shortbox`, `yncbox`.
+- **Custom dialog builder (10)**: `button`, `dialog`, `field`, `getdialog`, `groupbox`, `listbox`, `setgroupbox`, `showdialog`, `whenenter`, `whenselect`.
+  *(Critical: all configuration dialogs in `CFG/*.AML` as well as `finddlg`/`repldlg` in `EXT.AML` build their UI out of these 10 building blocks!)*
 
-### 3.6 Cronologia Prompt / History (9)
+### 3.6 Prompt History (9)
 `addhistory`, `askhistory`, `gethistname`, `gethiststr`, `nexthist`, `openhistory`, `pophistory`, `prevhist`, `savehistory`.
 
-### 3.7 Editing Primario (10)
+### 3.7 Primary Editing (10)
 `close`, `filelist`, `nextfile`, `open`, `openbuf`, `opennew`, `prevfile`, `reopen`, `save`, `setname`.
 
-### 3.8 Ricerca e Navigazione (3)
+### 3.8 Search and Navigation (3)
 `gotoerror`, `gotomatch`, `search`.
 
 ### 3.9 Key Macros (6)
-`assignkey`, `erasekey`, `openkey`, `playkey`, `savekey`, `setting` (modalità record).
+`assignkey`, `erasekey`, `openkey`, `playkey`, `savekey`, `setting` (record mode).
 
 ### 3.10 File Manager (11) + FS (1)
 `dir?`, `fbreak`, `fcommand`, `fgetfile`, `fgetopt`, `fgetsort`, `fmark`, `fmark?`, `fsort`, `fstatus`, `fup`, `fupdate`.
 
-### 3.11 Clipboard Windows in `LIB.X`
-Dall'ispezione dell'header di `LIB.X` è emerso il riferimento a `user32.dll` (usato probabilmente per integrazione clipboard/finestra Windows). In `aurora-lib`, la clipboard di sistema (`_ClipName` / clipboard Win32) sarà implementata tramite primitive cross-platform del motore Rust (crate `arboard` / OSC 52 fallback), funzionando nativamente su Windows, Linux e macOS senza `user32.dll`.
+### 3.11 Windows Clipboard in `LIB.X`
+Inspecting the `LIB.X` header revealed a reference to `user32.dll` (likely used for Windows clipboard/window integration). In `aurora-lib`, system clipboard support (`_ClipName` / Win32 clipboard) will be implemented through cross-platform Rust engine primitives (`arboard` crate / OSC 52 fallback), working natively on Windows, Linux, and macOS without `user32.dll`.
 
-### 3.12 Event Hook `on*` (15)
+### 3.12 `on*` Event Hooks (15)
 `onalarm`, `onclose`, `onclosedlg`, `oncomment`, `ondesk`, `ondialog`, `onentry`, `onexit`, `onfocus`, `onfound`, `onhotkey`, `onkillfocus`, `onname`, `onopen`, `onsyntax`.
 
 ---
 
-## 4. Strategia incrementale per Milestone M7
+## 4. Incremental Strategy for Milestone M7
 
-Per evitare un blocco monolitico, `lib.aml` verrà costruita in 5 micro-fasi verificabili:
-1. **Scheletro oggetti & ciclo di vita**: `prf`, `a`, `mon`, `win`, `edit_fmgr`, `edit`, `fmgr`, `prompt`, `popup`, `onentry`/`onexit`, `opennew`/`open`/`save`/`close`.
-2. **Finestre & Menu**: `currwin`, `nextwindow`, `prevwindow`, `maximize`/`minimize`/`restore`, `tile`/`cascade`/`splitwin`, `gotobar`/`gotomenu`/`popup`/`submenu`.
-3. **Prompt, History & Dialoghi**: `askline`/`askbox`/`askbox1`, `msgbox`/`okbox`/`yncbox`, `addhistory`/`pophistory`, framework `dialog`/`field`/`button`/`groupbox`/`listbox`/`getdialog`.
-4. **Ricerca, Filelist, Key Macros & Desktop**: `search`, `gotomatch`, `gotoerror`, `filelist`, `winlist`, `playkey`/`assignkey`, `savedesk`/`opendesk`.
+To avoid a monolithic implementation, `lib.aml` will be built in 5 verifiable micro-phases:
+1. **Object skeleton & lifecycle**: `prf`, `a`, `mon`, `win`, `edit_fmgr`, `edit`, `fmgr`, `prompt`, `popup`, `onentry`/`onexit`, `opennew`/`open`/`save`/`close`.
+2. **Windows & Menus**: `currwin`, `nextwindow`, `prevwindow`, `maximize`/`minimize`/`restore`, `tile`/`cascade`/`splitwin`, `gotobar`/`gotomenu`/`popup`/`submenu`.
+3. **Prompts, History & Dialogs**: `askline`/`askbox`/`askbox1`, `msgbox`/`okbox`/`yncbox`, `addhistory`/`pophistory`, `dialog`/`field`/`button`/`groupbox`/`listbox`/`getdialog` framework.
+4. **Search, Filelist, Key Macros & Desktop**: `search`, `gotomatch`, `gotoerror`, `filelist`, `winlist`, `playkey`/`assignkey`, `savedesk`/`opendesk`.
 5. **File Manager**: `fmgr`, `fmark`, `fcommand`, `fsort`, `fup`, `fupdate`, `fgetfile`, `pickfile`.

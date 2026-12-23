@@ -1,3 +1,7 @@
+// Copyright (c) 2026 Matteo Baccan
+// https://github.com/matteobaccan/Aurora
+// SPDX-License-Identifier: MIT
+
 //! Runtime e Macchina Virtuale per Aurora Macro Language (AML).
 //!
 //! Implementa:

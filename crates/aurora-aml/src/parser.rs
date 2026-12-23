@@ -1,3 +1,7 @@
+// Copyright (c) 2026 Matteo Baccan
+// https://github.com/matteobaccan/Aurora
+// SPDX-License-Identifier: MIT
+
 //! Parser completo per Aurora Macro Language (AML).
 //!
 //! Gestisce le peculiarità sintattiche di AML:

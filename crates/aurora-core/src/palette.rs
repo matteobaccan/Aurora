@@ -1,3 +1,7 @@
+// Copyright (c) 2026 Matteo Baccan
+// https://github.com/matteobaccan/Aurora
+// SPDX-License-Identifier: MIT
+
 //! Palette ufficiale di Aurora/32 (74 slot 1-based come definiti in `COLOR.AML` e `PALETTE/*.AML`)
 //! e tabella colori RGB VGA classica a 16 colori per coerenza visiva al 100% su qualsiasi terminale.
 

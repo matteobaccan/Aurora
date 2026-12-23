@@ -1,3 +1,7 @@
+// Copyright (c) 2026 Matteo Baccan
+// https://github.com/matteobaccan/Aurora
+// SPDX-License-Identifier: MIT
+
 //! Ricostruzione open-source di `LIB.X` (gerarchia oggetti `a`/`mon`/`win`/`edit`/`fmgr`/`prompt`/`popup`
 //! e tutte le ~114 funzioni di libreria documentate in `docs/specs/04-LIBX-RECONSTRUCTION.md`).
 //!

@@ -1,3 +1,7 @@
+// Copyright (c) 2026 Matteo Baccan
+// https://github.com/matteobaccan/Aurora
+// SPDX-License-Identifier: MIT
+
 //! Stack Undo/Redo multi-livello con grouping programmabile (`undobegin`/`undoend`/`undocursor`).
 
 use aurora_core::Position;
