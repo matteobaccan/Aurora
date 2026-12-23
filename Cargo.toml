@@ -1,0 +1,27 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/aurora-core",
+    "crates/aurora-regex",
+    "crates/aurora-buffer",
+    "crates/aurora-syntax",
+    "crates/aurora-aml",
+    "crates/aurora-tui",
+    "crates/aurora-lib",
+    "crates/aurora-cli",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+authors = ["Aurora-RS Contributors"]
+
+[workspace.dependencies]
+aurora-core = { path = "crates/aurora-core" }
+aurora-regex = { path = "crates/aurora-regex" }
+aurora-buffer = { path = "crates/aurora-buffer" }
+aurora-syntax = { path = "crates/aurora-syntax" }
+aurora-aml = { path = "crates/aurora-aml" }
+aurora-tui = { path = "crates/aurora-tui" }
+aurora-lib = { path = "crates/aurora-lib" }

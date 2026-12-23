@@ -1,0 +1,6 @@
+[package]
+name = "aurora-core"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]

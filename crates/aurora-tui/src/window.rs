@@ -1,0 +1,812 @@
+//! Sistema Finestre MDI di Aurora/32: z-order, bordi, ombre, titoli, scrollbar,
+//! buffer windows (con syntax highlighting, mark, fold, hex) e video windows.
+
+use crate::menu::{ActiveMenuState, MenuColors, UiMenu, render_menubar, render_pulldown};
+use crate::screen::{Cell, VirtualScreen};
+use aurora_buffer::{Buffer, BufferManager, Mark};
+use aurora_core::{AuroraPalette, BufId, ColorAttr, CursId, Position, WinId, palette_slot};
+use aurora_syntax::{LineLexState, SyntaxDef};
+use std::collections::HashMap;
+
+/// Tipo di finestra MDI per l'applicazione 100% fedele degli slot di `AuroraPalette` (`COLOR.AML`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum WindowKind {
+    #[default]
+    Edit,
+    FileManager,
+    Prompt,
+    Dialog,
+}
+
+/// Stile dei bordi di una finestra MDI (`setborder`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BorderStyle {
+    pub tl: char,
+    pub tr: char,
+    pub bl: char,
+    pub br: char,
+    pub top: char,
+    pub bot: char,
+    pub left: char,
+    pub right: char,
+}
+
+impl BorderStyle {
+    pub const SINGLE: Self = Self {
+        tl: '┌',
+        tr: '┐',
+        bl: '└',
+        br: '┘',
+        top: '─',
+        bot: '─',
+        left: '│',
+        right: '│',
+    };
+
+    pub const DOUBLE: Self = Self {
+        tl: '╔',
+        tr: '╗',
+        bl: '╚',
+        br: '╝',
+        top: '═',
+        bot: '═',
+        left: '║',
+        right: '║',
+    };
+}
+
+/// Regione della finestra restituita da hit-testing (`getregion`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WindowRegion {
+    Outside,
+    Client,
+    TitleBar,
+    BorderTop,
+    BorderBottom,
+    BorderLeft,
+    BorderRight,
+    CornerTopLeft,
+    CornerTopRight,
+    CornerBottomLeft,
+    CornerBottomRight,
+    ScrollVert,
+    ScrollHorz,
+    CloseButton,
+}
+
+/// Rettangolo virtuale inclusivo `(x1, y1)..=(x2, y2)` (0-based).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Rect {
+    pub x1: i32,
+    pub y1: i32,
+    pub x2: i32,
+    pub y2: i32,
+}
+
+impl Rect {
+    pub fn width(&self) -> i32 {
+        (self.x2 - self.x1 + 1).max(0)
+    }
+
+    pub fn height(&self) -> i32 {
+        (self.y2 - self.y1 + 1).max(0)
+    }
+
+    pub fn contains(&self, x: i32, y: i32) -> bool {
+        x >= self.x1 && x <= self.x2 && y >= self.y1 && y <= self.y2
+    }
+}
+
+/// Finestra MDI di Aurora (`createwindow`..`destroywindow`).
+#[derive(Debug, Clone)]
+pub struct Window {
+    pub id: WinId,
+    pub kind: WindowKind,
+    pub parent: Option<WinId>,
+    pub rect: Rect,
+    pub saved_rect: Option<Rect>,
+    pub visible: bool,
+    pub has_border: bool,
+    pub has_shadow: bool,
+    pub has_vscroll: bool,
+    pub has_hscroll: bool,
+    pub has_menubar: bool,
+    pub border: BorderStyle,
+    pub title: String,
+    pub status_msg: String,
+    pub eot_string: String,
+    pub event_obj: String,
+    pub cursor_id: Option<CursId>,
+    pub buf_id: Option<BufId>,
+    pub syntax_obj: Option<String>,
+    pub view_top: usize,
+    pub view_left: usize,
+    // Palette risolta per tutti i componenti della finestra (`COLOR.AML`)
+    pub border_attr: ColorAttr,
+    pub corner_attr: ColorAttr,
+    pub title_attr: ColorAttr,
+    pub control_attr: ColorAttr,
+    pub text_attr: ColorAttr,
+    pub modified_attr: ColorAttr,
+    pub cursor_line_attr: ColorAttr,
+    pub cursor_modified_attr: ColorAttr,
+    pub mark_attr: ColorAttr,
+    pub eot_attr: ColorAttr,
+    pub closed_fold_attr: ColorAttr,
+    pub open_fold_top_attr: ColorAttr,
+    pub open_fold_bot_attr: ColorAttr,
+    pub scroll_attr: ColorAttr,
+    pub inactive_border_attr: ColorAttr,
+    pub inactive_corner_attr: ColorAttr,
+    pub inactive_title_attr: ColorAttr,
+    pub inactive_scroll_attr: ColorAttr,
+    /// Griglia libera per finestre video (non-buffer, es. dialoghi e menu).
+    pub video_cells: Vec<Cell>,
+    pub video_cursor: (u16, u16),
+}
+
+impl Window {
+    pub fn new(id: WinId, rect: Rect) -> Self {
+        Self::with_palette(id, rect, WindowKind::Edit, &AuroraPalette::default())
+    }
+
+    pub fn with_palette(id: WinId, rect: Rect, kind: WindowKind, pal: &AuroraPalette) -> Self {
+        let mut w = Self {
+            id,
+            kind,
+            parent: None,
+            rect,
+            saved_rect: None,
+            visible: true,
+            has_border: true,
+            has_shadow: true,
+            has_vscroll: true,
+            has_hscroll: false,
+            has_menubar: false,
+            border: BorderStyle::SINGLE,
+            title: String::new(),
+            status_msg: String::new(),
+            eot_string: String::from("- End of File -"),
+            event_obj: String::from(match kind {
+                WindowKind::Edit => "edit",
+                WindowKind::FileManager => "fmgr",
+                WindowKind::Prompt => "prompt",
+                WindowKind::Dialog => "dialog",
+            }),
+            cursor_id: None,
+            buf_id: None,
+            syntax_obj: None,
+            view_top: 1,
+            view_left: 1,
+            border_attr: ColorAttr::default(),
+            corner_attr: ColorAttr::default(),
+            title_attr: ColorAttr::default(),
+            control_attr: ColorAttr::default(),
+            text_attr: ColorAttr::default(),
+            modified_attr: ColorAttr::default(),
+            cursor_line_attr: ColorAttr::default(),
+            cursor_modified_attr: ColorAttr::default(),
+            mark_attr: ColorAttr::default(),
+            eot_attr: ColorAttr::default(),
+            closed_fold_attr: ColorAttr::default(),
+            open_fold_top_attr: ColorAttr::default(),
+            open_fold_bot_attr: ColorAttr::default(),
+            scroll_attr: ColorAttr::default(),
+            inactive_border_attr: ColorAttr::default(),
+            inactive_corner_attr: ColorAttr::default(),
+            inactive_title_attr: ColorAttr::default(),
+            inactive_scroll_attr: ColorAttr::default(),
+            video_cells: Vec::new(),
+            video_cursor: (0, 0),
+        };
+        w.apply_palette(pal);
+        w.resize_video_surface();
+        w
+    }
+
+    /// Applica esattamente tutti gli slot della `AuroraPalette` (`COLOR.AML`) in base al `WindowKind`.
+    pub fn apply_palette(&mut self, pal: &AuroraPalette) {
+        match self.kind {
+            WindowKind::Edit => {
+                self.text_attr = pal.get(palette_slot::EDIT_TEXT);
+                self.modified_attr = pal.get(palette_slot::EDIT_MODIFIED);
+                self.cursor_line_attr = pal.get(palette_slot::EDIT_CURSOR_LINE);
+                self.cursor_modified_attr = pal.get(palette_slot::EDIT_CURSOR_MODIFIED);
+                self.mark_attr = pal.get(palette_slot::EDIT_MARK);
+                self.eot_attr = pal.get(palette_slot::EDIT_EOT);
+                self.closed_fold_attr = pal.get(palette_slot::EDIT_CLOSED_FOLD);
+                self.open_fold_top_attr = pal.get(palette_slot::EDIT_OPEN_FOLD_TOP);
+                self.open_fold_bot_attr = pal.get(palette_slot::EDIT_OPEN_FOLD_BOT);
+                self.border_attr = pal.get(palette_slot::EDIT_BORDER);
+                self.corner_attr = pal.get(palette_slot::EDIT_CORNER);
+                self.title_attr = pal.get(palette_slot::EDIT_TITLE);
+                self.control_attr = pal.get(palette_slot::EDIT_CONTROLS);
+                self.scroll_attr = pal.get(palette_slot::EDIT_SCROLL);
+                self.inactive_border_attr = pal.get(palette_slot::EDIT_INACTIVE_BORDER);
+                self.inactive_corner_attr = pal.get(palette_slot::EDIT_INACTIVE_CORNER);
+                self.inactive_title_attr = pal.get(palette_slot::EDIT_INACTIVE_TITLE);
+                self.inactive_scroll_attr = pal.get(palette_slot::EDIT_INACTIVE_SCROLL);
+            }
+            WindowKind::FileManager => {
+                self.text_attr = pal.get(palette_slot::FMGR_TEXT);
+                self.modified_attr = pal.get(palette_slot::FMGR_TEXT);
+                self.cursor_line_attr = pal.get(palette_slot::FMGR_CURSOR_LINE);
+                self.cursor_modified_attr = pal.get(palette_slot::FMGR_FILE_MARK_CURSOR);
+                self.mark_attr = pal.get(palette_slot::FMGR_FILE_MARK);
+                self.eot_attr = pal.get(palette_slot::FMGR_TEXT);
+                self.closed_fold_attr = pal.get(palette_slot::FMGR_TEXT);
+                self.open_fold_top_attr = pal.get(palette_slot::FMGR_TEXT);
+                self.open_fold_bot_attr = pal.get(palette_slot::FMGR_TEXT);
+                self.border_attr = pal.get(palette_slot::FMGR_BORDER);
+                self.corner_attr = pal.get(palette_slot::FMGR_CORNER);
+                self.title_attr = pal.get(palette_slot::FMGR_TITLE);
+                self.control_attr = pal.get(palette_slot::FMGR_CONTROLS);
+                self.scroll_attr = pal.get(palette_slot::FMGR_SCROLL);
+                self.inactive_border_attr = pal.get(palette_slot::FMGR_INACTIVE_BORDER);
+                self.inactive_corner_attr = pal.get(palette_slot::FMGR_INACTIVE_CORNER);
+                self.inactive_title_attr = pal.get(palette_slot::FMGR_INACTIVE_TITLE);
+                self.inactive_scroll_attr = pal.get(palette_slot::FMGR_INACTIVE_SCROLL);
+            }
+            WindowKind::Prompt => {
+                self.text_attr = pal.get(palette_slot::PROMPT_TEXT);
+                self.modified_attr = self.text_attr;
+                self.cursor_line_attr = self.text_attr;
+                self.cursor_modified_attr = self.text_attr;
+                self.mark_attr = pal.get(palette_slot::PROMPT_HILITE);
+                self.eot_attr = self.text_attr;
+                self.border_attr = pal.get(palette_slot::PROMPT_BORDER);
+                self.corner_attr = self.border_attr;
+                self.title_attr = pal.get(palette_slot::PROMPT_TITLE);
+                self.control_attr = pal.get(palette_slot::PROMPT_CONTROLS);
+                self.scroll_attr = self.border_attr;
+                self.inactive_border_attr = self.border_attr;
+                self.inactive_corner_attr = self.corner_attr;
+                self.inactive_title_attr = self.title_attr;
+                self.inactive_scroll_attr = self.scroll_attr;
+            }
+            WindowKind::Dialog => {
+                self.text_attr = pal.get(palette_slot::DIALOG_BG);
+                self.modified_attr = self.text_attr;
+                self.cursor_line_attr = pal.get(palette_slot::DIALOG_ACTIVE_FIELD);
+                self.cursor_modified_attr = self.cursor_line_attr;
+                self.mark_attr = pal.get(palette_slot::FIELD_HILITE);
+                self.eot_attr = self.text_attr;
+                self.border_attr = pal.get(palette_slot::DIALOG_BORDER);
+                self.corner_attr = self.border_attr;
+                self.title_attr = pal.get(palette_slot::DIALOG_BG);
+                self.control_attr = pal.get(palette_slot::DIALOG_CONTROL);
+                self.scroll_attr = pal.get(palette_slot::LISTBOX_SCROLL);
+                self.inactive_border_attr = self.border_attr;
+                self.inactive_corner_attr = self.corner_attr;
+                self.inactive_title_attr = self.title_attr;
+                self.inactive_scroll_attr = self.scroll_attr;
+            }
+        }
+    }
+
+    pub fn client_rect(&self) -> Rect {
+        let menu_offset = if self.has_menubar { 1 } else { 0 };
+        if self.has_border {
+            Rect {
+                x1: self.rect.x1 + 1,
+                y1: self.rect.y1 + 1 + menu_offset,
+                x2: self.rect.x2 - 1,
+                y2: self.rect.y2 - 1,
+            }
+        } else {
+            Rect {
+                x1: self.rect.x1,
+                y1: self.rect.y1 + menu_offset,
+                x2: self.rect.x2,
+                y2: self.rect.y2,
+            }
+        }
+    }
+
+    pub fn resize_video_surface(&mut self) {
+        let cr = self.client_rect();
+        let len = (cr.width() as usize) * (cr.height() as usize);
+        self.video_cells = vec![
+            Cell {
+                ch: ' ',
+                attr: self.text_attr,
+            };
+            len
+        ];
+    }
+
+    pub fn video_write_str(&mut self, s: &str, attr: Option<ColorAttr>) {
+        let cr = self.client_rect();
+        let w = cr.width() as usize;
+        let h = cr.height() as usize;
+        if w == 0 || h == 0 {
+            return;
+        }
+        let a = attr.unwrap_or(self.text_attr);
+        let (mut cx, mut cy) = (self.video_cursor.0 as usize, self.video_cursor.1 as usize);
+        for ch in s.chars() {
+            if ch == '\n' {
+                cx = 0;
+                cy += 1;
+                continue;
+            }
+            if cy < h && cx < w {
+                self.video_cells[cy * w + cx] = Cell { ch, attr: a };
+            }
+            cx += 1;
+        }
+        self.video_cursor = (cx as u16, cy as u16);
+    }
+
+    /// Hit-testing `getregion` per coordinate virtuali `(x, y)`.
+    pub fn hit_test(&self, x: i32, y: i32) -> WindowRegion {
+        if !self.visible || !self.rect.contains(x, y) {
+            return WindowRegion::Outside;
+        }
+        if !self.has_border {
+            return WindowRegion::Client;
+        }
+        let r = self.rect;
+        if y == r.y1 {
+            if x == r.x1 {
+                WindowRegion::CornerTopLeft
+            } else if x == r.x2 {
+                WindowRegion::CornerTopRight
+            } else if x == r.x1 + 2 {
+                WindowRegion::CloseButton
+            } else {
+                WindowRegion::TitleBar
+            }
+        } else if y == r.y2 {
+            if x == r.x1 {
+                WindowRegion::CornerBottomLeft
+            } else if x == r.x2 {
+                WindowRegion::CornerBottomRight
+            } else if self.has_hscroll {
+                WindowRegion::ScrollHorz
+            } else {
+                WindowRegion::BorderBottom
+            }
+        } else if x == r.x1 {
+            WindowRegion::BorderLeft
+        } else if x == r.x2 {
+            if self.has_vscroll {
+                WindowRegion::ScrollVert
+            } else {
+                WindowRegion::BorderRight
+            }
+        } else {
+            WindowRegion::Client
+        }
+    }
+}
+
+/// Gestore MDI delle finestre e compositore su `VirtualScreen`.
+#[derive(Debug, Default)]
+pub struct WindowManager {
+    windows: HashMap<WinId, Window>,
+    /// Z-order dal fondo (indice 0) alla cima (ultimo elemento = finestra attiva).
+    z_order: Vec<WinId>,
+    next_id: u32,
+    pub bg_char: char,
+    pub palette: AuroraPalette,
+    pub edit_menubar: Option<UiMenu>,
+    pub fmgr_menubar: Option<UiMenu>,
+    pub menus: HashMap<String, UiMenu>,
+    pub active_menu: Option<ActiveMenuState>,
+}
+
+impl WindowManager {
+    pub fn new() -> Self {
+        Self {
+            windows: HashMap::new(),
+            z_order: Vec::new(),
+            next_id: 1,
+            bg_char: '░',
+            palette: AuroraPalette::default(),
+            edit_menubar: None,
+            fmgr_menubar: None,
+            menus: HashMap::new(),
+            active_menu: None,
+        }
+    }
+
+    pub fn set_palette(&mut self, palette: AuroraPalette) {
+        self.palette = palette;
+        for w in self.windows.values_mut() {
+            w.apply_palette(&self.palette);
+        }
+    }
+
+    pub fn create_window(&mut self, rect: Rect) -> WinId {
+        self.create_window_of_kind(rect, WindowKind::Edit)
+    }
+
+    pub fn create_window_of_kind(&mut self, rect: Rect, kind: WindowKind) -> WinId {
+        let id = WinId::new(self.next_id);
+        self.next_id += 1;
+        self.windows
+            .insert(id, Window::with_palette(id, rect, kind, &self.palette));
+        self.z_order.push(id);
+        id
+    }
+
+    pub fn destroy_window(&mut self, id: WinId) -> bool {
+        if self.windows.remove(&id).is_none() {
+            return false;
+        }
+        self.z_order.retain(|&w| w != id);
+        true
+    }
+
+    pub fn get(&self, id: WinId) -> Option<&Window> {
+        self.windows.get(&id)
+    }
+
+    pub fn get_mut(&mut self, id: WinId) -> Option<&mut Window> {
+        self.windows.get_mut(&id)
+    }
+
+    pub fn top_window(&self) -> Option<WinId> {
+        self.z_order.last().copied()
+    }
+
+    pub fn bring_to_front(&mut self, id: WinId) -> bool {
+        if !self.windows.contains_key(&id) {
+            return false;
+        }
+        self.z_order.retain(|&w| w != id);
+        self.z_order.push(id);
+        true
+    }
+
+    pub fn window_at(&self, x: i32, y: i32) -> Option<(WinId, WindowRegion)> {
+        for &id in self.z_order.iter().rev() {
+            if let Some(w) = self.windows.get(&id) {
+                let reg = w.hit_test(x, y);
+                if reg != WindowRegion::Outside {
+                    return Some((id, reg));
+                }
+            }
+        }
+        None
+    }
+
+    /// Dispongo le finestre visibili a mosaico orizzontale o verticale (`tilewindow`).
+    pub fn tile(&mut self, area: Rect, horizontal: bool) {
+        let vis: Vec<WinId> = self
+            .z_order
+            .iter()
+            .copied()
+            .filter(|id| self.windows.get(id).is_some_and(|w| w.visible))
+            .collect();
+        let n = vis.len() as i32;
+        if n == 0 {
+            return;
+        }
+        for (i, id) in vis.into_iter().enumerate() {
+            let idx = i as i32;
+            let rect = if horizontal {
+                let h = area.height() / n;
+                let y1 = area.y1 + idx * h;
+                let y2 = if idx == n - 1 { area.y2 } else { y1 + h - 1 };
+                Rect {
+                    x1: area.x1,
+                    y1,
+                    x2: area.x2,
+                    y2,
+                }
+            } else {
+                let w = area.width() / n;
+                let x1 = area.x1 + idx * w;
+                let x2 = if idx == n - 1 { area.x2 } else { x1 + w - 1 };
+                Rect {
+                    x1,
+                    y1: area.y1,
+                    x2,
+                    y2: area.y2,
+                }
+            };
+            if let Some(win) = self.windows.get_mut(&id) {
+                win.rect = rect;
+                win.resize_video_surface();
+            }
+        }
+    }
+
+    /// Compone tutte le finestre visibili in z-order sul `VirtualScreen` usando 100% i colori di `AuroraPalette`!
+    pub fn render<'a>(
+        &self,
+        screen: &mut VirtualScreen,
+        buffers: &BufferManager,
+        syntax_lookup: &dyn Fn(&str) -> Option<&'a SyntaxDef>,
+    ) {
+        if !screen.display_enabled {
+            return;
+        }
+        screen.clear(self.bg_char, self.palette.get(palette_slot::SCREEN_BG));
+        screen.cursor_pos = None;
+
+        let top_id = self.top_window();
+        let mut active_pulldown: Option<(i32, i32, &UiMenu, usize, MenuColors)> = None;
+
+        for &id in &self.z_order {
+            let Some(win) = self.windows.get(&id) else {
+                continue;
+            };
+            if !win.visible {
+                continue;
+            }
+            let is_active = Some(id) == top_id;
+            render_window(screen, win, is_active, buffers, syntax_lookup);
+
+            if win.has_menubar {
+                let bar = match win.kind {
+                    WindowKind::FileManager => self.fmgr_menubar.as_ref(),
+                    _ => self.edit_menubar.as_ref(),
+                };
+                if let Some(bar) = bar {
+                    let bar_y = if win.has_border { win.rect.y1 + 1 } else { win.rect.y1 };
+                    let bar_x = if win.has_border { win.rect.x1 + 1 } else { win.rect.x1 };
+                    let bar_w = if win.has_border { win.rect.width() - 2 } else { win.rect.width() };
+                    let mcolors = match win.kind {
+                        WindowKind::FileManager => MenuColors::for_fmgr(&self.palette, is_active),
+                        _ => MenuColors::for_edit(&self.palette, is_active),
+                    };
+                    let sel_bar = if is_active {
+                        self.active_menu.as_ref().map(|m| m.bar_index)
+                    } else {
+                        None
+                    };
+                    let positions = render_menubar(screen, bar_x, bar_y, bar_w, bar, sel_bar, mcolors);
+                    if is_active {
+                        if let Some(am) = &self.active_menu {
+                            if am.pulldown_open {
+                                let mname = am
+                                    .active_menu_name
+                                    .as_deref()
+                                    .or_else(|| bar.items.get(am.bar_index).and_then(|i| i.submenu.as_deref()));
+                                if let Some(menu) = mname.and_then(|n| self.menus.get(n)) {
+                                    let px = positions.get(am.bar_index).copied().unwrap_or(bar_x);
+                                    active_pulldown = Some((px, bar_y + 1, menu, am.item_index, mcolors));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Il menu a tendina attivo viene disegnato sempre sopra tutte le finestre!
+        if let Some((px, py, menu, sel_idx, mcolors)) = active_pulldown {
+            render_pulldown(screen, px, py, menu, sel_idx, mcolors);
+        }
+    }
+}
+
+fn render_window<'a>(
+    screen: &mut VirtualScreen,
+    win: &Window,
+    is_active: bool,
+    buffers: &BufferManager,
+    syntax_lookup: &dyn Fn(&str) -> Option<&'a SyntaxDef>,
+) {
+    let r = win.rect;
+    let b = if is_active {
+        BorderStyle::DOUBLE
+    } else {
+        win.border
+    };
+    let border_attr = if is_active { win.border_attr } else { win.inactive_border_attr };
+    let corner_attr = if is_active { win.corner_attr } else { win.inactive_corner_attr };
+    let title_attr = if is_active { win.title_attr } else { win.inactive_title_attr };
+
+    // 1. Ombra (stile Aurora: 2 colonne a destra, 1 riga sotto)
+    if win.has_shadow {
+        for y in (r.y1 + 1)..=(r.y2 + 1) {
+            screen.apply_shadow(r.x2 + 1, y);
+            screen.apply_shadow(r.x2 + 2, y);
+        }
+        for x in (r.x1 + 2)..=(r.x2 + 2) {
+            screen.apply_shadow(x, r.y2 + 1);
+        }
+    }
+
+    // 2. Bordo, angoli (`corner_attr`), controlli (`control_attr`) e titolo (`title_attr`)
+    if win.has_border {
+        screen.set_cell(r.x1, r.y1, b.tl, corner_attr);
+        screen.set_cell(r.x2, r.y1, b.tr, corner_attr);
+        screen.set_cell(r.x1, r.y2, b.bl, corner_attr);
+        screen.set_cell(r.x2, r.y2, b.br, corner_attr);
+        for x in (r.x1 + 1)..r.x2 {
+            screen.set_cell(x, r.y1, b.top, border_attr);
+            screen.set_cell(x, r.y2, b.bot, border_attr);
+        }
+        for y in (r.y1 + 1)..r.y2 {
+            screen.set_cell(r.x1, y, b.left, border_attr);
+            screen.set_cell(r.x2, y, b.right, border_attr);
+        }
+
+        // Controllo chiusura `[■]` con `control_attr` + titolo con `title_attr`
+        if r.width() > 6 {
+            screen.write_str(r.x1 + 1, r.y1, "[■]", win.control_attr);
+            let title_text = if !win.status_msg.is_empty() {
+                &win.status_msg
+            } else {
+                &win.title
+            };
+            if !title_text.is_empty() {
+                let max_t = (r.width() - 6).max(0) as usize;
+                let clipped: String = title_text.chars().take(max_t).collect();
+                screen.write_str(r.x1 + 5, r.y1, &format!(" {clipped} "), title_attr);
+            }
+        }
+    }
+
+    // 3. Client area: Buffer o Video window
+    let cr = win.client_rect();
+    if cr.width() <= 0 || cr.height() <= 0 {
+        return;
+    }
+
+    if let Some(buf_id) = win.buf_id {
+        if let Some(buf) = buffers.get(buf_id) {
+            let cursor_pos = win
+                .cursor_id
+                .and_then(|cid| buffers.cursor(cid))
+                .map(|c| c.pos)
+                .unwrap_or(Position::new(1, 1));
+            let active_mark = buffers
+                .current_mark_id()
+                .and_then(|mid| buffers.mark(mid))
+                .filter(|m| m.buf_id == buf_id);
+            let syn = win.syntax_obj.as_deref().and_then(syntax_lookup);
+            render_buffer_client(screen, win, buf, cursor_pos, active_mark, is_active, syn);
+            return;
+        }
+    }
+
+    // Video window
+    let w = cr.width() as usize;
+    let h = cr.height() as usize;
+    for y in 0..h {
+        for x in 0..w {
+            if let Some(&cell) = win.video_cells.get(y * w + x) {
+                screen.set_cell(cr.x1 + x as i32, cr.y1 + y as i32, cell.ch, cell.attr);
+            }
+        }
+    }
+}
+
+fn render_buffer_client(
+    screen: &mut VirtualScreen,
+    win: &Window,
+    buf: &Buffer,
+    cursor_pos: Position,
+    active_mark: Option<&Mark>,
+    is_active: bool,
+    syntax: Option<&SyntaxDef>,
+) {
+    let cr = win.client_rect();
+    let vis_rows = cr.height() as usize;
+    let vis_cols = cr.width() as usize;
+
+    // Riempi lo sfondo della client area
+    for dy in 0..vis_rows {
+        for dx in 0..vis_cols {
+            screen.set_cell(cr.x1 + dx as i32, cr.y1 + dy as i32, ' ', win.text_attr);
+        }
+    }
+
+    // Scrollbar verticale (active vs inactive slot 22 / 27)
+    if win.has_border && win.has_vscroll && vis_rows >= 2 {
+        let s_attr = if is_active { win.scroll_attr } else { win.inactive_scroll_attr };
+        let total = buf.line_count().max(1);
+        let thumb = ((win.view_top.saturating_sub(1) * (vis_rows - 1)) / total)
+            .min(vis_rows - 1);
+        for dy in 0..vis_rows {
+            let ch = if dy == thumb { '█' } else { '░' };
+            screen.set_cell(win.rect.x2, cr.y1 + dy as i32, ch, s_attr);
+        }
+    }
+
+    let mut lex_state = LineLexState::Normal;
+    let mut row_1 = win.view_top.max(1);
+    for dy in 0..vis_rows {
+        while row_1 <= buf.line_count() && buf.lines[row_1 - 1].flags.hidden {
+            row_1 += 1;
+        }
+        let sy = cr.y1 + dy as i32;
+        if row_1 > buf.line_count() {
+            if row_1 == buf.line_count() + 1 && !win.eot_string.is_empty() {
+                let clipped: String = win.eot_string.chars().take(vis_cols).collect();
+                screen.write_str(cr.x1, sy, &clipped, win.eot_attr);
+            }
+            row_1 += 1;
+            continue;
+        }
+
+        let line = &buf.lines[row_1 - 1];
+        let is_curs_row = row_1 == cursor_pos.row;
+        let base_attr = if line.flags.fold_closed {
+            win.closed_fold_attr
+        } else if is_curs_row && line.flags.modified {
+            win.cursor_modified_attr
+        } else if is_curs_row {
+            win.cursor_line_attr
+        } else if line.flags.modified {
+            win.modified_attr
+        } else {
+            win.text_attr
+        };
+
+        for dx in 0..vis_cols {
+            let col_1 = win.view_left + dx;
+            let cell_attr = if active_mark.is_some_and(|m| m.contains(row_1, col_1)) {
+                win.mark_attr
+            } else {
+                base_attr
+            };
+            screen.set_cell(cr.x1 + dx as i32, sy, ' ', cell_attr);
+        }
+
+        if buf.hex_mode {
+            let raw = line.raw_bytes.as_deref().unwrap_or(line.text.as_bytes());
+            let offset = (row_1 - 1) * buf.binary_len.unwrap_or(16);
+            let hex_part: String = raw.iter().map(|b| format!("{b:02X} ")).collect();
+            let ascii_part: String = raw
+                .iter()
+                .map(|&b| if (0x20..=0x7E).contains(&b) { b as char } else { '.' })
+                .collect();
+            let formatted = format!("{offset:08X}: {hex_part} | {ascii_part}");
+            let clipped: String = formatted.chars().skip(win.view_left - 1).take(vis_cols).collect();
+            screen.write_str(cr.x1, sy, &clipped, base_attr);
+        } else {
+            let expanded = aurora_buffer::detab_string(&line.text, buf.tab_width);
+            let spans = if let Some(syn) = syntax {
+                let (sp, next_st) = syn.highlight_line(&expanded, lex_state, base_attr);
+                lex_state = next_st;
+                sp
+            } else {
+                Vec::new()
+            };
+
+            let chars: Vec<char> = expanded.chars().collect();
+            let start_c = win.view_left.saturating_sub(1);
+            for dx in 0..vis_cols {
+                let ci = start_c + dx;
+                if ci >= chars.len() {
+                    break;
+                }
+                let col_1 = ci + 1;
+                let in_mark = active_mark.is_some_and(|m| m.contains(row_1, col_1));
+                let mut attr = if in_mark { win.mark_attr } else { base_attr };
+                if !in_mark || syntax.is_some_and(|s| s.options.show_in_block) {
+                    for sp in &spans {
+                        if ci >= sp.start_char && ci < sp.end_char {
+                            attr = if in_mark {
+                                ColorAttr::from_fg_bg(sp.color.fg(), win.mark_attr.bg())
+                            } else {
+                                sp.color
+                            };
+                            break;
+                        }
+                    }
+                }
+                screen.set_cell(cr.x1 + dx as i32, sy, chars[ci], attr);
+            }
+        }
+
+        if is_active && is_curs_row {
+            let app_col = line.apparent_col(cursor_pos.col, buf.tab_width);
+            if app_col >= win.view_left {
+                let cx = app_col - win.view_left;
+                if cx < vis_cols {
+                    screen.cursor_pos = Some(((cr.x1 + cx as i32) as u16, sy as u16));
+                }
+            }
+        }
+
+        row_1 += 1;
+    }
+}

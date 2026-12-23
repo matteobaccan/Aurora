@@ -1,0 +1,9 @@
+[package]
+name = "aurora-tui"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+aurora-core = { workspace = true }
+aurora-buffer = { workspace = true }
+aurora-syntax = { workspace = true }

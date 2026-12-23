@@ -1,0 +1,8 @@
+[package]
+name = "aurora-lib"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+aurora-core = { workspace = true }
+aurora-aml = { workspace = true }

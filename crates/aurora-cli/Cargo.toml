@@ -1,0 +1,17 @@
+[package]
+name = "aurora-cli"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "aurora"
+path = "src/main.rs"
+
+[dependencies]
+aurora-core = { workspace = true }
+aurora-regex = { workspace = true }
+aurora-buffer = { workspace = true }
+aurora-syntax = { workspace = true }
+aurora-aml = { workspace = true }
+aurora-tui = { workspace = true }
+aurora-lib = { workspace = true }

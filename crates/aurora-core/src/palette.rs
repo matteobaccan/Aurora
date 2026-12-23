@@ -1,0 +1,266 @@
+//! Palette ufficiale di Aurora/32 (74 slot 1-based come definiti in `COLOR.AML` e `PALETTE/*.AML`)
+//! e tabella colori RGB VGA classica a 16 colori per coerenza visiva al 100% su qualsiasi terminale.
+
+use crate::ColorAttr;
+
+/// Numero standard di slot nella palette di Aurora/32 (`COLOR.AML`: slot 1..=74).
+pub const PALETTE_LEN: usize = 74;
+
+/// Tabella RGB classica VGA / CGA (16 colori, ordine esatto di `DEFINE.AML`:
+/// 0=black, 1=blue, 2=green, 3=cyan, 4=red, 5=magenta, 6=brown, 7=gray,
+/// 8=darkgray, 9=brightblue, 10=brightgreen, 11=brightcyan, 12=brightred, 13=brightmagenta, 14=yellow, 15=white).
+pub const VGA_RGB: [(u8, u8, u8); 16] = [
+    (0x00, 0x00, 0x00), //  0 black
+    (0x00, 0x00, 0xAA), //  1 blue
+    (0x00, 0xAA, 0x00), //  2 green
+    (0x00, 0xAA, 0xAA), //  3 cyan
+    (0xAA, 0x00, 0x00), //  4 red
+    (0xAA, 0x00, 0xAA), //  5 magenta
+    (0xAA, 0x55, 0x00), //  6 brown
+    (0xAA, 0xAA, 0xAA), //  7 gray (light gray)
+    (0x55, 0x55, 0x55), //  8 darkgray
+    (0x55, 0x55, 0xFF), //  9 brightblue
+    (0x55, 0xFF, 0x55), // 10 brightgreen
+    (0x55, 0xFF, 0xFF), // 11 brightcyan
+    (0xFF, 0x55, 0x55), // 12 brightred
+    (0xFF, 0x55, 0xFF), // 13 brightmagenta / pink
+    (0xFF, 0xFF, 0x55), // 14 yellow
+    (0xFF, 0xFF, 0xFF), // 15 white
+];
+
+/// Indici 1-based ufficiali della palette di Aurora/32 (`COLOR.AML`).
+pub mod slot {
+    pub const SCREEN_BG: usize = 1;
+
+    // Edit windows (2..=30)
+    pub const EDIT_TEXT: usize = 2;
+    pub const EDIT_MODIFIED: usize = 3;
+    pub const EDIT_CURSOR_LINE: usize = 4;
+    pub const EDIT_CURSOR_MODIFIED: usize = 5;
+    pub const EDIT_MARK: usize = 6;
+    pub const EDIT_EOT: usize = 7;
+    pub const EDIT_SEARCH_HILITE: usize = 8;
+    pub const EDIT_SEARCH_IN_MARK: usize = 9;
+    pub const EDIT_CLOSED_FOLD: usize = 10;
+    pub const EDIT_OPEN_FOLD_TOP: usize = 11;
+    pub const EDIT_OPEN_FOLD_BOT: usize = 12;
+    pub const EDIT_BORDER: usize = 13;
+    pub const EDIT_BORDER_FLASH: usize = 14;
+    pub const EDIT_CORNER: usize = 15;
+    pub const EDIT_TITLE: usize = 16;
+    pub const EDIT_CONTROLS: usize = 17;
+    pub const EDIT_MENU: usize = 18;
+    pub const EDIT_MENU_FLASH: usize = 19;
+    pub const EDIT_MENU_HOTKEY: usize = 20;
+    pub const EDIT_MENU_HILITE: usize = 21;
+    pub const EDIT_SCROLL: usize = 22;
+    pub const EDIT_INACTIVE_BORDER: usize = 23;
+    pub const EDIT_INACTIVE_CORNER: usize = 24;
+    pub const EDIT_INACTIVE_TITLE: usize = 25;
+    pub const EDIT_INACTIVE_MENU: usize = 26;
+    pub const EDIT_INACTIVE_SCROLL: usize = 27;
+
+    // File manager windows (31..=50)
+    pub const FMGR_TEXT: usize = 31;
+    pub const FMGR_CURSOR_LINE: usize = 32;
+    pub const FMGR_FILE_MARK: usize = 33;
+    pub const FMGR_FILE_MARK_CURSOR: usize = 34;
+    pub const FMGR_BORDER: usize = 35;
+    pub const FMGR_BORDER_FLASH: usize = 36;
+    pub const FMGR_CORNER: usize = 37;
+    pub const FMGR_TITLE: usize = 38;
+    pub const FMGR_CONTROLS: usize = 39;
+    pub const FMGR_MENU: usize = 40;
+    pub const FMGR_MENU_FLASH: usize = 41;
+    pub const FMGR_MENU_HOTKEY: usize = 42;
+    pub const FMGR_MENU_HILITE: usize = 43;
+    pub const FMGR_SCROLL: usize = 44;
+    pub const FMGR_INACTIVE_BORDER: usize = 45;
+    pub const FMGR_INACTIVE_CORNER: usize = 46;
+    pub const FMGR_INACTIVE_TITLE: usize = 47;
+    pub const FMGR_INACTIVE_MENU: usize = 48;
+    pub const FMGR_INACTIVE_SCROLL: usize = 49;
+
+    // Prompts (51..=57)
+    pub const PROMPT_TEXT: usize = 51;
+    pub const PROMPT_HILITE: usize = 52;
+    pub const PROMPT_BORDER: usize = 53;
+    pub const PROMPT_FLASH: usize = 54;
+    pub const PROMPT_TITLE: usize = 55;
+    pub const PROMPT_CONTROLS: usize = 56;
+
+    // Dialog boxes (58..=74)
+    pub const DIALOG_BG: usize = 58;
+    pub const DIALOG_ACTIVE_FIELD: usize = 59;
+    pub const DIALOG_HOTKEY: usize = 60;
+    pub const DIALOG_BORDER: usize = 61;
+    pub const DIALOG_FLASH: usize = 62;
+    pub const DIALOG_CONTROL: usize = 63;
+    pub const BUTTON: usize = 64;
+    pub const BUTTON_ACTIVE: usize = 65;
+    pub const FIELD: usize = 66;
+    pub const FIELD_HILITE: usize = 67;
+    pub const FIELD_HIST_TAB: usize = 68;
+    pub const GROUPBOX: usize = 69;
+    pub const GROUPBOX_ACTIVE: usize = 70;
+    pub const LISTBOX: usize = 71;
+    pub const LISTBOX_ACTIVE: usize = 72;
+    pub const LISTBOX_INACTIVE: usize = 73;
+    pub const LISTBOX_SCROLL: usize = 74;
+}
+
+/// Palette completa di Aurora/32 (indicizzata 1-based con `get(slot)` e `set(slot, attr)`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AuroraPalette {
+    slots: Vec<ColorAttr>,
+}
+
+impl Default for AuroraPalette {
+    /// Valori esatti di default da `D:\a\COLOR.AML` (Blue-green theme).
+    fn default() -> Self {
+        Self::default_blue_green()
+    }
+}
+
+impl AuroraPalette {
+    /// Palette predefinita esatta di `D:\a\COLOR.AML` (tutti i 74 slot).
+    pub fn default_blue_green() -> Self {
+        const C: fn(u8, u8) -> ColorAttr = ColorAttr::from_fg_bg;
+        let slots = vec![
+            C(9, 7),   //  1 screen background: brightblue on gray
+            C(15, 1),  //  2 edit text: white on blue
+            C(15, 1),  //  3 edit modified text: white on blue
+            C(14, 1),  //  4 edit cursor line: yellow on blue
+            C(14, 1),  //  5 edit cursor line & modified: yellow on blue
+            C(15, 3),  //  6 edit text highlight (mark): white on cyan
+            C(11, 1),  //  7 edit end-of-text line: brightcyan on blue
+            C(15, 2),  //  8 edit search highlight: white on green
+            C(15, 5),  //  9 edit search highlight in mark: white on magenta
+            C(10, 1),  // 10 edit closed fold: brightgreen on blue
+            C(8, 10),  // 11 edit open fold top mark: darkgray on brightgreen
+            C(0, 2),   // 12 edit open fold bot mark: black on green
+            C(8, 7),   // 13 edit border: darkgray on gray
+            C(8, 10),  // 14 edit border flash: darkgray on brightgreen
+            C(7, 8),   // 15 edit corner: gray on darkgray
+            C(11, 9),  // 16 edit title bar: brightcyan on brightblue
+            C(14, 0),  // 17 edit title bar controls: yellow on black
+            C(0, 7),   // 18 edit menu: black on gray
+            C(10, 7),  // 19 edit menu flash: brightgreen on gray
+            C(4, 0),   // 20 edit menu char highlight: red on black
+            C(0, 10),  // 21 edit menu bar highlight: black on brightgreen
+            C(0, 7),   // 22 edit scroll bar: black on gray
+            C(8, 7),   // 23 edit inactive border: darkgray on gray
+            C(8, 7),   // 24 edit inactive corner: darkgray on gray
+            C(7, 9),   // 25 edit inactive title: gray on brightblue
+            C(0, 7),   // 26 edit inactive menu: black on gray
+            C(8, 7),   // 27 edit inactive scroll: darkgray on gray
+            C(0, 0),   // 28 user-defined
+            C(0, 0),   // 29 user-defined
+            C(0, 0),   // 30 user-defined
+            C(15, 2),  // 31 fmgr text: white on green
+            C(0, 10),  // 32 fmgr cursor line: black on brightgreen
+            C(0, 2),   // 33 fmgr file-mark: black on green
+            C(0, 10),  // 34 fmgr file-mark & cursor: black on brightgreen
+            C(8, 7),   // 35 fmgr border: darkgray on gray
+            C(8, 10),  // 36 fmgr border flash: darkgray on brightgreen
+            C(7, 8),   // 37 fmgr corner: gray on darkgray
+            C(15, 2),  // 38 fmgr title bar: white on green
+            C(14, 0),  // 39 fmgr title bar controls: yellow on black
+            C(0, 7),   // 40 fmgr menu: black on gray
+            C(10, 7),  // 41 fmgr menu flash: brightgreen on gray
+            C(4, 0),   // 42 fmgr menu char highlight: red on black
+            C(0, 10),  // 43 fmgr menu bar highlight: black on brightgreen
+            C(0, 7),   // 44 fmgr scroll: black on gray
+            C(8, 7),   // 45 fmgr inactive border
+            C(8, 7),   // 46 fmgr inactive corner
+            C(7, 2),   // 47 fmgr inactive title: gray on green
+            C(0, 7),   // 48 fmgr inactive menu
+            C(8, 7),   // 49 fmgr inactive scroll
+            C(0, 0),   // 50 fmgr user-defined
+            C(15, 15), // 51 prompt text (-1 sentinel / white on white)
+            C(0, 7),   // 52 prompt text highlight: black on gray
+            C(15, 15), // 53 prompt border
+            C(10, 7),  // 54 prompt flash: brightgreen on gray
+            C(15, 15), // 55 prompt title
+            C(15, 15), // 56 prompt controls
+            C(0, 0),   // 57 prompt user-defined
+            C(0, 7),   // 58 dialog box: black on gray
+            C(15, 7),  // 59 dialog box active field: white on gray
+            C(4, 0),   // 60 dialog box char highlight: red on black
+            C(15, 7),  // 61 dialog box border: white on gray
+            C(10, 7),  // 62 dialog box flash: brightgreen on gray
+            C(14, 0),  // 63 dialog box control: yellow on black
+            C(0, 2),   // 64 button: black on green
+            C(15, 2),  // 65 button active: white on green
+            C(15, 1),  // 66 edit field: white on blue
+            C(15, 3),  // 67 edit field highlight: white on cyan
+            C(0, 2),   // 68 edit field history tab: black on green
+            C(0, 3),   // 69 group box: black on cyan
+            C(15, 3),  // 70 group box active: white on cyan
+            C(0, 3),   // 71 list box: black on cyan
+            C(10, 1),  // 72 list box active: brightgreen on blue
+            C(10, 3),  // 73 list box inactive: brightgreen on cyan
+            C(0, 7),   // 74 list box scroll bar: black on gray
+        ];
+        Self { slots }
+    }
+
+    pub fn from_raw_bytes(bytes: &[u8]) -> Self {
+        let mut p = Self::default_blue_green();
+        p.set_range(1, bytes);
+        p
+    }
+
+    /// Legge uno slot 1-based (`getpalette idx`).
+    pub fn get(&self, slot_1: usize) -> ColorAttr {
+        if slot_1 == 0 || slot_1 > self.slots.len() {
+            ColorAttr::default()
+        } else {
+            self.slots[slot_1 - 1]
+        }
+    }
+
+    /// Imposta uno slot 1-based.
+    pub fn set(&mut self, slot_1: usize, attr: ColorAttr) {
+        if slot_1 == 0 {
+            return;
+        }
+        if slot_1 > self.slots.len() {
+            self.slots.resize(slot_1, ColorAttr::default());
+        }
+        self.slots[slot_1 - 1] = attr;
+    }
+
+    /// Imposta una sequenza di attributi a partire da `start_slot_1` (`setpalette`).
+    pub fn set_range(&mut self, start_slot_1: usize, attrs: &[u8]) {
+        if start_slot_1 == 0 {
+            return;
+        }
+        let end = start_slot_1 - 1 + attrs.len();
+        if end > self.slots.len() {
+            self.slots.resize(end, ColorAttr::default());
+        }
+        for (i, &b) in attrs.iter().enumerate() {
+            self.slots[start_slot_1 - 1 + i] = ColorAttr(b);
+        }
+    }
+
+    pub fn as_bytes(&self) -> Vec<u8> {
+        self.slots.iter().map(|c| c.0).collect()
+    }
+
+    pub fn len(&self) -> usize {
+        self.slots.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.slots.is_empty()
+    }
+
+    /// Compone il colore hotkey di un menu preservando lo sfondo del menu (in Aurora lo slot 20 è `red on black`
+    /// e viene applicato solo il foreground sul background dell'item normale o evidenziato).
+    pub fn menu_hotkey_on(&self, hotkey_slot: usize, item_attr: ColorAttr) -> ColorAttr {
+        let hk = self.get(hotkey_slot);
+        ColorAttr::from_fg_bg(hk.fg(), item_attr.bg())
+    }
+}

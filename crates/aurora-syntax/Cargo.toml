@@ -1,0 +1,7 @@
+[package]
+name = "aurora-syntax"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+aurora-core = { workspace = true }

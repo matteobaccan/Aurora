@@ -1,0 +1,8 @@
+[package]
+name = "aurora-buffer"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+aurora-core = { workspace = true }
+aurora-regex = { workspace = true }

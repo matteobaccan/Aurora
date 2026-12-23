@@ -1,0 +1,10 @@
+[package]
+name = "aurora-aml"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+aurora-core = { workspace = true }
+aurora-regex = { workspace = true }
+aurora-buffer = { workspace = true }
+aurora-syntax = { workspace = true }

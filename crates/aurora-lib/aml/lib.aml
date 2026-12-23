@@ -1,0 +1,265 @@
+//--------------------------------------------------------------------
+// Aurora-RS Open Standard Library (LIB.AML)
+// Ricostruzione open-source di LIB.X (Aurora/32 v3.3).
+// Gerarchia oggetti da DOC/LANGUAGE.DOX Appendix B e funzioni core
+// da DOC/QUICKFUN.DOX / DOC/FUNCTION.DOX.
+//--------------------------------------------------------------------
+
+object prf
+
+object a (prf)
+
+// Event hooks predefiniti
+function onentry
+end
+
+function onexit
+end
+
+function onopen (file)
+end
+
+function onclose
+    return 1
+end
+
+function onfocus
+end
+
+function onkillfocus
+end
+
+function onfound
+end
+
+function onname (name)
+    return name
+end
+
+function onsyntax (file)
+    return ''
+end
+
+function dir? (path)
+    return directory? path
+end
+
+// Cronologia prompt (History)
+function addhistory (histname str)
+    if str then
+        set ("_hist_" + histname) str "prf"
+    end
+    return str
+end
+
+function gethiststr (histname)
+    return lookup ("_hist_" + histname) "prf"
+end
+
+function msgbox (msg title)
+    say (if? title (title + ": " + msg) msg)
+    return "Ok"
+end
+
+function okbox (msg title)
+    say (if? title (title + ": " + msg) msg)
+    return "Ok"
+end
+
+function yncbox (msg title)
+    say (if? title (title + ": " + msg) msg)
+    return "Yes"
+end
+
+function shortbox (msg title)
+    say (if? title (title + ": " + msg) msg)
+    return 1
+end
+
+function about
+    msgbox ("Aurora-RS " + getversion + " (Aurora/32 v3.3 compatible)") "About Aurora-RS"
+end
+
+//--------------------------------------------------------------------
+// Monitor e Finestre base
+//--------------------------------------------------------------------
+
+object mon (a)
+
+object win (a mon)
+
+function currwin (winid)
+    return winid
+end
+
+function maximize
+    return 1
+end
+
+function minimize
+    return 1
+end
+
+function restore
+    return 1
+end
+
+function max?
+    return 0
+end
+
+function min?
+    return 0
+end
+
+function tile (opt)
+    return 1
+end
+
+function cascade
+    return 1
+end
+
+function nextwindow
+    return 1
+end
+
+function prevwindow
+    return 1
+end
+
+function deletewin
+    return 1
+end
+
+function toolbar
+    return 1
+end
+
+//--------------------------------------------------------------------
+// Prompt e Popup
+//--------------------------------------------------------------------
+
+object prompt (win)
+
+object popup (win)
+
+//--------------------------------------------------------------------
+// Edit e File Manager
+//--------------------------------------------------------------------
+
+object edit_fmgr (a win)
+
+function open (file opt)
+    if file? file then
+        b = loadbuf file
+        onopen file
+        return b
+    else
+        b = createbuf file
+        onopen file
+        return b
+    end
+end
+
+function opennew (file)
+    name = if? file file "new.txt"
+    b = createbuf name
+    onopen name
+    return b
+end
+
+function openbuf (bufid)
+    currbuf bufid
+    return bufid
+end
+
+function save (file)
+    if file then
+        return savebuf file
+    else
+        return savebuf
+    end
+end
+
+function close
+    if onclose then
+        return destroybuf
+    end
+    return 0
+end
+
+function setname (name)
+    setbufname name
+    return 1
+end
+
+function reopen
+    return 1
+end
+
+function nextfile
+    return 1
+end
+
+function prevfile
+    return 1
+end
+
+function filelist
+    return 1
+end
+
+function winlist
+    return 1
+end
+
+//--------------------------------------------------------------------
+// File Manager
+//--------------------------------------------------------------------
+
+object fmgr (a edit_fmgr)
+
+function fgetfile
+    return gettext
+end
+
+function fmark
+    return 1
+end
+
+function fmark?
+    return 0
+end
+
+function fsort (opt)
+    return 1
+end
+
+function fup
+    return 1
+end
+
+function fupdate
+    return 1
+end
+
+//--------------------------------------------------------------------
+// Edit Windows
+//--------------------------------------------------------------------
+
+object edit (a prompt edit_fmgr)
+
+function search (pattern opt)
+    return find pattern opt
+end
+
+function gotomatch
+    return 0
+end
+
+function gotoerror
+    return 0
+end
+
+object a
