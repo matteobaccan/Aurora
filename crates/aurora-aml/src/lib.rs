@@ -59,7 +59,7 @@ mod tests {
     #[test]
     fn parse_all_147_real_aurora_aml_files() {
         let root = Path::new(r"D:\a");
-        if !root.exists() {
+        if !root.join("MAIN.AML").exists() {
             return;
         }
         let mut files = Vec::new();
