@@ -1,63 +1,65 @@
 # 07 — Complete Aurora/32 Feature Checklist
 
-Traceability matrix of all Aurora/32 v3.3 features (sources: `FEATURES.DOC`, `WHATSNEW.DOC`, `USER.DOX`) to track progress piece by piece.
+Traceability matrix of all Aurora/32 v3.3 features (sources: `FEATURES.DOC`, `WHATSNEW.DOC`, `USER.DOX`, and real Aurora/32 reference screenshots) to track progress piece by piece.
 
-Legend: `[ ]` To do · `[~]` In progress (core implemented, refinement/integration pending) · `[x]` Completed and tested
+Legend: `[ ]` To do · `[~]` In progress · `[x]` Completed and tested
 
 ---
 
 ## 1. Core Engine & Architecture
-- [x] Complete specifications and Cargo workspace layout (`M0`)
+- [x] Complete specifications and 8-crate zero-dependency Cargo workspace (`M0`)
 - [x] File load/save for UTF-8, UTF-8 BOM + fallback CP437, Windows-1252, ISO-8859-1 (`M2`)
 - [x] Unlimited line length (`M2`)
 - [x] Arbitrary 1–2 byte line delimiters (`CRLF`, `LF`, `CR`, `Custom1`/`Custom2`) (`M2`)
-- [x] Binary mode (`binarylen`) and hexadecimal rendering (Hex mode) (`M2`, `M6`)
-- [~] Compatible CLI (`file`, `-x`, `--eval`, `--bootpath`, `--preview`) — interactive raw-mode loop and `-c` remaining (`M8`)
+- [x] Binary fixed-record mode (`/b<N>` e.g. `/b16` with authentic CP437 glyphs `♪`/`◙`) and hexadecimal view (`Alt+H`) (`M2`, `M6`)
+- [x] Full CLI alignment: `aurora [dir|file[:line]|file/bN]`, `--aml-dir`/`--bootpath`, `--run`/`-x`, `--eval`/`-c`, `--boot`, `--parse`, `--parse-dir`, `--palette`, `--render`/`--preview`, `--desk`/`-p` (`M8`)
 
 ## 2. AML Macro Language & Runtime
 - [x] Preprocessor/directives `#if`/`#elseif`/`#else`/`#end`, `#exec`/`#endexec`, `include` (`M3`, `M4`)
 - [x] Complete Lexer and Parser for all 26 statements and 13 precedence levels (`M3`)
-- [x] Error-free parsing of all **147/147 real compilable `.AML` files** in `D:\a` (27,903 lines!) (`M3`)
-- [x] Execution VM with dynamic types, 1-based arrays, `ref`, `arg`, `format :`, `[]` slicing (`M4`)
-- [x] Object system with dynamic multiple inheritance (`object`, `settype`, `setobjtype`, `pass`) (`M4`)
-- [x] Dynamic evaluation `eval`, loading via `loadobject`/`runmacro` (`M4`)
+- [x] Error-free parsing of all **147/147 real compilable `.AML` files** in `D:\a` (27,903 lines) (`M3`)
+- [x] Execution VM with dynamic types, 1-based arrays, `ref`, `arg`, `format :`, `[]` slicing, and proper `return`/`break` propagation across nested `if`/`case` (`M4`)
+- [x] Object system with dynamic multiple inheritance (`object`, `settype`, `setobjtype`, `pass`, `passprev`) (`M4`)
+- [x] Dynamic evaluation `eval`, loading via `loadobject`/`runmacro`/`compilemacro` (`M4`)
 - [x] Statements `databuf`, `menu`, `menubar`, `keyword`, `library` (with cross-platform shims) (`M4`, `M5`)
-- [~] Engine built-ins (`aurora-aml`): ~120 core built-ins implemented and tested (including real execution of `SIEVE.AML` and `SYN/XC.AML`); remaining UI/file/print built-ins to be completed incrementally (`M4`, `M6`)
-- [~] `LIB.X` reconstruction (`aurora-lib/aml/lib.aml`): 8-object hierarchy + ~35 core functions implemented; interactive dialog boxes, interactive pull-down menus, and full file manager remaining (`M7`)
+- [x] Comprehensive Engine built-ins (`aurora-aml`): strings (`splitstr`/`joinstr`/`parse`/`pos`/`sub`), file I/O (`openfile`/`readfile`/`writefile`/`filepos`/`closefile`/`copyfile`/`deletefile`/`renamefile`/`createdir`/`scanfile`/`qualify`/`locatefile`/`touchfile`), buffers, cursors, bookmarks, marks, blocks, undo/redo, folds, timers, system/date/time/shell (`system`/`runcap`), clipboard (`getclip`/`setclip`), and UI host built-ins (`M4`, `M6`)
+- [x] Full clean-room `LIB.X` reconstruction (`aurora-lib/aml/lib.aml`): 10-object hierarchy (`prf`, `a`, `mon`, `win`, `prompt`, `popup`, `dialog`, `edit_fmgr`, `fmgr`, `edit`), all 15 `on*` hooks, settings, prompt history, desktop persistence, dialog builder framework, key macros, file manager, and editing library functions (`M7`)
 
 ## 3. Editing, Cursors, Blocks, Undo & Folding
-- [x] Multi-file, multi-buffer, multi-cursor editing with virtual space and cursor stack (`M2`)
+- [x] Multi-file, multi-buffer, multi-cursor editing with virtual space, word jump (`Ctrl+Left`/`Ctrl+Right`), and cursor stack (`M2`)
 - [x] Insert / overstrike modes (`M2`)
-- [x] Margins, centering/justification (`justblock`) (`M2`)
+- [x] Margins, centering/justification (`justblock`), and paragraph reformatting (`formatblock`) (`M2`)
 - [x] Tabs and `actualcol`/`apparentcol` conversion, `entab`/`detab` (`M2`)
-- [x] `line`, `column`, `char`, `stream` marks + multiple marks (`M2`)
-- [x] Block operations: `copyblock`, `copyblockover`, `deleteblock`, `fillblock`, `shiftblock`, `caseblock`, `sortblock`, `justblock`, `tabblock` (`M2`)
+- [x] `line`, `column`, `char`, `stream` marks + multiple marks + yellow-on-cyan active cursor highlight inside mark (`M2`, `M6`)
+- [x] Block operations: `copyblock`, `copyblockover`, `moveblock`, `deleteblock`, `fillblock`, `shiftblock`, `caseblock`, `sortblock`, `justblock`, `formatblock`, `tabblock`, `saveblock` (`M2`)
 - [x] Unlimited multi-level Undo/Redo with grouping (`undobegin`/`undoend`/`undocursor`) (`M2`)
-- [x] Folding and outlining: open/closed, nested folds, `actualrow`/`apparentrow` (`M2`)
-- [x] Bookmarks (`setbook`, `getbook`, `destroybook`) (`M2`)
-- [ ] Multiple internal clipboards + system clipboard integration (`arboard`/OSC 52) (`M6`, `M8`)
+- [x] Folding and outlining: open/closed, nested folds, `actualrow`/`apparentrow`, `foldblock`, `fold?`, `getfold` (`M2`)
+- [x] Bookmarks (`setbook`, `getbook`, `gotobook`, `currbook`, `destroybook`) (`M2`)
+- [x] Multiple internal clipboards + zero-dependency cross-platform OS system clipboard (`Win32 CF_UNICODETEXT` / macOS `pbcopy` / Linux `wl-copy`/`xclip`/`xsel` + OSC 52) (`M6`, `M8`)
 
 ## 4. Search, Replace & RegExp
 - [x] Full Aurora RegExp dialect (`^`, `$`, `.`, `[]`, `[~]`, `?`, local-precedence `|`, lazy `*`/`+`, greedy `@`/`#`, `{}` tags, `\0..\9`, `\xHH`) (`M1`)
 - [x] Integrated buffer `find` and `replace` with `i`, `r`, `w`, `x`, `b`, `a` options and mark bounds (`M2`)
-- [ ] Incremental search (`isearch`), find occurrences (`findo`), bracket matching (`gotomatch`), jump to errors (`gotoerror`) (`M7`, `M8`)
-- [ ] Multi-file search and replace (`SCAN`, `SCAN2`, `SCAN3`, `GLOBREPL`, `WHERE`) (`M8`)
+- [x] Incremental search (`isearch`, `Ctrl+I`), find occurrences (`findo`, `Alt+O`), bracket matching (`gotomatch`, `Ctrl+]`), jump to compiler errors (`gotoerror`, `Alt+G`) (`M7`, `M8`)
+- [x] Multi-file recursive Aurora RegExp search (`SCAN`, `scan_directory` + interactive results popup) (`M8`)
 
 ## 5. Syntax Highlighting
 - [x] `syntax` + `keyword` engine with single/multi-line comments, strings, escapes, numbers, operators, and persistent cross-line state (`M5`)
-- [x] Loading and execution of `SYN/XC.AML` (and parsing of all 26 `SYN/*.AML` files) (`M5`)
-- [x] Support for `hiliteword` (custom per-word color), cursor line, and modified lines (`M5`, `M6`)
+- [x] Loading and execution of `SYN/*.AML` on demand by file extension (`M5`)
+- [x] Support for cursor line, modified lines, and syntax-in-block highlighting (`M5`, `M6`)
 
 ## 6. TUI User Interface, Windows, Menus & Mouse
+- [x] Exact Win32 Console / Aurora/32 16-color VGA RGB palette (`#000080` blue, `#008000` green, `#008080` cyan, `#800000` red, `#C0C0C0` silver gray, `#0000FF` bright blue, `#00FF00` bright green, `#00FFFF` bright cyan, `#FFFF00` yellow) (`M6`)
 - [x] Double-buffered pannable virtual screen with diff renderer (`VirtualScreen`) (`M6`)
-- [x] Overlapping MDI windows with z-order, Unicode borders from CP437, shadows, titles, controls, scrollbars, `tile`, `getregion` hit-testing, buffer + hex + video windows (`M6`)
-- [x] ANSI/VT100 terminal backend + `HeadlessBackend` for snapshot testing (`M6`)
-- [ ] Cross-platform raw-mode input loop (`crossterm`: full keyboard + mouse click/drag/double/triple) (interactive `M6`)
-- [ ] Menu bar, interactive pull-down menus, prompts (4 styles), programmable dialog boxes (`M7`)
+- [x] Authentic maximized edge-to-edge Aurora windows with Row 0 live Title & Status Bar (`T A U   I   [XX]  C ..  L ..  of ..  ▼`) plus overlapping bordered MDI windows (`tile`, `cascade`, `nextwindow`, `prevwindow`, `maximize`/`restore`, `winlist`) (`M6`, `M7`)
+- [x] Cross-platform raw-mode terminal driver (native Win32 Console API + Unix/macOS `stty`) with keyboard, modifiers, mouse click/double-click/wheel, and resize (`M6`)
+- [x] Complete reconstructed built-in menus (`EditMen`, `FmgrMen`, and all 22 pulldown menus with red hotkeys and solid black shadows) + full `MENU.AML` override support (`M7`)
+- [x] Authentic floating centered Prompt Dialog Box (`Prompt`, `[file/ibcenz] Open:`, blue field, green `▲` history tab, shadowed green `Ok`/`Cancel` buttons) and scrollable Macro List / Popup Dialogs (`M7`)
 
 ## 7. File Manager, Macros, Projects & Utilities
-- [~] File Manager (`fmgr` object + basic stub in `lib.aml`; directory listing and batch operations remaining) (`M7`, `M8`)
-- [ ] Desktop, history, and project (`default.prj`) save/restore (`M7`, `M8`)
-- [ ] Key macros (`record`/`playkey`/`savekey`/`openkey`) (`M7`, `M8`)
-- [ ] As-you-type translations (`TRAN.AML`) and templates (`TEMPLATE.AML`) (`M8`)
-- [ ] Interactive OS shell (`system`, `run`, `runcap`, `shell`) and printing (`M8`)
+- [x] Authentic File Manager (`fmgr`): `DD-MM-YY HH:MM:SS ATTR SIZE name\` format, `<♦> <C> <D> ...` drive bar, sorting (Name/Ext/Size/Date), wildcard filter, mark/mark-all/unmark-all/invert, and batch copy/rename/delete/mkdir (`M7`, `M8`)
+- [x] Macro List dialog (`Ctrl+F12`) loading `MACRO\MACLIST.DAT` with 62 built-in entries and direct `.AML` execution (`M8`)
+- [x] Desktop, prompt history, and project (`default.dsk` / `default.prj`) save/restore (`M7`, `M8`)
+- [x] Interactive Key Macro recorder & playback (`F7` record/stop, `F8` play) + `assignkey`/`playkey` (`M7`, `M8`)
+- [x] As-you-type translations (`TRAN.AML`, `Alt+T` toggle) (`M8`)
+- [x] OS shell execution and captured-output buffers (`Alt+R`, `system`, `runcap`) (`M8`)

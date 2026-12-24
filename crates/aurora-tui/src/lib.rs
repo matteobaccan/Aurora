@@ -6,6 +6,9 @@
 //! rendering buffer/hex/syntax con coerenza al 100% su `AuroraPalette` e backend terminale.
 
 pub mod backend;
+pub mod clipboard;
+pub mod default_menus;
+pub mod dialog;
 pub mod menu;
 pub mod screen;
 pub mod terminal;
@@ -15,6 +18,11 @@ pub use aurora_core::{AuroraPalette, ColorAttr, WinId, palette_slot};
 pub use backend::{
     AnsiTerminalBackend, HeadlessBackend, InputEvent, TerminalBackend, vga_attr_to_sgr,
     vga_attr_to_truecolor_sgr,
+};
+pub use clipboard::{get_system_clipboard, osc52_sequence, set_system_clipboard};
+pub use default_menus::{default_edit_menubar, default_fmgr_menubar, default_menus};
+pub use dialog::{
+    PopupEntry, PopupList, render_confirm_dialog, render_popup_list, render_prompt_dialog,
 };
 pub use menu::{
     ActiveMenuState, MenuColors, ParsedMenuLabel, UiMenu, UiMenuItem, parse_menu_label,
@@ -168,10 +176,10 @@ mod tests {
         wm.render(&mut screen, &buffers, &|_| None);
 
         // Menubar riga y=1: `&File` selezionato (slot 21: black on brightgreen), hotkey `F` = red on brightgreen!
-        let f_cell = screen.get_cell(3, 1).unwrap();
+        let f_cell = screen.get_cell(2, 1).unwrap();
         assert_eq!(f_cell.ch, 'F');
         assert_eq!(f_cell.attr, ColorAttr::from_fg_bg(4, 10));
-        let i_cell = screen.get_cell(4, 1).unwrap();
+        let i_cell = screen.get_cell(3, 1).unwrap();
         assert_eq!(i_cell.ch, 'i');
         assert_eq!(i_cell.attr, pal.get(palette_slot::EDIT_MENU_HILITE));
 
@@ -185,15 +193,15 @@ mod tests {
 
     #[test]
     fn vga_truecolor_sgr_matches_classic_vga_rgb() {
-        // white (255,255,255) on blue (0,0,170)
+        // white (255,255,255) on deep Aurora navy blue (0,0,128)
         assert_eq!(
             vga_attr_to_truecolor_sgr(ColorAttr::from_fg_bg(15, 1)),
-            "\x1b[38;2;255;255;255;48;2;0;0;170m"
+            "\x1b[38;2;255;255;255;48;2;0;0;128m"
         );
-        // yellow (255,255,85) on black (0,0,0)
+        // yellow (255,255,0) on black (0,0,0)
         assert_eq!(
             vga_attr_to_truecolor_sgr(ColorAttr::from_fg_bg(14, 0)),
-            "\x1b[38;2;255;255;85;48;2;0;0;0m"
+            "\x1b[38;2;255;255;0;48;2;0;0;0m"
         );
     }
 
@@ -228,7 +236,7 @@ mod tests {
         let snap = screen.snapshot_text();
         assert!(snap[1].contains("hello.c"));
         assert!(snap[2].contains("int main() { return 0; }"));
-        assert!(snap[3].contains("- End of File -"));
+        assert!(snap[3].contains("------ End of Text ------"));
 
         // Diff incrementale
         let mut backend = HeadlessBackend::new(60, 15);

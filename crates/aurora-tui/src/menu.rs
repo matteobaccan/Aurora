@@ -179,6 +179,7 @@ impl MenuColors {
 
 /// Stato interattivo di un menu a tendina / barra menu aperta.
 #[derive(Debug, Clone)]
+#[derive(Default)]
 pub struct ActiveMenuState {
     pub bar_index: usize,
     pub pulldown_open: bool,
@@ -186,16 +187,6 @@ pub struct ActiveMenuState {
     pub active_menu_name: Option<String>,
 }
 
-impl Default for ActiveMenuState {
-    fn default() -> Self {
-        Self {
-            bar_index: 0,
-            pulldown_open: false,
-            item_index: 0,
-            active_menu_name: None,
-        }
-    }
-}
 
 impl ActiveMenuState {
     /// Sposta la selezione verso il basso saltando i separatori (con wrap).
@@ -266,7 +257,7 @@ pub fn render_menubar(
         screen.set_cell(x1 + dx, y, ' ', colors.normal);
     }
     let mut positions = Vec::with_capacity(bar.items.len());
-    let mut cx = x1 + 1;
+    let mut cx = x1;
     for (idx, item) in bar.items.iter().enumerate() {
         positions.push(cx);
         let is_sel = selected_idx == Some(idx);
@@ -315,13 +306,14 @@ pub fn render_pulldown(
     let x2 = x + total_w - 1;
     let y2 = y + total_h - 1;
 
-    // Ombra
+    // Solid black drop shadow (exact match with file.png, windows.png, mark.png!)
+    let shadow_attr = ColorAttr::from_fg_bg(0, 0);
     for sy in (y + 1)..=(y2 + 1) {
-        screen.apply_shadow(x2 + 1, sy);
-        screen.apply_shadow(x2 + 2, sy);
+        screen.set_cell(x2 + 1, sy, ' ', shadow_attr);
+        screen.set_cell(x2 + 2, sy, ' ', shadow_attr);
     }
     for sx in (x + 2)..=(x2 + 2) {
-        screen.apply_shadow(sx, y2 + 1);
+        screen.set_cell(sx, y2 + 1, ' ', shadow_attr);
     }
 
     // Bordo superiore e inferiore

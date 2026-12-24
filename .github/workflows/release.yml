@@ -4,11 +4,26 @@
 
 name: Release
 
+# Builds the cross-platform binaries and publishes a GitHub release.
+#
+# Three ways it runs:
+#   1. Automatically on push to main whenever `version` in Cargo.toml is bumped
+#      to a version whose tag vX.Y.Z does not exist yet (tag is created and
+#      published automatically; if the tag already exists, build/publish are skipped).
+#   2. Manually (Actions > Release > Run workflow) on main, leaving "tag" empty
+#      (or specifying an existing tag to rebuild and republish it).
+#   3. Pushing a version tag yourself, e.g.:
+#        git tag -a v0.2.0 -m "Release v0.2.0" && git push origin v0.2.0
 on:
   push:
-    tags:
-      - 'v*'
+    branches: [main]
+    tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag to publish, e.g. v0.2.0 (empty = v + version in Cargo.toml, created if missing)"
+        required: false
+        default: ""
 
 permissions:
   contents: write
@@ -17,95 +32,179 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+      should_release: ${{ steps.tag.outputs.should_release }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Resolve, verify and create the tag
+        id: tag
+        env:
+          INPUT_TAG: ${{ github.event.inputs.tag }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          cargo_version() {
+            grep -m1 '^version' Cargo.toml | sed -E 's/version *= *"(.*)"/\1/'
+          }
+
+          if [ -n "$INPUT_TAG" ]; then
+            TAG="$INPUT_TAG"
+          elif [ "$GITHUB_REF_TYPE" = "tag" ]; then
+            TAG="$GITHUB_REF_NAME"
+          else
+            TAG="v$(cargo_version)"
+          fi
+
+          if ! printf '%s' "$TAG" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "::error::Invalid tag '$TAG' (expected vX.Y.Z)"
+            exit 1
+          fi
+
+          if git ls-remote --exit-code --tags origin "refs/tags/$TAG" > /dev/null; then
+            tag_exists=true
+            # On automatic push to main, skip if this Cargo.toml version is already released.
+            if [ "$GITHUB_EVENT_NAME" = "push" ] && [ "$GITHUB_REF_TYPE" = "branch" ]; then
+              echo "Tag $TAG already exists; skipping automatic release (bump Cargo.toml version or run workflow_dispatch to republish)."
+              echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+              echo "should_release=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            git fetch --depth 1 origin "refs/tags/$TAG"
+            git checkout -q FETCH_HEAD
+          else
+            tag_exists=false
+            if [ "$GITHUB_REF_NAME" != "$DEFAULT_BRANCH" ]; then
+              echo "::error::Tag $TAG does not exist yet: run the workflow on $DEFAULT_BRANCH to create it"
+              exit 1
+            fi
+          fi
+
+          version=$(cargo_version)
+          if [ "v$version" != "$TAG" ]; then
+            echo "::error::Tag $TAG does not match version in Cargo.toml (v$version)"
+            exit 1
+          fi
+
+          if [ "$tag_exists" = "false" ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git tag -a "$TAG" -m "Release $TAG"
+            git push origin "$TAG"
+            echo "Created tag $TAG at $(git rev-parse --short HEAD)"
+          else
+            echo "Using existing tag $TAG"
+          fi
+
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "should_release=true" >> "$GITHUB_OUTPUT"
+
   build:
-    name: Build (${{ matrix.name }})
-    runs-on: ${{ matrix.os }}
+    needs: prepare
+    if: needs.prepare.outputs.should_release == 'true'
+    env:
+      TAG: ${{ needs.prepare.outputs.tag }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - name: windows-x64
-            os: windows-latest
+          - os: windows-latest
             target: x86_64-pc-windows-msvc
-          - name: macos-arm64
-            os: macos-latest
-            target: aarch64-apple-darwin
-          - name: macos-x64
-            os: macos-latest
-            target: x86_64-apple-darwin
-          - name: linux-x86_64
-            os: ubuntu-latest
+            name: windows-x64
+            exe: aurora.exe
+          - os: ubuntu-22.04
             target: x86_64-unknown-linux-gnu
-
+            name: linux-x64
+            exe: aurora
+          - os: macos-15
+            target: aarch64-apple-darwin
+            name: macos-arm64
+            exe: aurora
+          - os: macos-15
+            target: x86_64-apple-darwin
+            name: macos-x64
+            exe: aurora
+    runs-on: ${{ matrix.os }}
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.TAG }}
 
-      - name: Install Rust toolchain (${{ matrix.target }})
-        uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
 
-      - name: Extract release version
-        id: ver
-        shell: bash
-        run: |
-          if [[ "${GITHUB_REF_NAME}" == v* ]]; then
-            echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
-          else
-            VER="$(grep -E '^version\s*=' Cargo.toml | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/')"
-            echo "version=${VER:-0.1.0}" >> "$GITHUB_OUTPUT"
-          fi
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
 
-      - name: Package Windows release
+      - name: Test
+        if: matrix.target != 'x86_64-apple-darwin'
+        run: cargo test --workspace --target ${{ matrix.target }}
+
+      - name: Build release
+        run: cargo build --release -p aurora-cli --target ${{ matrix.target }}
+
+      - name: Package (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
-        run: .\scripts\release-windows.ps1 -Version "${{ steps.ver.outputs.version }}" -Target "${{ matrix.target }}"
-
-      - name: Package macOS release
-        if: runner.os == 'macOS'
-        shell: bash
         run: |
-          chmod +x scripts/release-macos.sh
-          ./scripts/release-macos.sh --version "${{ steps.ver.outputs.version }}" --target "${{ matrix.target }}"
+          $dir = "aurora-rs-${{ matrix.name }}-$env:TAG"
+          New-Item -ItemType Directory -Force "$dir/docs" | Out-Null
+          Copy-Item target/${{ matrix.target }}/release/${{ matrix.exe }} $dir/
+          Copy-Item README.md, LICENSE, CHANGELOG.md $dir/
+          Copy-Item docs/USER-GUIDE.md $dir/docs/
+          Compress-Archive -Path "$dir/*" -DestinationPath "$dir.zip" -Force
+          "ARCHIVE=$dir.zip" | Out-File -FilePath $env:GITHUB_ENV -Append
 
-      - name: Package Linux release
-        if: runner.os == 'Linux'
-        shell: bash
+      - name: Package (Linux/macOS)
+        if: runner.os != 'Windows'
         run: |
-          chmod +x scripts/release-linux.sh
-          ./scripts/release-linux.sh --version "${{ steps.ver.outputs.version }}" --target "${{ matrix.target }}"
+          dir="aurora-rs-${{ matrix.name }}-$TAG"
+          mkdir -p "$dir/docs"
+          cp target/${{ matrix.target }}/release/${{ matrix.exe }} "$dir/"
+          chmod +x "$dir/${{ matrix.exe }}"
+          cp README.md LICENSE CHANGELOG.md "$dir/"
+          cp docs/USER-GUIDE.md "$dir/docs/"
+          tar -czf "$dir.tar.gz" "$dir"
+          echo "ARCHIVE=$dir.tar.gz" >> "$GITHUB_ENV"
 
-      - name: Upload release artifacts
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
-          name: dist-${{ matrix.name }}
-          path: |
-            dist/*.zip
-            dist/*.tar.gz
-            dist/SHA256SUMS.txt
+          name: ${{ matrix.name }}
+          path: ${{ env.ARCHIVE }}
 
   publish:
-    name: Publish GitHub Release
-    needs: build
-    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [prepare, build]
+    if: needs.prepare.outputs.should_release == 'true'
+    env:
+      TAG: ${{ needs.prepare.outputs.tag }}
     runs-on: ubuntu-latest
     steps:
-      - name: Download all platform artifacts
-        uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
-          path: artifacts
+          path: dist
+          merge-multiple: true
 
-      - name: Combine SHA256SUMS and collect archives
-        shell: bash
-        run: |
-          mkdir -p release-files
-          find artifacts -type f \( -name '*.zip' -o -name '*.tar.gz' \) -exec cp {} release-files/ \;
-          cat artifacts/*/SHA256SUMS.txt | sort -k2 > release-files/SHA256SUMS.txt
-          ls -la release-files/
+      - name: Checksum
+        run: cd dist && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt
 
-      - name: Create GitHub Release
-        uses: softprops/action-gh-release@v2
+      - uses: softprops/action-gh-release@v3
         with:
+          tag_name: ${{ env.TAG }}
+          name: Aurora-RS ${{ env.TAG }}
+          files: dist/*
           generate_release_notes: true
-          files: release-files/*
+          body: |
+            ## Downloads
+            | Platform | File |
+            |---|---|
+            | Windows 10/11 (x64) | `aurora-rs-windows-x64-${{ env.TAG }}.zip` |
+            | Linux (x64) | `aurora-rs-linux-x64-${{ env.TAG }}.tar.gz` |
+            | macOS Apple Silicon (M1/M2/M3…) | `aurora-rs-macos-arm64-${{ env.TAG }}.tar.gz` |
+            | macOS Intel | `aurora-rs-macos-x64-${{ env.TAG }}.tar.gz` |
+
+            > macOS: the binary is unsigned. On first run, right-click → Open,
+            > or run `xattr -d com.apple.quarantine ./aurora`.

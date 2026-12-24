@@ -5,6 +5,7 @@
 //! Sistema Finestre MDI di Aurora/32: z-order, bordi, ombre, titoli, scrollbar,
 //! buffer windows (con syntax highlighting, mark, fold, hex) e video windows.
 
+use crate::default_menus::{default_edit_menubar, default_fmgr_menubar, default_menus};
 use crate::menu::{ActiveMenuState, MenuColors, UiMenu, render_menubar, render_pulldown};
 use crate::screen::{Cell, VirtualScreen};
 use aurora_buffer::{Buffer, BufferManager, Mark};
@@ -110,6 +111,7 @@ pub struct Window {
     pub rect: Rect,
     pub saved_rect: Option<Rect>,
     pub visible: bool,
+    pub maximized: bool,
     pub has_border: bool,
     pub has_shadow: bool,
     pub has_vscroll: bool,
@@ -119,6 +121,8 @@ pub struct Window {
     pub title: String,
     pub status_msg: String,
     pub eot_string: String,
+    pub mode_flags: String,
+    pub fmgr_drives: Vec<String>,
     pub event_obj: String,
     pub cursor_id: Option<CursId>,
     pub buf_id: Option<BufId>,
@@ -162,6 +166,7 @@ impl Window {
             rect,
             saved_rect: None,
             visible: true,
+            maximized: false,
             has_border: true,
             has_shadow: true,
             has_vscroll: true,
@@ -170,7 +175,9 @@ impl Window {
             border: BorderStyle::SINGLE,
             title: String::new(),
             status_msg: String::new(),
-            eot_string: String::from("- End of File -"),
+            eot_string: String::from("------ End of Text ------"),
+            mode_flags: String::from("A U"),
+            fmgr_drives: Vec::new(),
             event_obj: String::from(match kind {
                 WindowKind::Edit => "edit",
                 WindowKind::FileManager => "fmgr",
@@ -290,17 +297,29 @@ impl Window {
 
     pub fn client_rect(&self) -> Rect {
         let menu_offset = if self.has_menubar { 1 } else { 0 };
-        if self.has_border {
+        let drive_offset = if self.kind == WindowKind::FileManager && !self.fmgr_drives.is_empty() {
+            1
+        } else {
+            0
+        };
+        if self.maximized {
+            Rect {
+                x1: self.rect.x1,
+                y1: self.rect.y1 + 1 + menu_offset + drive_offset,
+                x2: self.rect.x2,
+                y2: self.rect.y2,
+            }
+        } else if self.has_border {
             Rect {
                 x1: self.rect.x1 + 1,
-                y1: self.rect.y1 + 1 + menu_offset,
+                y1: self.rect.y1 + 1 + menu_offset + drive_offset,
                 x2: self.rect.x2 - 1,
                 y2: self.rect.y2 - 1,
             }
         } else {
             Rect {
                 x1: self.rect.x1,
-                y1: self.rect.y1 + menu_offset,
+                y1: self.rect.y1 + menu_offset + drive_offset,
                 x2: self.rect.x2,
                 y2: self.rect.y2,
             }
@@ -346,6 +365,15 @@ impl Window {
     pub fn hit_test(&self, x: i32, y: i32) -> WindowRegion {
         if !self.visible || !self.rect.contains(x, y) {
             return WindowRegion::Outside;
+        }
+        if self.maximized {
+            if y == self.rect.y1 {
+                if x == self.rect.x1 + 1 {
+                    return WindowRegion::CloseButton;
+                }
+                return WindowRegion::TitleBar;
+            }
+            return WindowRegion::Client;
         }
         if !self.has_border {
             return WindowRegion::Client;
@@ -408,9 +436,9 @@ impl WindowManager {
             next_id: 1,
             bg_char: '░',
             palette: AuroraPalette::default(),
-            edit_menubar: None,
-            fmgr_menubar: None,
-            menus: HashMap::new(),
+            edit_menubar: Some(default_edit_menubar()),
+            fmgr_menubar: Some(default_fmgr_menubar()),
+            menus: default_menus(),
             active_menu: None,
         }
     }
@@ -453,6 +481,123 @@ impl WindowManager {
 
     pub fn top_window(&self) -> Option<WinId> {
         self.z_order.last().copied()
+    }
+
+    pub fn bottom_window(&self) -> Option<WinId> {
+        self.z_order.first().copied()
+    }
+
+    pub fn z_order_ids(&self) -> &[WinId] {
+        &self.z_order
+    }
+
+    pub fn window_count(&self) -> usize {
+        self.z_order.len()
+    }
+
+    /// Porta la finestra più in fondo in cima (`nextwindow` / `Ctrl+A`).
+    pub fn next_window(&mut self) -> Option<WinId> {
+        if self.z_order.len() <= 1 {
+            return self.top_window();
+        }
+        let first = self.z_order.remove(0);
+        self.z_order.push(first);
+        Some(first)
+    }
+
+    /// Porta la finestra in cima sul fondo, attivando la precedente (`prevwindow`).
+    pub fn prev_window(&mut self) -> Option<WinId> {
+        if self.z_order.len() <= 1 {
+            return self.top_window();
+        }
+        let top = self.z_order.pop()?;
+        self.z_order.insert(0, top);
+        self.top_window()
+    }
+
+    /// Dispone le finestre visibili a cascata (`cascade`).
+    pub fn cascade(&mut self, area: Rect) {
+        let vis: Vec<WinId> = self
+            .z_order
+            .iter()
+            .copied()
+            .filter(|id| self.windows.get(id).is_some_and(|w| w.visible))
+            .collect();
+        for (i, id) in vis.into_iter().enumerate() {
+            let off = (i as i32) * 2;
+            let x1 = (area.x1 + off).min((area.x2 - 15).max(area.x1));
+            let y1 = (area.y1 + off / 2).min((area.y2 - 6).max(area.y1));
+            if let Some(win) = self.windows.get_mut(&id) {
+                win.rect = Rect {
+                    x1,
+                    y1,
+                    x2: area.x2,
+                    y2: area.y2,
+                };
+                win.has_shadow = true;
+                win.resize_video_surface();
+            }
+        }
+    }
+
+    /// Massimizza o ripristina una finestra (`maximize` / `restore`).
+    pub fn toggle_maximize(&mut self, id: WinId, area: Rect) {
+        if let Some(win) = self.windows.get_mut(&id) {
+            if let Some(saved) = win.saved_rect.take() {
+                win.rect = saved;
+            } else {
+                win.saved_rect = Some(win.rect);
+                win.rect = area;
+            }
+            win.resize_video_surface();
+        }
+    }
+
+    /// Restituisce l'indice della voce di menubar cliccata alla coordinata `x`.
+    pub fn menubar_item_at(&self, win: &Window, x: i32) -> Option<usize> {
+        let bar = match win.kind {
+            WindowKind::FileManager => self.fmgr_menubar.as_ref()?,
+            _ => self.edit_menubar.as_ref()?,
+        };
+        let mut cur_x = if win.maximized || !win.has_border {
+            win.rect.x1
+        } else {
+            win.rect.x1 + 1
+        };
+        for (i, item) in bar.items.iter().enumerate() {
+            let w = item.parsed.display.chars().count() as i32 + 2;
+            if x >= cur_x && x < cur_x + w {
+                return Some(i);
+            }
+            cur_x += w;
+        }
+        None
+    }
+
+    /// Restituisce il drive cliccato sulla barra `<♦>  <C>  <D> ...` (`browse.png`).
+    /// Restituisce `Some("")` per `<♦>` (refresh) o `Some("C")` per un drive.
+    pub fn drive_at(&self, win: &Window, x: i32) -> Option<String> {
+        if win.kind != WindowKind::FileManager || win.fmgr_drives.is_empty() {
+            return None;
+        }
+        let dx1 = if win.maximized || !win.has_border {
+            win.rect.x1
+        } else {
+            win.rect.x1 + 1
+        };
+        let mut cx = dx1;
+        if x >= cx && x < cx + 3 {
+            return Some(String::new());
+        }
+        cx += 5;
+        for drv in &win.fmgr_drives {
+            let item_w = drv.chars().count() as i32 + 2;
+            if x >= cx && x < cx + item_w {
+                return Some(drv.clone());
+            }
+            cx += item_w + 2;
+        }
+        None
     }
 
     pub fn bring_to_front(&mut self, id: WinId) -> bool {
@@ -544,15 +689,28 @@ impl WindowManager {
             let is_active = Some(id) == top_id;
             render_window(screen, win, is_active, buffers, syntax_lookup);
 
-            if win.has_menubar {
+            let show_bar = win.has_menubar || (is_active && self.active_menu.is_some());
+            if show_bar {
                 let bar = match win.kind {
                     WindowKind::FileManager => self.fmgr_menubar.as_ref(),
                     _ => self.edit_menubar.as_ref(),
                 };
                 if let Some(bar) = bar {
-                    let bar_y = if win.has_border { win.rect.y1 + 1 } else { win.rect.y1 };
-                    let bar_x = if win.has_border { win.rect.x1 + 1 } else { win.rect.x1 };
-                    let bar_w = if win.has_border { win.rect.width() - 2 } else { win.rect.width() };
+                    let bar_y = if win.maximized || win.has_border {
+                        win.rect.y1 + 1
+                    } else {
+                        win.rect.y1
+                    };
+                    let bar_x = if win.maximized || !win.has_border {
+                        win.rect.x1
+                    } else {
+                        win.rect.x1 + 1
+                    };
+                    let bar_w = if win.maximized || !win.has_border {
+                        win.rect.width()
+                    } else {
+                        win.rect.width() - 2
+                    };
                     let mcolors = match win.kind {
                         WindowKind::FileManager => MenuColors::for_fmgr(&self.palette, is_active),
                         _ => MenuColors::for_edit(&self.palette, is_active),
@@ -563,9 +721,9 @@ impl WindowManager {
                         None
                     };
                     let positions = render_menubar(screen, bar_x, bar_y, bar_w, bar, sel_bar, mcolors);
-                    if is_active {
-                        if let Some(am) = &self.active_menu {
-                            if am.pulldown_open {
+                    if is_active
+                        && let Some(am) = &self.active_menu
+                            && am.pulldown_open {
                                 let mname = am
                                     .active_menu_name
                                     .as_deref()
@@ -575,8 +733,50 @@ impl WindowManager {
                                     active_pulldown = Some((px, bar_y + 1, menu, am.item_index, mcolors));
                                 }
                             }
-                        }
+                }
+            }
+
+            // Classic Aurora File Manager Drive Bar (`<♦>  <C>  <E>  <M>  <T>  <U>`, browse.png!)
+            if win.kind == WindowKind::FileManager && !win.fmgr_drives.is_empty() {
+                let dy = win.rect.y1 + 1 + if win.has_menubar { 1 } else { 0 };
+                let dx1 = if win.maximized || !win.has_border {
+                    win.rect.x1
+                } else {
+                    win.rect.x1 + 1
+                };
+                let dw = if win.maximized || !win.has_border {
+                    win.rect.width()
+                } else {
+                    win.rect.width() - 2
+                };
+                let bar_attr = self.palette.get(palette_slot::FMGR_MENU); // black on gray
+                let hk_attr = ColorAttr::from_fg_bg(
+                    self.palette.get(palette_slot::FMGR_MENU_HOTKEY).fg(),
+                    bar_attr.bg(),
+                ); // red on gray
+                let diamond_attr = ColorAttr::from_fg_bg(14, bar_attr.bg()); // yellow on gray
+                for ox in 0..dw {
+                    screen.set_cell(dx1 + ox, dy, ' ', bar_attr);
+                }
+                let mut cx = dx1;
+                // `<♦>` button flush left (exact match with browse.png!)
+                if cx + 3 <= dx1 + dw {
+                    screen.set_cell(cx, dy, '<', bar_attr);
+                    screen.set_cell(cx + 1, dy, '♦', diamond_attr);
+                    screen.set_cell(cx + 2, dy, '>', bar_attr);
+                    cx += 5;
+                }
+                for drv in &win.fmgr_drives {
+                    let item_w = drv.chars().count() as i32 + 2;
+                    if cx + item_w > dx1 + dw {
+                        break;
                     }
+                    screen.set_cell(cx, dy, '<', bar_attr);
+                    for (ci, ch) in drv.chars().enumerate() {
+                        screen.set_cell(cx + 1 + ci as i32, dy, ch, hk_attr);
+                    }
+                    screen.set_cell(cx + item_w - 1, dy, '>', bar_attr);
+                    cx += item_w + 2;
                 }
             }
         }
@@ -605,8 +805,8 @@ fn render_window<'a>(
     let corner_attr = if is_active { win.corner_attr } else { win.inactive_corner_attr };
     let title_attr = if is_active { win.title_attr } else { win.inactive_title_attr };
 
-    // 1. Ombra (stile Aurora: 2 colonne a destra, 1 riga sotto)
-    if win.has_shadow {
+    // 1. Ombra (stile Aurora: 2 colonne a destra, 1 riga sotto; solo se non massimizzata)
+    if win.has_shadow && !win.maximized {
         for y in (r.y1 + 1)..=(r.y2 + 1) {
             screen.apply_shadow(r.x2 + 1, y);
             screen.apply_shadow(r.x2 + 2, y);
@@ -616,8 +816,81 @@ fn render_window<'a>(
         }
     }
 
-    // 2. Bordo, angoli (`corner_attr`), controlli (`control_attr`) e titolo (`title_attr`)
-    if win.has_border {
+    // 2. Barra titolo / bordi
+    if win.maximized {
+        // Exact Aurora/32 maximized full-width Row 0 title + live status bar (edit.png & browse.png!)
+        for x in r.x1..=r.x2 {
+            screen.set_cell(x, r.y1, ' ', title_attr);
+        }
+        // Left close dash `─`
+        screen.set_cell(r.x1 + 1, r.y1, '─', ColorAttr::from_fg_bg(7, title_attr.bg()));
+
+        // Right-side Edit live status indicators (exact match with edit.png, alt+b.png, binary edit.png!)
+        let mut right_start = r.x2 - 2;
+        if win.kind == WindowKind::Edit
+            && let Some(buf) = win.buf_id.and_then(|bid| buffers.get(bid)) {
+                let (cursor_pos, insert_mode) = win
+                    .cursor_id
+                    .and_then(|cid| buffers.cursor(cid))
+                    .map(|c| (c.pos, c.insert_mode))
+                    .unwrap_or((Position::new(1, 1), true));
+                let total_lines = buf.line_count();
+                let char_tag = if let Some(line) = buf.line(cursor_pos.row) {
+                    if let Some(raw) = &line.raw_bytes {
+                        if cursor_pos.col >= 1 && cursor_pos.col <= raw.len() {
+                            format!("[{:02X}]", raw[cursor_pos.col - 1])
+                        } else {
+                            "[EL]".to_string()
+                        }
+                    } else {
+                        let chars: Vec<char> = line.text.chars().collect();
+                        if cursor_pos.col >= 1 && cursor_pos.col <= chars.len() {
+                            let code = chars[cursor_pos.col - 1] as u32;
+                            format!("[{:02X}]", code & 0xFF)
+                        } else {
+                            "[EL]".to_string()
+                        }
+                    }
+                } else {
+                    "[EL]".to_string()
+                };
+                let ins_ch = if insert_mode { 'I' } else { 'O' };
+                let mod_ch = if buf.changed { '*' } else { ' ' };
+                let right_status = format!(
+                    "{mod_ch} {}   {ins_ch}   {char_tag}  C {:<4} L {:<5} of {:<5} ",
+                    win.mode_flags, cursor_pos.col, cursor_pos.row, total_lines
+                );
+                let rw = right_status.chars().count() as i32;
+                let rx = (r.x2 - 2 - rw).max(r.x1 + 4);
+                right_start = rx;
+                screen.write_str(rx, r.y1, &right_status, title_attr);
+            }
+
+        // Left title / status message (smart left-truncation with `...` so filename is ALWAYS visible!)
+        let title_text = if !win.status_msg.is_empty() {
+            &win.status_msg
+        } else {
+            &win.title
+        };
+        if !title_text.is_empty() {
+            let max_left = (right_start - (r.x1 + 3) - 1).max(4) as usize;
+            let chars: Vec<char> = title_text.chars().collect();
+            let display = if chars.len() <= max_left {
+                title_text.to_string()
+            } else if max_left > 3 {
+                let tail: String = chars[chars.len() - (max_left - 3)..].iter().collect();
+                format!("...{tail}")
+            } else {
+                chars.iter().take(max_left).collect()
+            };
+            screen.write_str(r.x1 + 3, r.y1, &display, title_attr);
+        }
+
+        // Yellow maximize/restore triangle `▼` at far right (exact match with all 11 screenshots!)
+        if r.x2 >= r.x1 + 2 {
+            screen.set_cell(r.x2 - 1, r.y1, '▼', ColorAttr::from_fg_bg(14, title_attr.bg()));
+        }
+    } else if win.has_border {
         screen.set_cell(r.x1, r.y1, b.tl, corner_attr);
         screen.set_cell(r.x2, r.y1, b.tr, corner_attr);
         screen.set_cell(r.x1, r.y2, b.bl, corner_attr);
@@ -653,8 +926,8 @@ fn render_window<'a>(
         return;
     }
 
-    if let Some(buf_id) = win.buf_id {
-        if let Some(buf) = buffers.get(buf_id) {
+    if let Some(buf_id) = win.buf_id
+        && let Some(buf) = buffers.get(buf_id) {
             let cursor_pos = win
                 .cursor_id
                 .and_then(|cid| buffers.cursor(cid))
@@ -668,7 +941,6 @@ fn render_window<'a>(
             render_buffer_client(screen, win, buf, cursor_pos, active_mark, is_active, syn);
             return;
         }
-    }
 
     // Video window
     let w = cr.width() as usize;
@@ -702,8 +974,8 @@ fn render_buffer_client(
         }
     }
 
-    // Scrollbar verticale (active vs inactive slot 22 / 27)
-    if win.has_border && win.has_vscroll && vis_rows >= 2 {
+    // Scrollbar verticale (solo in finestre con bordo non massimizzate)
+    if win.has_border && !win.maximized && win.has_vscroll && vis_rows >= 2 {
         let s_attr = if is_active { win.scroll_attr } else { win.inactive_scroll_attr };
         let total = buf.line_count().max(1);
         let thumb = ((win.view_top.saturating_sub(1) * (vis_rows - 1)) / total)
@@ -744,10 +1016,17 @@ fn render_buffer_client(
             win.text_attr
         };
 
+        let mark_cell_attr = if is_curs_row {
+            // Exact match with `alt+l end.png`: yellow text on cyan mark background on cursor line!
+            ColorAttr::from_fg_bg(win.cursor_line_attr.fg(), win.mark_attr.bg())
+        } else {
+            win.mark_attr
+        };
+
         for dx in 0..vis_cols {
             let col_1 = win.view_left + dx;
             let cell_attr = if active_mark.is_some_and(|m| m.contains(row_1, col_1)) {
-                win.mark_attr
+                mark_cell_attr
             } else {
                 base_attr
             };
@@ -765,6 +1044,22 @@ fn render_buffer_client(
             let formatted = format!("{offset:08X}: {hex_part} | {ascii_part}");
             let clipped: String = formatted.chars().skip(win.view_left - 1).take(vis_cols).collect();
             screen.write_str(cr.x1, sy, &clipped, base_attr);
+        } else if buf.binary_len.is_some() {
+            // Fixed-record binary edit mode (`/b16`, exact match with `binary edit.png`!)
+            let raw = line.raw_bytes.as_deref().unwrap_or(line.text.as_bytes());
+            let start_c = win.view_left.saturating_sub(1);
+            for dx in 0..vis_cols {
+                let ci = start_c + dx;
+                if ci >= raw.len() {
+                    break;
+                }
+                let b = raw[ci];
+                let ch = cp437_display_glyph(b);
+                let col_1 = ci + 1;
+                let in_mark = active_mark.is_some_and(|m| m.contains(row_1, col_1));
+                let attr = if in_mark { mark_cell_attr } else { base_attr };
+                screen.set_cell(cr.x1 + dx as i32, sy, ch, attr);
+            }
         } else {
             let expanded = aurora_buffer::detab_string(&line.text, buf.tab_width);
             let spans = if let Some(syn) = syntax {
@@ -784,7 +1079,7 @@ fn render_buffer_client(
                 }
                 let col_1 = ci + 1;
                 let in_mark = active_mark.is_some_and(|m| m.contains(row_1, col_1));
-                let mut attr = if in_mark { win.mark_attr } else { base_attr };
+                let mut attr = if in_mark { mark_cell_attr } else { base_attr };
                 if !in_mark || syntax.is_some_and(|s| s.options.show_in_block) {
                     for sp in &spans {
                         if ci >= sp.start_char && ci < sp.end_char {
@@ -801,7 +1096,7 @@ fn render_buffer_client(
             }
         }
 
-        if is_active && is_curs_row {
+        if is_active && is_curs_row && win.kind != WindowKind::FileManager {
             let app_col = line.apparent_col(cursor_pos.col, buf.tab_width);
             if app_col >= win.view_left {
                 let cx = app_col - win.view_left;
@@ -812,5 +1107,21 @@ fn render_buffer_client(
         }
 
         row_1 += 1;
+    }
+}
+
+/// Maps any byte `0x00..=0xFF` to its classic visible DOS CP437 glyph (exact match with `binary edit.png`:
+/// `0x0D` -> `♪`, `0x0A` -> `◙`, `0x09` -> `○`, etc.).
+fn cp437_display_glyph(b: u8) -> char {
+    const CTRL_GLYPHS: [char; 32] = [
+        ' ', '☺', '☻', '♥', '♦', '♣', '♠', '•', '◘', '○', '◙', '♂', '♀', '♪', '♫', '☼',
+        '►', '◄', '↕', '‼', '¶', '§', '▬', '↨', '↑', '↓', '→', '←', '∟', '↔', '▲', '▼',
+    ];
+    if b < 32 {
+        CTRL_GLYPHS[b as usize]
+    } else if b == 0x7F {
+        '⌂'
+    } else {
+        aurora_core::cp437_to_char(b)
     }
 }

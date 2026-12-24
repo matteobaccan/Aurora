@@ -38,7 +38,7 @@
 
 Each milestone produces **compilable, tested, and independently verifiable** software, building bottom-up toward full `MAIN.AML` loading.
 
-### Milestone M0 — Foundations and Specifications *(current)*
+### Milestone M0 — Foundations and Specifications *(completed)*
 - **Goal**: Complete specifications in `docs/specs/` and Cargo workspace skeleton (`aurora-rs`).
 - **Acceptance criteria**: `cargo check --workspace` and `cargo test --workspace` pass across all crates.
 
@@ -91,5 +91,5 @@ Each milestone produces **compilable, tested, and independently verifiable** sof
 - **Goal**: Run the entire `D:\a` suite directly: `MAIN.AML`, `EXT.AML`, `KBD.AML`, `MENU.AML`, `MOUSE.AML`, `CONFIG.AML`, `COLOR.AML`, `SYNTAX.AML`, `TRAN.AML`, all `CFG/*.AML`, all `MACRO/*.AML`, `STYLE/*.AML`, `PALETTE/*.AML`.
 - **Acceptance criteria**: End-to-end tests covering file opening, multi-file search/replace (`SCAN`/`SCAN3`), folding, hex mode, file manager, `TRAN.AML` macros, desktop save/restore, and `default.prj`.
 
-### Milestone M9 — Polish, Performance, Packaging, and Optional Modernizations
-- **Goal**: Performance profiling (rendering, loading huge files, search), single-binary packaging for Windows / Linux / macOS, compatible CLI (`-x`, `-c`, file + line opening), optional TrueColor themes and future LSP/modernizations without breaking AML compatibility.
+### Milestone M9 — Polish, Performance, Packaging, and Optional Modernizations *(completed in v0.2.0)*
+- **Goal**: Authentic borderless Aurora/32 graphics & VGA RGB palette, single-binary zero-dependency packaging for Windows / Linux / macOS, full CLI alignment (`--aml-dir`, `--run`/`-x`, `--eval`/`-c`, `--boot`, `--parse`, `--parse-dir`, `--palette`, `--render`/`--preview`, `--desk`, `file:line`, `file/bN`), `KBD.AML` + `a.asm` keybindings, two-press marking, unsaved-changes confirmation dialog, floating 7-row `Alt+E` Prompt with history, and Macro List dialog.

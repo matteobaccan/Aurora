@@ -30,8 +30,8 @@ pub fn parse_ansi_input(bytes: &[u8]) -> Option<(InputEvent, usize)> {
         // CSI: ESC [ ...
         if bytes[1] == b'[' {
             // SGR Mouse: ESC [ < Cb ; Cx ; Cy M/m
-            if bytes.len() >= 6 && bytes[2] == b'<' {
-                if let Some(end_idx) = bytes[3..].iter().position(|&b| b == b'M' || b == b'm') {
+            if bytes.len() >= 6 && bytes[2] == b'<'
+                && let Some(end_idx) = bytes[3..].iter().position(|&b| b == b'M' || b == b'm') {
                     let end = 3 + end_idx;
                     let is_release = bytes[end] == b'm';
                     let body = std::str::from_utf8(&bytes[3..end]).ok()?;
@@ -69,7 +69,6 @@ pub fn parse_ansi_input(bytes: &[u8]) -> Option<(InputEvent, usize)> {
                         end + 1,
                     ));
                 }
-            }
             // CSI standard: termina con byte 0x40..=0x7E
             if let Some(rel_end) = bytes[2..].iter().position(|&b| (0x40..=0x7E).contains(&b)) {
                 let end = 2 + rel_end;
@@ -168,8 +167,8 @@ pub fn parse_ansi_input(bytes: &[u8]) -> Option<(InputEvent, usize)> {
     }
 
     // Carattere UTF-8 stampabile
-    if let Ok(s) = std::str::from_utf8(bytes) {
-        if let Some(ch) = s.chars().next() {
+    if let Ok(s) = std::str::from_utf8(bytes)
+        && let Some(ch) = s.chars().next() {
             return Some((
                 InputEvent::Key {
                     aml_name: format!("<{ch}>"),
@@ -178,7 +177,6 @@ pub fn parse_ansi_input(bytes: &[u8]) -> Option<(InputEvent, usize)> {
                 ch.len_utf8(),
             ));
         }
-    }
     None
 }
 
@@ -264,6 +262,10 @@ pub fn map_win32_key(vk: u16, unicode_char: u16, ctrl: bool, alt: bool, shift: b
         0x28 => Some("down"),
         0x2D => Some("ins"),
         0x2E => Some("del"),
+        0x6A => Some("grey*"), // VK_MULTIPLY (a.asm line 5306 -> Paste)
+        0x6B => Some("grey+"), // VK_ADD      (a.asm line 5306 -> Copy)
+        0x6D => Some("grey-"), // VK_SUBTRACT (a.asm line 5306 -> Cut)
+        0x6F => Some("grey/"), // VK_DIVIDE   (a.asm line 5306 -> Clear)
         0x70 => Some("f1"),
         0x71 => Some("f2"),
         0x72 => Some("f3"),
@@ -286,6 +288,26 @@ pub fn map_win32_key(vk: u16, unicode_char: u16, ctrl: bool, alt: bool, shift: b
         });
     }
 
+    // Ctrl+simbolo / Alt+simbolo (`KBD.AML`: <ctrl ->, <alt ->, <alt [>, <alt ]>, <alt \>, <ctrl ]>, <ctrl \>)
+    if ctrl ^ alt {
+        let sym = match vk {
+            0xBD => Some("-"),
+            0xBB => Some("="),
+            0xDB => Some("["),
+            0xDC => Some("\\"),
+            0xDD => Some("]"),
+            0xBE => Some("."),
+            _ => None,
+        };
+        if let Some(s) = sym {
+            let pref = if ctrl { "ctrl " } else { "alt " };
+            return Some(InputEvent::Key {
+                aml_name: format!("<{pref}{s}>"),
+                ch: None,
+            });
+        }
+    }
+
     // Ctrl+lettera o Alt+lettera (non AltGr)
     if (ctrl ^ alt) && (0x41..=0x5A).contains(&vk) {
         let letter = (vk as u8 as char).to_ascii_lowercase();
@@ -305,14 +327,13 @@ pub fn map_win32_key(vk: u16, unicode_char: u16, ctrl: bool, alt: bool, shift: b
     }
 
     // Carattere stampabile (inclusi simboli AltGr e Unicode)
-    if unicode_char >= 0x20 {
-        if let Some(ch) = char::from_u32(unicode_char as u32) {
+    if unicode_char >= 0x20
+        && let Some(ch) = char::from_u32(unicode_char as u32) {
             return Some(InputEvent::Key {
                 aml_name: format!("<{ch}>"),
                 ch: Some(ch),
             });
         }
-    }
 
     None
 }

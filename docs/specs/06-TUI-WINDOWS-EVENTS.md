@@ -18,11 +18,11 @@ pub struct Cell {
 ```
 
 - **Virtual Screen**: configurable size even **larger than the physical terminal**, with panning (`pan`, `panto`, `getvidtop`/`bot`/`left`/`right`).
-- **Double Buffering + Diff Renderer**: `display` composites all visible windows in z-order (bottom to top) onto the virtual back-buffer, computes the diff against the front-buffer, and sends **only changed cells** to the terminal (`crossterm`) in a single buffered `flush`.
+- **Double Buffering + Diff Renderer**: `display` composites all visible windows in z-order (bottom to top) onto the virtual back-buffer, computes the diff against the front-buffer, and sends **only changed cells** to the terminal (`AnsiTerminalBackend` with `\x1b[?7l` auto-wrap protection and exact 24-bit TrueColor `VGA_RGB` SGR) in a single buffered `flush`.
 - **`setdisplay`**: enables/disables screen updates for flicker-free batch operations.
-- **Color palette**: preserves Aurora's 16-color VGA/CGA palette (`setpalette`, `getpalette`, attribute byte `(bg << 4) | fg`), mapped to terminal ANSI/RGB colors.
+- **Color palette**: preserves Aurora's exact 74-slot VGA palette (`COLOR.AML`, `setpalette`, `getpalette`) mapped to the authentic Win32 Console / Aurora 16-color RGB palette (`#000080` deep navy blue, `#008000` green, `#008080` teal cyan, `#800000` dark red, `#C0C0C0` silver gray, `#0000FF` bright blue, `#00FF00` bright green, `#00FFFF` bright cyan, `#FFFF00` yellow, `#FFFFFF` white).
 - **`TerminalBackend` trait**:
-  - `CrosstermBackend`: production implementation for Windows Terminal, conhost, Linux (xterm, kitty, alacritty, tmux, SSH), macOS Terminal/iTerm2.
+  - `AnsiTerminalBackend` + `RawTerminal`: zero-dependency production implementation (native Win32 Console API via `kernel32.dll` on Windows; `stty` + ANSI/SGR-1006 on Linux/macOS).
   - `HeadlessBackend`: in-memory implementation for automated TUI tests and snapshots without a TTY.
 
 ---
@@ -31,7 +31,12 @@ pub struct Cell {
 
 Each window (`WinId`) maintains:
 - **Geometry**: virtual rectangle `(x1, y1, x2, y2)`, hidden/visible state, z-order (`getcurrwin`, `getbotwin`, `getnextwin`, `getprevwin`, `setnextwin`, `setprevwin`), `parent`/`child` relationship (for dialogs and controls!).
-- **Frame (`setframe`, `setborder`, `setshadow`, `setshadow2`)**:
+- **Maximized Borderless Mode (default for Edit & File Manager)** (`maximized = true`):
+  - **Zero outer left/right/bottom borders** and **no separate bottom status bar**.
+  - **Row 0** is the full-width combined Title & Live Status Bar (`─ <path> ... T A U   I   [XX]  C ..  L ..  of ..  ▼` in Edit windows; `─ <dir>\*.* ... ▼` in File Manager).
+  - **Row 1** hosts the menubar (`FmgrMen` always visible in File Manager; `EditMen` shown on `F10`/`Esc` in Edit windows); **Row 2** in File Manager hosts the clickable drive bar (`<♦>  <C>  <D> ...`).
+  - **Built-in Reconstructed Menus (`default_menus.rs`)** + **Floating Modal Dialogs (`dialog.rs`)**: 7-row centered `Prompt` box (`Alt+E`, with `Up`/`Down` history and shadowed `Ok`/`Cancel`), `Yes`/`No`/`Cancel` unsaved-changes confirmation dialog, and scrollable `Macro List` (`Ctrl+F12`).
+- **Frame (`setframe`, `setborder`, `setshadow`, `setshadow2`)** (for non-maximized MDI windows):
   - Configurable borders (single, double, mixed, none, custom characters — with automatic CP437 → Unicode translation `┌─┐│└┘╔═╗║╚╝`).
   - Titles (multiple: top/bottom, left/center/right — `settitle`, `gettitle`, `say`).
   - Title-bar controls (`setwinctrl`, `getwinctrl`, e.g., close, minimize, maximize).

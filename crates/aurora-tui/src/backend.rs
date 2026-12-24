@@ -91,15 +91,15 @@ impl TerminalBackend for AnsiTerminalBackend {
 
     fn enter(&mut self) -> Result<()> {
         let mut out = io::stdout().lock();
-        // Alternate screen + nascondi cursore + mouse SGR 1006
-        write!(out, "\x1b[?1049h\x1b[?25l\x1b[?1000h\x1b[?1006h")
+        // Alternate screen + disable line wrap (prevents bottom-right scroll) + hide cursor + mouse SGR 1006
+        write!(out, "\x1b[?1049h\x1b[?7l\x1b[?25l\x1b[?1000h\x1b[?1006h")
             .and_then(|_| out.flush())
             .map_err(|e| aurora_core::AuroraError::Io(e.to_string()))
     }
 
     fn leave(&mut self) -> Result<()> {
         let mut out = io::stdout().lock();
-        write!(out, "\x1b[?1006l\x1b[?1000l\x1b[0m\x1b[?25h\x1b[?1049l")
+        write!(out, "\x1b[?1006l\x1b[?1000l\x1b[0m\x1b[?7h\x1b[?25h\x1b[?1049l")
             .and_then(|_| out.flush())
             .map_err(|e| aurora_core::AuroraError::Io(e.to_string()))
     }

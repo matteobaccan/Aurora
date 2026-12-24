@@ -72,6 +72,11 @@ if ($LASTEXITCODE -ne 0) { throw "Release build failed!" }
 $ExePath = Join-Path $RepoRoot "target\$Target\release\aurora.exe"
 if (-not (Test-Path $ExePath)) {
     $ExePath = Join-Path $RepoRoot "target\release\aurora.exe"
+} else {
+    # Keep default `target\release\aurora.exe` in sync so direct launches never hit a stale binary
+    $DefaultRelDir = Join-Path $RepoRoot "target\release"
+    New-Item -ItemType Directory -Force -Path $DefaultRelDir | Out-Null
+    Copy-Item $ExePath (Join-Path $DefaultRelDir "aurora.exe") -Force
 }
 
 $ArchLabel = if ($Target -like "aarch64*") { "arm64" } else { "x64" }

@@ -1,0 +1,823 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Aurora-RS — The Aurora Editor/32 Rewritten in Rust</title>
+  <meta name="description" content="Portable, zero-dependency cross-platform Rust rewrite of The Aurora Editor/32 v3.3 with full AML macro engine, borderless VGA TUI, interactive File Manager, and binary editing.">
+  <link rel="icon" type="image/png" href="assets/aurora-icon.png">
+
+  <!-- Open Graph -->
+  <meta property="og:title" content="Aurora-RS — The Aurora Editor/32 Rewritten in Rust">
+  <meta property="og:description" content="Cross-platform Rust rewrite of The Aurora Editor/32 v3.3 with borderless VGA TUI, 22 reconstructed menus, AML engine, LIB.X reconstruction, and zero external dependencies.">
+  <meta property="og:image" content="https://matteobaccan.github.io/Aurora/assets/social-preview.png">
+  <meta property="og:url" content="https://matteobaccan.github.io/Aurora/">
+  <meta property="og:type" content="website">
+
+  <!-- Google Fonts -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
+
+  <style>
+    :root {
+      --bg: #070a14;
+      --card-bg: rgba(13, 19, 36, 0.78);
+      --card-border: rgba(255, 255, 255, 0.09);
+      --accent-blue: #3b82f6;
+      --accent-cyan: #00ffff;
+      --accent-green: #00e676;
+      --accent-yellow: #fde047;
+      --text-main: #f8fafc;
+      --text-muted: #94a3b8;
+      --text-dim: #64748b;
+      --radius-sm: 8px;
+      --radius-md: 14px;
+      --radius-lg: 20px;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      background-color: var(--bg);
+      color: var(--text-main);
+      line-height: 1.6;
+      overflow-x: hidden;
+      background-image:
+        radial-gradient(circle at 18% 12%, rgba(0, 102, 255, 0.14) 0%, transparent 42%),
+        radial-gradient(circle at 82% 24%, rgba(0, 230, 118, 0.09) 0%, transparent 44%),
+        radial-gradient(circle at 50% 85%, rgba(0, 255, 255, 0.06) 0%, transparent 50%);
+    }
+
+    /* Header Nav */
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 100;
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+      background: rgba(7, 10, 20, 0.84);
+      border-bottom: 1px solid var(--card-border);
+      padding: 0.9rem 2rem;
+    }
+
+    .nav-container {
+      max-width: 1200px;
+      margin: 0 auto;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 1rem;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      text-decoration: none;
+      color: #fff;
+      font-weight: 800;
+      font-size: 1.25rem;
+      letter-spacing: -0.02em;
+    }
+
+    .brand img {
+      width: 32px;
+      height: 32px;
+      border-radius: 8px;
+    }
+
+    .nav-links {
+      display: flex;
+      align-items: center;
+      gap: 1.6rem;
+      list-style: none;
+    }
+
+    .nav-links a {
+      color: var(--text-muted);
+      text-decoration: none;
+      font-size: 0.92rem;
+      font-weight: 500;
+      transition: color 0.2s;
+    }
+
+    .nav-links a:hover {
+      color: #fff;
+    }
+
+    .btn-github {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      background: rgba(255, 255, 255, 0.08);
+      border: 1px solid var(--card-border);
+      color: #fff;
+      padding: 0.5rem 1rem;
+      border-radius: 999px;
+      font-size: 0.88rem;
+      font-weight: 600;
+      text-decoration: none;
+      transition: all 0.2s ease;
+    }
+
+    .btn-github:hover {
+      background: rgba(255, 255, 255, 0.16);
+      border-color: rgba(255, 255, 255, 0.25);
+      transform: translateY(-1px);
+    }
+
+    /* Container */
+    .container {
+      max-width: 1200px;
+      margin: 0 auto;
+      padding: 3rem 2rem;
+    }
+
+    /* Hero */
+    .hero {
+      text-align: center;
+      padding: 3.5rem 0 2rem;
+    }
+
+    .badge-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 0.35rem 1rem;
+      background: rgba(0, 230, 118, 0.1);
+      border: 1px solid rgba(0, 230, 118, 0.28);
+      border-radius: 999px;
+      color: #86efac;
+      font-size: 0.85rem;
+      font-weight: 600;
+      margin-bottom: 1.5rem;
+    }
+
+    .badge-dot {
+      width: 7px;
+      height: 7px;
+      background: var(--accent-green);
+      border-radius: 50%;
+      box-shadow: 0 0 10px var(--accent-green);
+    }
+
+    .hero h1 {
+      font-size: clamp(2.4rem, 5.5vw, 4.2rem);
+      font-weight: 800;
+      letter-spacing: -0.04em;
+      line-height: 1.08;
+      margin-bottom: 1.25rem;
+      background: linear-gradient(135deg, #ffffff 0%, #bae6fd 50%, #86efac 100%);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+    }
+
+    .hero p {
+      font-size: clamp(1.05rem, 2vw, 1.22rem);
+      color: var(--text-muted);
+      max-width: 780px;
+      margin: 0 auto 2.2rem;
+    }
+
+    .cta-group {
+      display: flex;
+      justify-content: center;
+      flex-wrap: wrap;
+      gap: 1rem;
+      margin-bottom: 3.5rem;
+    }
+
+    .btn-primary {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      background: linear-gradient(135deg, #2563eb 0%, #0ea5e9 100%);
+      color: #fff;
+      padding: 0.85rem 1.75rem;
+      border-radius: var(--radius-md);
+      font-weight: 700;
+      font-size: 1rem;
+      text-decoration: none;
+      box-shadow: 0 8px 26px rgba(37, 99, 235, 0.38);
+      transition: all 0.2s ease;
+    }
+
+    .btn-primary:hover {
+      transform: translateY(-2px);
+      box-shadow: 0 12px 32px rgba(14, 165, 233, 0.5);
+    }
+
+    .btn-secondary {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      background: rgba(255, 255, 255, 0.05);
+      border: 1px solid var(--card-border);
+      color: #fff;
+      padding: 0.85rem 1.5rem;
+      border-radius: var(--radius-md);
+      font-weight: 600;
+      font-size: 1rem;
+      text-decoration: none;
+      transition: all 0.2s ease;
+    }
+
+    .btn-secondary:hover {
+      background: rgba(255, 255, 255, 0.11);
+      border-color: rgba(255, 255, 255, 0.22);
+      transform: translateY(-2px);
+    }
+
+    /* Hero Banner Image */
+    .hero-banner {
+      position: relative;
+      margin: 0 auto 4.5rem;
+      max-width: 1080px;
+      border-radius: var(--radius-lg);
+      overflow: hidden;
+      box-shadow: 0 24px 65px rgba(0, 0, 0, 0.72), 0 0 0 1px var(--card-border);
+    }
+
+    .hero-banner img {
+      width: 100%;
+      height: auto;
+      display: block;
+    }
+
+    /* Section Title */
+    .section-title {
+      text-align: center;
+      margin-bottom: 2.5rem;
+    }
+
+    .section-title h2 {
+      font-size: 2.2rem;
+      font-weight: 800;
+      letter-spacing: -0.03em;
+      margin-bottom: 0.6rem;
+    }
+
+    .section-title p {
+      color: var(--text-muted);
+      font-size: 1.05rem;
+      max-width: 720px;
+      margin: 0 auto;
+    }
+
+    /* Live TUI Layout Previews (CSS replicas of exact Aurora/32 VGA screens) */
+    .showcase-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 2rem;
+      margin-bottom: 5rem;
+    }
+
+    @media (max-width: 900px) {
+      .showcase-grid {
+        grid-template-columns: 1fr;
+      }
+      .nav-links {
+        gap: 1rem;
+      }
+    }
+
+    .showcase-card {
+      background: var(--card-bg);
+      backdrop-filter: blur(12px);
+      border: 1px solid var(--card-border);
+      border-radius: var(--radius-lg);
+      padding: 1.6rem;
+      display: flex;
+      flex-direction: column;
+      gap: 0.9rem;
+      transition: transform 0.25s, border-color 0.25s;
+    }
+
+    .showcase-card:hover {
+      transform: translateY(-4px);
+      border-color: rgba(255, 255, 255, 0.18);
+    }
+
+    .showcase-card h3 {
+      font-size: 1.2rem;
+      font-weight: 700;
+    }
+
+    .showcase-card .sub {
+      color: var(--text-muted);
+      font-size: 0.9rem;
+    }
+
+    .tui-frame {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 0.76rem;
+      line-height: 1.38;
+      border-radius: 10px;
+      overflow: hidden;
+      box-shadow: 0 14px 36px rgba(0, 0, 0, 0.65);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      white-space: pre;
+      overflow-x: auto;
+    }
+
+    .tui-edit-title {
+      background: #0000ff;
+      color: #00ffff;
+      padding: 3px 8px;
+      display: flex;
+      justify-content: space-between;
+    }
+
+    .tui-edit-body {
+      background: #000080;
+      color: #ffffff;
+      padding: 6px 8px 10px;
+    }
+
+    .tui-yellow { color: #ffff00; }
+    .tui-cyan { color: #00ffff; }
+    .tui-mark { background: #008080; color: #ffffff; display: inline-block; width: 100%; }
+    .tui-mark-cur { background: #008080; color: #ffff00; display: inline-block; width: 100%; }
+
+    .tui-fmgr-title {
+      background: #008000;
+      color: #ffffff;
+      padding: 3px 8px;
+      display: flex;
+      justify-content: space-between;
+    }
+
+    .tui-fmgr-bar {
+      background: #c0c0c0;
+      color: #000000;
+      padding: 2px 8px;
+    }
+
+    .tui-hk { color: #800000; font-weight: 600; }
+    .tui-sel { background: #00ff00; color: #000000; }
+
+    .tui-fmgr-body {
+      background: #008000;
+      color: #ffffff;
+      padding: 0 0 10px;
+    }
+
+    .tui-fmgr-row {
+      padding: 0 8px;
+      display: block;
+    }
+
+    /* Features Grid */
+    .features-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+      gap: 1.5rem;
+      margin-bottom: 5rem;
+    }
+
+    .feature-box {
+      background: var(--card-bg);
+      border: 1px solid var(--card-border);
+      border-radius: var(--radius-md);
+      padding: 1.75rem;
+      backdrop-filter: blur(12px);
+      transition: transform 0.2s, border-color 0.2s;
+    }
+
+    .feature-box:hover {
+      transform: translateY(-3px);
+      border-color: rgba(255, 255, 255, 0.18);
+    }
+
+    .feature-icon {
+      width: 44px;
+      height: 44px;
+      border-radius: 12px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      margin-bottom: 1.1rem;
+      background: rgba(255, 255, 255, 0.05);
+      border: 1px solid var(--card-border);
+    }
+
+    .feature-box h4 {
+      font-size: 1.12rem;
+      font-weight: 700;
+      margin-bottom: 0.5rem;
+    }
+
+    .feature-box p {
+      color: var(--text-muted);
+      font-size: 0.92rem;
+      line-height: 1.58;
+    }
+
+    /* CLI / Code Section */
+    .config-section {
+      background: var(--card-bg);
+      border: 1px solid var(--card-border);
+      border-radius: var(--radius-lg);
+      padding: 2.5rem;
+      margin-bottom: 5rem;
+    }
+
+    .code-block {
+      background: #040710;
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      border-radius: var(--radius-sm);
+      padding: 1.25rem 1.5rem;
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 0.88rem;
+      color: #e2e8f0;
+      overflow-x: auto;
+      margin-top: 1.25rem;
+      line-height: 1.65;
+      white-space: pre;
+    }
+
+    .code-comment { color: #64748b; }
+    .code-cmd { color: #38bdf8; font-weight: 600; }
+    .code-flag { color: #86efac; }
+    .code-str { color: #fde047; }
+
+    /* Tables */
+    .table-container {
+      width: 100%;
+      overflow-x: auto;
+      margin-top: 1.5rem;
+      background: var(--card-bg);
+      border: 1px solid var(--card-border);
+      border-radius: var(--radius-md);
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      text-align: left;
+    }
+
+    th, td {
+      padding: 0.95rem 1.25rem;
+      border-bottom: 1px solid var(--card-border);
+      font-size: 0.94rem;
+    }
+
+    tr:last-child td {
+      border-bottom: none;
+    }
+
+    th {
+      color: var(--text-muted);
+      font-weight: 600;
+      text-transform: uppercase;
+      font-size: 0.78rem;
+      letter-spacing: 0.05em;
+      background: rgba(255, 255, 255, 0.02);
+    }
+
+    kbd {
+      background: rgba(255, 255, 255, 0.08);
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      border-radius: 5px;
+      padding: 0.18rem 0.45rem;
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 0.82rem;
+      color: #f1f5f9;
+    }
+
+    code {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 0.86em;
+      color: #bae6fd;
+    }
+
+    /* Footer */
+    footer {
+      border-top: 1px solid var(--card-border);
+      padding: 3rem 2rem;
+      text-align: center;
+      color: var(--text-dim);
+      font-size: 0.9rem;
+    }
+
+    footer a {
+      color: var(--text-muted);
+      text-decoration: none;
+      transition: color 0.2s;
+    }
+
+    footer a:hover {
+      color: #fff;
+    }
+  </style>
+</head>
+<body>
+
+  <!-- Navigation -->
+  <header>
+    <div class="nav-container">
+      <a href="#" class="brand">
+        <img src="assets/aurora-icon.png" alt="Aurora-RS Icon">
+        <span>Aurora-RS</span>
+      </a>
+      <ul class="nav-links">
+        <li><a href="#layout">Layout</a></li>
+        <li><a href="#features">Features</a></li>
+        <li><a href="#cli">CLI</a></li>
+        <li><a href="#shortcuts">Shortcuts</a></li>
+        <li><a href="#downloads">Downloads</a></li>
+        <li>
+          <a href="https://github.com/matteobaccan/Aurora" target="_blank" rel="noopener" class="btn-github">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
+              <path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z"/>
+            </svg>
+            GitHub
+          </a>
+        </li>
+      </ul>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- Hero Section -->
+    <section class="hero">
+      <div class="badge-pill">
+        <span class="badge-dot"></span>
+        <span>Aurora-RS v0.2.0 — Zero Dependencies • Rust 2024</span>
+      </div>
+
+      <h1>The Aurora Editor/32<br>Rewritten in Rust</h1>
+      <p>
+        A faithful, cross-platform terminal rewrite of <strong>The Aurora Editor/32 v3.3</strong> for Windows, macOS, and Linux.
+        Borderless VGA TUI, exact 74-slot <code>COLOR.AML</code> palette, 22 reconstructed menus, full AML macro engine, and clean-room <code>LIB.X</code> reconstruction.
+      </p>
+
+      <div class="cta-group">
+        <a href="https://github.com/matteobaccan/Aurora/releases/latest" class="btn-primary" target="_blank" rel="noopener">
+          <svg width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/>
+          </svg>
+          Download Latest Release
+        </a>
+        <a href="https://github.com/matteobaccan/Aurora/blob/main/docs/USER-GUIDE.md" class="btn-secondary" target="_blank" rel="noopener">
+          Read User Guide
+        </a>
+      </div>
+
+      <div class="hero-banner">
+        <img src="assets/social-preview.png" alt="Aurora-RS Borderless TUI Showcase Banner">
+      </div>
+    </section>
+
+    <!-- Authentic Borderless Layout Showcase -->
+    <section id="layout">
+      <div class="section-title">
+        <h2>1-to-1 Borderless Aurora/32 Layout</h2>
+        <p>Zero outer borders, zero bottom status bar clutter — Row 0 carries the live Title &amp; Status Bar, matching Aurora/32 down to every VGA color slot.</p>
+      </div>
+
+      <div class="showcase-grid">
+        <div class="showcase-card">
+          <h3>Borderless Edit Window</h3>
+          <span class="sub">Deep navy <code>#000080</code> canvas, bright royal-blue Row 0 live status, yellow cursor line, teal two-press marks, and hidden <code>EditMen</code> on <code>F10</code>/<code>Esc</code></span>
+          <div class="tui-frame">
+            <div class="tui-edit-title"><span> ─ M:\CorsoHTML\LICENSE</span><span>T A U   I   [20]  C 1   L 1   of 674  <span class="tui-yellow">▼</span></span></div>
+            <div class="tui-edit-body"><span class="tui-yellow">             GNU GENERAL PUBLIC LICENSE</span>
+               Version 3, 29 June 2007
+
+Copyright (C) 2007 Free Software Foundation, Inc.
+<span class="tui-mark-cur">The licenses for most software and other works</span>
+<span class="tui-mark">are designed to take away your freedom to share.</span>
+<span class="tui-cyan">------ End of Text ------</span></div>
+          </div>
+        </div>
+
+        <div class="showcase-card">
+          <h3>Interactive File Manager (<code>fmgr</code>)</h3>
+          <span class="sub">Classic green <code>#008000</code> browser, Row 1 <code>FmgrMen</code> bar with red hotkeys, Row 2 clickable drive bar, and <code>DD-MM-YY HH:MM:SS</code> listing</span>
+          <div class="tui-frame">
+            <div class="tui-fmgr-title"><span> ─ M:\CorsoHTML\*.*</span><span class="tui-yellow">▼</span></div>
+            <div class="tui-fmgr-bar"> <span class="tui-sel"> <span class="tui-hk">F</span>ile </span> <span class="tui-hk">W</span>indow  <span class="tui-hk">M</span>ark  <span class="tui-hk">C</span>ommand  <span class="tui-hk">S</span>ort  <span class="tui-hk">P</span>rint  Se<span class="tui-hk">t</span>  M<span class="tui-hk">a</span>cro  <span class="tui-hk">H</span>elp</div>
+            <div class="tui-fmgr-bar">&lt;<span class="tui-yellow">♦</span>&gt;  &lt;<span class="tui-hk">C</span>&gt;  &lt;<span class="tui-hk">D</span>&gt;  &lt;<span class="tui-hk">M</span>&gt;</div>
+            <div class="tui-fmgr-body"><span class="tui-fmgr-row tui-sel">24-11-24 12:06:14 ────            ..\</span><span class="tui-fmgr-row">27-03-25 09:48:50 ────            esercizi\</span><span class="tui-fmgr-row">10-01-22 19:52:02 A───     35.823 LICENSE</span><span class="tui-fmgr-row">14-10-23 14:56:44 A───      1.023 README.md</span><span class="tui-fmgr-row">24-11-24 12:06:14 A───        421 renovate.json</span></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Features Grid -->
+    <section id="features">
+      <div class="section-title">
+        <h2>Engineered for Speed, Portability &amp; Classic Fidelity</h2>
+        <p>8 modular Rust 2024 crates with 0 external dependencies and 40 automated unit &amp; end-to-end tests.</p>
+      </div>
+
+      <div class="features-grid">
+        <div class="feature-box">
+          <div class="feature-icon" style="color: #60a5fa;">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18"/></svg>
+          </div>
+          <h4>22 Reconstructed Built-In Menus</h4>
+          <p>Authentic <code>EditMen</code> and <code>FmgrMen</code> menubars and all 22 pulldown menus with dark-red hotkeys, lime-green selection, and solid black drop shadows — always available standalone or overridden via <code>MENU.AML</code>.</p>
+        </div>
+
+        <div class="feature-box">
+          <div class="feature-icon" style="color: #34d399;">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
+          </div>
+          <h4>Full AML Engine &amp; Open <code>LIB.X</code></h4>
+          <p>Parses all 147 original compilable <code>.AML</code> files (27,903 lines), includes a complete clean-room <code>lib.aml</code> (~114 functions &amp; 15 hooks), and runs live macros like <code>MAIN.AML</code>, <code>SIEVE.AML</code>, and <code>TRIMLINE.AML</code>.</p>
+        </div>
+
+        <div class="feature-box">
+          <div class="feature-icon" style="color: #fde047;">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+          </div>
+          <h4>Floating Prompt, Confirm &amp; Macro Dialogs</h4>
+          <p>7-row centered <code>Alt+E</code> Prompt box with <code>Up</code>/<code>Down</code> history scrolling and shadowed <code>Ok</code>/<code>Cancel</code> buttons, <code>Yes</code>/<code>No</code>/<code>Cancel</code> unsaved-exit confirmation, and <code>Ctrl+F12</code> Macro List.</p>
+        </div>
+
+        <div class="feature-box">
+          <div class="feature-icon" style="color: #38bdf8;">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+          </div>
+          <h4>Aurora RegExp &amp; Multi-File <code>SCAN</code></h4>
+          <p>Complete classic dialect (lazy <code>*</code>/<code>+</code>, greedy <code>@</code>/<code>#</code>, negated <code>[~...]</code>, capture tags <code>{...}</code>, <code>\0..\9</code>) powering Find, Replace All, Incremental Search, Find Occurrences, and recursive <code>SCAN</code>.</p>
+        </div>
+
+        <div class="feature-box">
+          <div class="feature-icon" style="color: #a78bfa;">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
+          </div>
+          <h4>Fixed-Record Binary <code>/bN</code> &amp; Hex View</h4>
+          <p>Open any file as fixed-length binary records (e.g. <code>README.md/b16</code>) with authentic DOS CP437 control glyphs (<code>♪</code>, <code>◙</code>, <code>○</code>), or toggle Hex view with <code>Alt+H</code>.</p>
+        </div>
+
+        <div class="feature-box">
+          <div class="feature-icon" style="color: #fb7185;">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+          </div>
+          <h4>Zero External Dependencies</h4>
+          <p>Built exclusively on Rust <code>std</code> with native Win32 Console &amp; Clipboard FFI on Windows and <code>stty</code> / <code>pbcopy</code> / <code>wl-copy</code> on macOS &amp; Linux — instant offline builds everywhere.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- CLI Usage -->
+    <section id="cli" class="config-section">
+      <div class="section-title" style="margin-bottom: 1.5rem;">
+        <h2>Command-Line Interface</h2>
+        <p>Launch straight into the File Manager, jump to a line, inspect binary records, or run AML macros from the shell.</p>
+      </div>
+
+      <pre class="code-block"><code><span class="code-comment"># Open the interactive File Manager in the current directory</span>
+<span class="code-cmd">aurora</span>
+
+<span class="code-comment"># Open files directly (supports file:line and classic /bN binary mode)</span>
+<span class="code-cmd">aurora</span> <span class="code-str">src/main.rs:42</span>
+<span class="code-cmd">aurora</span> <span class="code-str">README.md/b16</span>
+
+<span class="code-comment"># Run or inspect classic Aurora/32 AML macros &amp; palettes</span>
+<span class="code-cmd">aurora</span> <span class="code-flag">--run</span> <span class="code-str">MACRO/SIEVE.AML</span>
+<span class="code-cmd">aurora</span> <span class="code-flag">--boot</span> <span class="code-str">/path/to/aurora-aml-dir</span>
+<span class="code-cmd">aurora</span> <span class="code-flag">--parse-dir</span> <span class="code-str">/path/to/aurora-aml-dir</span>
+<span class="code-cmd">aurora</span> <span class="code-flag">--palette</span> <span class="code-str">COLOR.AML</span>
+<span class="code-cmd">aurora</span> <span class="code-flag">--render</span> <span class="code-str">README.md</span></code></pre>
+    </section>
+
+    <!-- Keybindings Table -->
+    <section id="shortcuts" style="margin-bottom: 5rem;">
+      <div class="section-title">
+        <h2>Classic <code>KBD.AML</code> Keybindings</h2>
+        <p>Faithful Aurora/32 keyboard workflow including two-press marking, ±5-char horizontal jump, and numpad clipboard controls.</p>
+      </div>
+
+      <div class="table-container">
+        <table>
+          <thead>
+            <tr>
+              <th>Action</th>
+              <th>Shortcut</th>
+              <th>Notes</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>Activate Menubar</strong></td>
+              <td><kbd>F10</kbd> / <kbd>Esc</kbd></td>
+              <td>Opens <code>EditMen</code> or <code>FmgrMen</code> pulldown menu bar on Row 1</td>
+            </tr>
+            <tr>
+              <td><strong>Open File / Binary Prompt</strong></td>
+              <td><kbd>Alt+E</kbd></td>
+              <td>7-row centered Prompt box; <kbd>Up</kbd>/<kbd>Down</kbd> scrolls history; supports <code>/b16</code></td>
+            </tr>
+            <tr>
+              <td><strong>Jump ±5 Characters</strong></td>
+              <td><kbd>Ctrl+Left</kbd> / <kbd>Ctrl+Right</kbd></td>
+              <td>Moves cursor 5 characters left or right inside Edit windows</td>
+            </tr>
+            <tr>
+              <td><strong>Two-Press Block Marking</strong></td>
+              <td><kbd>Alt+L</kbd> / <kbd>Alt+B</kbd> / <kbd>Alt+A</kbd></td>
+              <td>1st press opens Line / Column / Char mark; 2nd press closes it (<kbd>Alt+U</kbd> unmarks)</td>
+            </tr>
+            <tr>
+              <td><strong>Block Operations</strong></td>
+              <td><kbd>Alt+C</kbd> / <kbd>Alt+M</kbd> / <kbd>Alt+D</kbd></td>
+              <td>Copy, Move, or Delete marked block (<kbd>Shift+F8</kbd>/<kbd>F7</kbd> indent/unindent)</td>
+            </tr>
+            <tr>
+              <td><strong>Clipboard (OS + Internal)</strong></td>
+              <td><kbd>Grey+</kbd> / <kbd>Grey-</kbd> / <kbd>Grey*</kbd></td>
+              <td>Copy, Cut, Paste (also <kbd>Ctrl+C</kbd> / <kbd>Ctrl+V</kbd>, <kbd>Ctrl+Ins</kbd> / <kbd>Shift+Ins</kbd>)</td>
+            </tr>
+            <tr>
+              <td><strong>Undo / Redo</strong></td>
+              <td><kbd>Ctrl+U</kbd> / <kbd>Ctrl+Y</kbd></td>
+              <td>Unlimited grouped undo/redo stack</td>
+            </tr>
+            <tr>
+              <td><strong>Find / Replace / I-Search / SCAN</strong></td>
+              <td><kbd>Ctrl+F</kbd> / <kbd>Ctrl+G</kbd> / <kbd>Ctrl+I</kbd> / <kbd>Ctrl+S</kbd></td>
+              <td>Aurora RegExp search, replace all, live incremental search, and recursive multi-file scan</td>
+            </tr>
+            <tr>
+              <td><strong>Key Macros &amp; Macro List</strong></td>
+              <td><kbd>Ctrl+R</kbd> / <kbd>Ctrl+E</kbd> / <kbd>Ctrl+F12</kbd></td>
+              <td>Record / Play key macro sequence, or open scrollable <code>MACLIST.DAT</code> dialog</td>
+            </tr>
+            <tr>
+              <td><strong>Save / Close / Exit</strong></td>
+              <td><kbd>F3</kbd> / <kbd>Alt+Q</kbd> / <kbd>Alt+X</kbd></td>
+              <td>Displays <code>Yes</code> / <code>No</code> / <code>Cancel</code> confirmation dialog when buffers have unsaved edits</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- Downloads Table -->
+    <section id="downloads" style="margin-bottom: 4rem;">
+      <div class="section-title">
+        <h2>Pre-Built Releases</h2>
+        <p>Automated cross-platform builds published via GitHub Actions with verified <code>SHA256SUMS.txt</code> checksums.</p>
+      </div>
+
+      <div class="table-container">
+        <table>
+          <thead>
+            <tr>
+              <th>Platform</th>
+              <th>Archive</th>
+              <th>Notes</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>Windows 10/11 (x64)</strong></td>
+              <td><code>aurora-rs-windows-x64-v0.2.0.zip</code></td>
+              <td>Native Win32 Console &amp; Clipboard FFI, embedded icon &amp; <code>VERSIONINFO</code></td>
+            </tr>
+            <tr>
+              <td><strong>Linux (x64)</strong></td>
+              <td><code>aurora-rs-linux-x64-v0.2.0.tar.gz</code></td>
+              <td>Zero dependencies; native terminal raw mode &amp; <code>wl-copy</code>/<code>xclip</code>/<code>xsel</code></td>
+            </tr>
+            <tr>
+              <td><strong>macOS Apple Silicon</strong></td>
+              <td><code>aurora-rs-macos-arm64-v0.2.0.tar.gz</code></td>
+              <td>Unsigned binary: run <code>xattr -d com.apple.quarantine ./aurora</code> on first launch</td>
+            </tr>
+            <tr>
+              <td><strong>macOS Intel</strong></td>
+              <td><code>aurora-rs-macos-x64-v0.2.0.tar.gz</code></td>
+              <td>Unsigned binary: run <code>xattr -d com.apple.quarantine ./aurora</code> on first launch</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <!-- Footer -->
+  <footer>
+    <p>
+      <strong>Aurora-RS</strong> is open source software created by
+      <a href="https://github.com/matteobaccan" target="_blank" rel="noopener">Matteo Baccan</a>.
+    </p>
+    <p style="margin-top: 0.5rem;">
+      Licensed under the <a href="https://github.com/matteobaccan/Aurora/blob/main/LICENSE" target="_blank" rel="noopener">MIT License</a>.
+      Available on <a href="https://github.com/matteobaccan/Aurora" target="_blank" rel="noopener">GitHub</a>.
+    </p>
+  </footer>
+
+</body>
+</html>

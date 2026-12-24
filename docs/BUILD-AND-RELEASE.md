@@ -23,7 +23,7 @@ Instructions for building, testing, embedding the Windows icon, and creating rel
 ## 2. Building & Testing Locally
 
 ```bash
-# Run the full workspace test suite across all 8 crates
+# Run the full workspace test suite across all 8 crates (40 tests)
 cargo test --workspace
 
 # Build debug binary
@@ -77,12 +77,13 @@ All release scripts run the test suite (unless skipped), build a stripped/optimi
 .\scripts\release-windows.ps1
 
 # Optional custom version / target / skip tests
-.\scripts\release-windows.ps1 -Version "0.1.0" -Target "x86_64-pc-windows-msvc"
+.\scripts\release-windows.ps1 -Version "0.2.0" -Target "x86_64-pc-windows-msvc"
 .\scripts\release-windows.ps1 -Target "aarch64-pc-windows-msvc"
 ```
 Produces:
 - `dist/aurora-rs-v<version>-windows-x64.zip`
 - `dist/SHA256SUMS.txt`
+- Also synchronizes `target/release/aurora.exe` with the freshly built release binary.
 
 ### macOS (`scripts/release-macos.sh`)
 ```bash
@@ -114,15 +115,22 @@ Produces:
 
 ---
 
-## 5. GitHub Actions CI & Automated Releases
+## 5. GitHub Actions CI, Automated Releases & Website
 
-Two workflows are pre-configured in `.github/workflows/`:
+Three workflows (modeled after [matteobaccan/SocialCount](https://github.com/matteobaccan/SocialCount)) are pre-configured in `.github/workflows/`:
 
-1. **[`.github/workflows/ci.yml`](../.github/workflows/ci.yml)** — Runs `cargo test --workspace` and `cargo build --release -p aurora-cli` on every push and pull request to `main` across `ubuntu-latest`, `macos-latest`, and `windows-latest`.
-2. **[`.github/workflows/release.yml`](../.github/workflows/release.yml)** — Triggers on version tags (`v*`, e.g., `git tag v0.1.0 && git push origin v0.1.0`):
-   - Builds and packages binaries for **Windows x64**, **macOS arm64**, **macOS x64**, and **Linux x64**.
-   - Aggregates all checksums into a single `SHA256SUMS.txt`.
-   - Publishes a GitHub Release on [https://github.com/matteobaccan/Aurora/releases](https://github.com/matteobaccan/Aurora/releases) with all archives attached.
+1. **[`.github/workflows/build.yml`](../.github/workflows/build.yml)** — Continuous Integration on every push to `main`, pull request, and manual `workflow_dispatch`:
+   - Runs across **Windows (`windows-latest`)**, **Linux (`ubuntu-22.04`)**, and **macOS (`macos-15`)** with `Swatinem/rust-cache@v2`.
+   - Enforces `cargo clippy --workspace --all-targets -- -D warnings` on Windows.
+   - Runs `cargo test --workspace` and builds `cargo build --release -p aurora-cli`.
+   - Uploads compiled release binaries as GitHub Actions artifacts (14-day retention).
+2. **[`.github/workflows/release.yml`](../.github/workflows/release.yml)** — Three-stage (`prepare` → `build` → `publish`) cross-platform release pipeline:
+   - **Fully automatic on `main`**: whenever `version` in `Cargo.toml` is bumped to a new version (e.g., `0.2.0` → `0.3.0`) and pushed to `main`, `prepare` automatically creates and pushes tag `vX.Y.Z` and triggers `build` + `publish` (if the tag already exists, `build` and `publish` are skipped cleanly).
+   - Also supports manual **Actions → Release → Run workflow** (rebuilds/republishes an existing tag or creates one from `Cargo.toml`) and direct tag pushes (`git tag -a v0.2.0 -m "Release v0.2.0" && git push origin v0.2.0`).
+   - Builds and packages release archives for **Windows x64** (`.zip`), **Linux x64** (`.tar.gz`), **macOS Apple Silicon arm64** (`.tar.gz`), and **macOS Intel x64** (`.tar.gz`).
+   - Generates a consolidated `SHA256SUMS.txt` and publishes a GitHub Release on [https://github.com/matteobaccan/Aurora/releases](https://github.com/matteobaccan/Aurora/releases) with a formatted Downloads table.
+3. **[`.github/workflows/pages.yml`](../.github/workflows/pages.yml)** — Publishes the project website ([`docs/index.html`](index.html) and `docs/assets/`) to **GitHub Pages** at [https://matteobaccan.github.io/Aurora/](https://matteobaccan.github.io/Aurora/) on pushes touching `docs/**` (or manually via `workflow_dispatch`).
+   - One-time repository setup: open **Settings → Pages → Build and deployment → Source** and select **GitHub Actions**.
 
 ---
 

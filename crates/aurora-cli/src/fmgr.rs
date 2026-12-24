@@ -4,13 +4,15 @@
 
 //! File Manager interattivo in stile Aurora/32 (`fmgr`).
 //!
-//! Legge una directory reale, ordina cartelle e file (per nome, estensione o dimensione),
-//! gestisce la marcatura (`Space`) e formatta le righe per il buffer `fmgr`.
+//! Legge una directory reale, ordina cartelle e file (per nome, estensione, dimensione o data),
+//! gestisce filtro glob, marcatura singola/multipla (`Space`/`Ins`/`Alt+A`/`Alt+U`) e operazioni
+//! batch su file/directory (copia, rinomina/sposta, elimina, crea cartella).
 
 use aurora_buffer::Buffer;
 use aurora_core::{AuroraError, Result};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::UNIX_EPOCH;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum FmgrSort {
@@ -18,6 +20,27 @@ pub enum FmgrSort {
     Name,
     Extension,
     Size,
+    Date,
+}
+
+impl FmgrSort {
+    pub fn next(self) -> Self {
+        match self {
+            Self::Name => Self::Extension,
+            Self::Extension => Self::Size,
+            Self::Size => Self::Date,
+            Self::Date => Self::Name,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Name => "Name",
+            Self::Extension => "Ext",
+            Self::Size => "Size",
+            Self::Date => "Date",
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -27,6 +50,7 @@ pub struct FmgrEntry {
     pub is_dir: bool,
     pub is_parent: bool,
     pub size: u64,
+    pub modified_secs: u64,
     pub readonly: bool,
     pub marked: bool,
 }
@@ -37,6 +61,7 @@ pub struct FileManagerState {
     pub dir: PathBuf,
     pub entries: Vec<FmgrEntry>,
     pub sort: FmgrSort,
+    pub filter: Option<String>,
 }
 
 impl FileManagerState {
@@ -46,6 +71,7 @@ impl FileManagerState {
             dir: canonical,
             entries: Vec::new(),
             sort,
+            filter: None,
         };
         st.refresh()?;
         Ok(st)
@@ -62,6 +88,7 @@ impl FileManagerState {
                 is_dir: true,
                 is_parent: true,
                 size: 0,
+                modified_secs: 0,
                 readonly: false,
                 marked: false,
             });
@@ -73,7 +100,18 @@ impl FileManagerState {
             let name = item.file_name().to_string_lossy().to_string();
             let meta = item.metadata().ok();
             let is_dir = meta.as_ref().is_some_and(|m| m.is_dir());
+            if !is_dir
+                && let Some(pat) = &self.filter
+                    && !pat.is_empty() && !wildcard_match(pat, &name) {
+                        continue;
+                    }
             let size = meta.as_ref().map(|m| m.len()).unwrap_or(0);
+            let modified_secs = meta
+                .as_ref()
+                .and_then(|m| m.modified().ok())
+                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
             let readonly = meta
                 .as_ref()
                 .is_some_and(|m| m.permissions().readonly());
@@ -83,6 +121,7 @@ impl FileManagerState {
                 is_dir,
                 is_parent: false,
                 size,
+                modified_secs,
                 readonly,
                 marked: false,
             };
@@ -96,11 +135,11 @@ impl FileManagerState {
         // Mantieni `..` sempre in cima, poi ordina cartelle e file
         let has_parent = dirs.first().is_some_and(|e| e.is_parent);
         let dir_start = if has_parent { 1 } else { 0 };
-        dirs[dir_start..].sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+        dirs[dir_start..].sort_by_key(|a| a.name.to_lowercase());
 
         match self.sort {
             FmgrSort::Name => {
-                files.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+                files.sort_by_key(|a| a.name.to_lowercase());
             }
             FmgrSort::Extension => {
                 files.sort_by(|a, b| {
@@ -111,6 +150,9 @@ impl FileManagerState {
             }
             FmgrSort::Size => {
                 files.sort_by(|a, b| b.size.cmp(&a.size).then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase())));
+            }
+            FmgrSort::Date => {
+                files.sort_by(|a, b| b.modified_secs.cmp(&a.modified_secs).then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase())));
             }
         }
 
@@ -128,20 +170,110 @@ impl FileManagerState {
     }
 
     pub fn toggle_mark(&mut self, row_1: usize) -> bool {
-        if let Some(e) = row_1.checked_sub(1).and_then(|i| self.entries.get_mut(i)) {
-            if !e.is_parent {
+        if let Some(e) = row_1.checked_sub(1).and_then(|i| self.entries.get_mut(i))
+            && !e.is_parent {
                 e.marked = !e.marked;
                 return true;
             }
-        }
         false
+    }
+
+    pub fn mark_all(&mut self, mark: bool) {
+        for e in &mut self.entries {
+            if !e.is_parent && !e.is_dir {
+                e.marked = mark;
+            }
+        }
+    }
+
+    pub fn invert_marks(&mut self) {
+        for e in &mut self.entries {
+            if !e.is_parent && !e.is_dir {
+                e.marked = !e.marked;
+            }
+        }
     }
 
     pub fn marked_count(&self) -> usize {
         self.entries.iter().filter(|e| e.marked).count()
     }
 
-    /// Popola il buffer associato alla finestra File Manager con le righe formattate in stile Aurora.
+    /// Restituisce gli elementi marcati, oppure l'elemento alla riga corrente (escluso `..`).
+    pub fn target_entries(&self, current_row_1: usize) -> Vec<FmgrEntry> {
+        let marked: Vec<FmgrEntry> = self.entries.iter().filter(|e| e.marked).cloned().collect();
+        if !marked.is_empty() {
+            return marked;
+        }
+        self.entry_at_row(current_row_1)
+            .filter(|e| !e.is_parent)
+            .cloned()
+            .into_iter()
+            .collect()
+    }
+
+    /// Copia uno o più file verso `dest` (file o cartella di destinazione).
+    pub fn copy_targets(&self, targets: &[FmgrEntry], dest: &Path) -> Result<usize> {
+        let mut count = 0;
+        let dest_is_dir = dest.is_dir() || targets.len() > 1;
+        if dest_is_dir && !dest.exists() {
+            fs::create_dir_all(dest).map_err(|e| AuroraError::Io(e.to_string()))?;
+        }
+        for e in targets {
+            if e.is_dir {
+                continue;
+            }
+            let target_path = if dest_is_dir {
+                dest.join(&e.name)
+            } else {
+                dest.to_path_buf()
+            };
+            fs::copy(&e.path, &target_path).map_err(|err| AuroraError::Io(err.to_string()))?;
+            count += 1;
+        }
+        Ok(count)
+    }
+
+    /// Elimina file o cartelle vuote selezionate.
+    pub fn delete_targets(&mut self, targets: &[FmgrEntry]) -> Result<usize> {
+        let mut count = 0;
+        for e in targets {
+            if e.is_parent {
+                continue;
+            }
+            if e.is_dir {
+                fs::remove_dir_all(&e.path).map_err(|err| AuroraError::Io(err.to_string()))?;
+            } else {
+                fs::remove_file(&e.path).map_err(|err| AuroraError::Io(err.to_string()))?;
+            }
+            count += 1;
+        }
+        self.refresh()?;
+        Ok(count)
+    }
+
+    /// Rinomina o sposta l'elemento specificato.
+    pub fn rename_target(&mut self, entry: &FmgrEntry, new_name: &str) -> Result<PathBuf> {
+        let dst = PathBuf::from(new_name);
+        let full_dst = if dst.is_absolute() {
+            dst
+        } else {
+            self.dir.join(dst)
+        };
+        fs::rename(&entry.path, &full_dst).map_err(|err| AuroraError::Io(err.to_string()))?;
+        self.refresh()?;
+        Ok(full_dst)
+    }
+
+    /// Crea una nuova sottocartella nella directory corrente.
+    pub fn create_subdir(&mut self, name: &str) -> Result<PathBuf> {
+        let full = self.dir.join(name);
+        fs::create_dir_all(&full).map_err(|err| AuroraError::Io(err.to_string()))?;
+        self.refresh()?;
+        Ok(full)
+    }
+
+    /// Popola il buffer associato alla finestra File Manager con le righe formattate 1-a-1 come `browse.png`:
+    /// `DD-MM-YY HH:MM:SS ATTR       SIZE name\`
     pub fn populate_buffer(&self, buf: &mut Buffer) {
         buf.name = self.dir.to_string_lossy().to_string();
         buf.readonly = true;
@@ -151,16 +283,27 @@ impl FileManagerState {
             return;
         }
         for e in &self.entries {
-            let mark_ch = if e.marked { '*' } else { ' ' };
+            let (date_str, time_str) = format_unix_datetime(e.modified_secs);
+            let is_hidden = !e.is_parent && e.name.starts_with('.');
             let attr_str = format!(
-                "{}{}",
-                if e.is_dir { 'D' } else { '.' },
-                if e.readonly { 'R' } else { '.' }
+                "{}{}{}{}",
+                if !e.is_dir { 'A' } else { '─' },
+                if is_hidden { 'H' } else { '─' },
+                '─',
+                if e.readonly { 'R' } else { '─' },
             );
+            let mark_prefix = if e.marked { "*" } else { "" };
             let line_text = if e.is_dir {
-                format!("{mark_ch} {:<36} {:>12}   {attr_str}", format!("[{}]", e.name), "<DIR>")
+                format!(
+                    "{date_str} {time_str} {attr_str} {:>10} {mark_prefix}{}\\",
+                    "", e.name
+                )
             } else {
-                format!("{mark_ch} {:<36} {:>12}   {attr_str}", e.name, format_size(e.size))
+                format!(
+                    "{date_str} {time_str} {attr_str} {:>10} {mark_prefix}{}",
+                    format_size(e.size),
+                    e.name
+                )
             };
             let mut line = aurora_buffer::Line::new(line_text);
             line.flags.marked = e.marked;
@@ -170,12 +313,86 @@ impl FileManagerState {
     }
 }
 
+/// Rileva le unità / drive disponibili per la barra `<♦>  <C>  <D> ...` (`browse.png`).
+pub fn detect_drives() -> Vec<String> {
+    #[cfg(windows)]
+    {
+        let mut drives = Vec::new();
+        for letter in b'A'..=b'Z' {
+            let ch = letter as char;
+            let root = format!("{ch}:\\");
+            if Path::new(&root).exists() {
+                drives.push(ch.to_string());
+            }
+        }
+        if drives.is_empty() {
+            drives.push("C".into());
+        }
+        drives
+    }
+    #[cfg(not(windows))]
+    {
+        vec!["/".into(), "~".into()]
+    }
+}
+
+fn format_unix_datetime(secs: u64) -> (String, String) {
+    if secs == 0 {
+        return ("01-01-00".into(), "00:00:00".into());
+    }
+    let s = secs as i64;
+    let days = s.div_euclid(86_400);
+    let rem = s.rem_euclid(86_400) as u32;
+    let hh = rem / 3600;
+    let mm = (rem % 3600) / 60;
+    let ss = rem % 60;
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = (yoe as i64) + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let m = (if mp < 10 { mp + 3 } else { mp - 9 }) as u32;
+    let year = (y + if m <= 2 { 1 } else { 0 }).rem_euclid(100);
+    (format!("{d:02}-{m:02}-{year:02}"), format!("{hh:02}:{mm:02}:{ss:02}"))
+}
+
+/// Matching wildcard case-insensitive (`*` e `?`) per il filtro File Manager.
+pub fn wildcard_match(pattern: &str, text: &str) -> bool {
+    let p: Vec<char> = pattern.to_lowercase().chars().collect();
+    let t: Vec<char> = text.to_lowercase().chars().collect();
+    let (mut pi, mut ti) = (0, 0);
+    let (mut star_p, mut star_t) = (None, 0);
+    while ti < t.len() {
+        if pi < p.len() && (p[pi] == '?' || p[pi] == t[ti]) {
+            pi += 1;
+            ti += 1;
+        } else if pi < p.len() && p[pi] == '*' {
+            star_p = Some(pi);
+            star_t = ti;
+            pi += 1;
+        } else if let Some(sp) = star_p {
+            pi = sp + 1;
+            star_t += 1;
+            ti = star_t;
+        } else {
+            return false;
+        }
+    }
+    while pi < p.len() && p[pi] == '*' {
+        pi += 1;
+    }
+    pi == p.len()
+}
+
 fn format_size(n: u64) -> String {
     let s = n.to_string();
     let mut out = String::new();
     for (i, ch) in s.chars().rev().enumerate() {
         if i > 0 && i % 3 == 0 {
-            out.push(',');
+            out.push('.');
         }
         out.push(ch);
     }

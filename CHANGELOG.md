@@ -4,20 +4,39 @@ All notable changes to **Aurora-RS** ([https://github.com/matteobaccan/Aurora](h
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.0] - 2026-12-24
+
+### Added
+- **Authentic Aurora/32 Visual Clone** (1-to-1 with real Aurora/32 v3.3 screenshots):
+  - Exact Win32 Console / Aurora 16-color VGA RGB palette (`#000080` deep navy blue, `#008000` File Manager green, `#008080` block mark cyan, `#800000` menu hotkey red, `#C0C0C0` silver chrome, `#0000FF` Edit title bar, `#00FF00` cursor/menu highlight, `#00FFFF` bright cyan, `#FFFF00` yellow).
+  - Full-screen maximized Edit & File Manager windows with Row 0 live Title & Status Bar (`T A U   I   [XX]  C ..  L ..  of ..  ▼`), `------ End of Text ------`, and yellow-on-cyan cursor line highlight inside active marks.
+  - Classic File Manager listing format (`DD-MM-YY HH:MM:SS ATTR SIZE name\`) and clickable `<♦> <C> <D> ...` drive bar.
+  - Floating 7-row centered Aurora Prompt Dialog Box (`Prompt`, `[file/ibcenz] Open:`, blue input field, yellow cursor, green `▲` history tab, shadowed green `Ok`/`Cancel` buttons) with automatic file/directory history and `Up`/`Down` circular scrolling.
+  - Centered `Yes` / `No` / `Cancel` unsaved-changes confirmation dialog when closing a modified buffer (`Alt+Q`) or exiting (`Alt+X`).
+  - Authentic Aurora/32 two-press marking (`Alt+L` Line, `Alt+B` Column, `Alt+A` Char — 1st press opens, 2nd press closes) and full `KBD.AML` + `a.asm` keybindings (including `Ctrl+Left`/`Ctrl+Right` ±5 chars, `Esc`/`F10` menubar, and numpad `<grey+>`/`<grey->`/`<grey*>` clipboard keys).
+  - Updated GitHub Social Preview banner (`assets/social-preview.png`) matching the actual borderless v0.2.0 layout.
+  - Fixed-record Binary Edit mode via `/b<N>` suffix (e.g. `README.md/b16`) rendering raw bytes with visible DOS CP437 control glyphs (`♪`, `◙`, `○`).
+  - Scrollable Macro List dialog (`Ctrl+F12` / `Macro -> Macro List..`) loading `MACRO\MACLIST.DAT` (with embedded 62-macro fallback) and executing `.AML` macros directly.
+- **Complete Reconstructed Built-in Menus (`aurora-tui/src/default_menus.rs`)**:
+  - Embedded `EditMen`, `FmgrMen`, and all 22 pulldown menus (`fmgrFile`, `fmgrWindow`, `fmgrMark`, `fmgrCommand`, `fmgrSort`, `fmgrPrint`, `fmgrSet`, `editFile`, `editWindow`, `editMark`, `editBlock`, `editSearch`, `editFold`, `editEdit`, `editClip`, `editPrint`, `editSet`, `LineStyle`, `editMacro`, `editHelp`, `ync`, `ok`, `rac`) with solid black drop shadows, seamlessly merged with external `MENU.AML` when present.
+- **Expanded AML Engine Built-ins & Full `LIB.X` Reconstruction**:
+  - Added file I/O (`openfile`, `readfile`, `writefile`, `closefile`, `filepos`, `copyfile`, `deletefile`, `renamefile`, `createdir`, `scanfile`, `qualify`, `locatefile`, `touchfile`, `getfileinfo`, `fileattr?`, `setfileattr`), strings (`splitstr`, `joinstr`, `parse`), system/date/time/timers/shell (`getdate`, `gettime`, `getrawtime`, `rand`, `system`, `runcap`, `settimer`/`setrepeat`/`setalarm`), clipboard (`getclip`/`setclip`), bracket matching (`matchbracket`), and full buffer/cursor/mark/block/fold/bookmark built-ins.
+  - Reconstructed the complete clean-room `lib.aml` (~114 library functions + all 15 `on*` hooks across the 10-object hierarchy).
+  - Fixed `ControlFlow::Return` and `ControlFlow::Break` propagation inside nested `if`/`case` blocks in the AML VM.
+- **Advanced Interactive Editor & File Manager Features**:
+  - Zero-dependency cross-platform OS system clipboard (`Win32 CF_UNICODETEXT` FFI, macOS `pbcopy`/`pbpaste`, Linux `wl-copy`/`xclip`/`xsel`, OSC 52) + internal clipboards (`Ctrl+C`/`Ctrl+X`/`Ctrl+V`).
+  - Incremental Search (`Ctrl+I`), Find & Replace All (`Ctrl+H`), Find Occurrences (`Alt+O`), Multi-file recursive `SCAN`, Bracket Matching (`Ctrl+]`), Jump to Compiler Error (`Alt+G`), Go to Line (`Ctrl+G`), and Word Navigation (`Ctrl+Left`/`Ctrl+Right`).
+  - Key Macro Recorder & Playback (`F7` record/stop, `F8` play), `TRAN.AML` as-you-type translations (`Alt+T`), OS command output capture (`Alt+R`), Window List / File List popups (`Alt+W`), MDI `nextwindow`/`prevwindow`/`cascade`/`tile`/`maximize`, and Desktop/Project (`default.dsk`/`default.prj`) persistence.
+  - File Manager batch operations: Mark All (`Alt+M`/`Alt+A`), Unmark All (`Alt+U`), Invert Marks (`Alt+I`), Copy (`c`), Rename/Move (`r`), Delete (`d`/`Del`), Make Dir (`m`), Sort cycle (`s`), and Wildcard Filter (`f`).
+- **Complete CLI Alignment**:
+  - Added `--aml-dir` (alias `--bootpath`), `--run` (alias `-x`), `--eval`/`-c`, `--boot`, `--parse`, `--parse-dir`, `--palette`, `--render`/`--preview`, `--desk`/`-p`, and `file:line` / `file/bN` startup arguments.
+- **Website & Automated CI/Release Pipelines**:
+  - Added GitHub Pages website in [`docs/index.html`](docs/index.html) (`https://matteobaccan.github.io/Aurora/`) deployed automatically by [`.github/workflows/pages.yml`](.github/workflows/pages.yml).
+  - Replaced `ci.yml` with [`.github/workflows/build.yml`](.github/workflows/build.yml) (cross-platform CI + Clippy `-D warnings` + artifact uploads) and upgraded [`.github/workflows/release.yml`](.github/workflows/release.yml) to a 3-stage `prepare` → `build` → `publish` pipeline with automatic `Cargo.toml` tag creation via `workflow_dispatch`, 4-platform archives, and `SHA256SUMS.txt`.
+
 ## [0.1.0] - 2026-12-24
 
 ### Added
 - **8-crate Rust 2024 workspace** with zero external dependencies (`aurora-core`, `aurora-regex`, `aurora-buffer`, `aurora-syntax`, `aurora-aml`, `aurora-lib`, `aurora-tui`, `aurora-cli`).
-- **Complete technical specifications** in [`docs/specs/`](docs/specs/00-INDEX-AND-ROADMAP.md) covering architecture, AML grammar, ~351 built-ins, `LIB.X` reconstruction, buffer/regex engine, TUI/events, and feature checklist.
-- **Interactive File Manager startup (`fmgr`)** with directory browsing, file opening, parent navigation, marking, and MDI window switching.
-- **Cross-platform raw-mode terminal driver** using native Win32 Console API on Windows and `stty` on macOS/Linux.
-- **100% VGA Color Fidelity**: 74-slot `AuroraPalette`, lossless 256-byte CP437 bijection, and exact 24-bit ANSI TrueColor `VGA_RGB` rendering.
-- **100% Menu Fidelity**: `MENU.AML` parser and dropdown menu engine supporting both `EditMen` and `FmgrMen` menubars.
-- **AML Compiler & VM**: verified parsing against all 147 original Aurora/32 `.AML` files, booting `MAIN.AML` and executing live macros (`SIEVE.AML`, `TRIMLINE.AML`).
-- **Aurora RegExp Engine**: complete classic dialect (`*`/`+` lazy, `@`/`#` greedy, `[~...]` negated class, `{...}` capture tags, reverse search, word & mark bounds).
-- **Multi-Buffer Editing Engine**: UTF-8 / CP437 / Windows-1252 / Binary-Hex buffers, cursor stacks, bookmarks, line/column/char/stream marks, block operations, unlimited undo/redo, and nested folding.
-- **Application Branding & Packaging**:
-  - High-resolution application icon (`assets/aurora-icon.png` and multi-size `assets/aurora.ico`) embedded directly into `aurora.exe` via `build.rs` + `aurora.rc`.
-  - GitHub Social Preview banner (`assets/social-preview.png`, `1280×640`).
-  - Release packaging scripts for Windows (`scripts/release-windows.ps1`), macOS (`scripts/release-macos.sh`), and Linux (`scripts/release-linux.sh`), plus GitHub Actions CI and Release workflows.
-  - MIT License and complete English documentation (`README.md`, `docs/USER-GUIDE.md`, `docs/BUILD-AND-RELEASE.md`, `CONTRIBUTING.md`).
+- **Complete technical specifications** in [`docs/specs/`](docs/specs/00-INDEX-AND-ROADMAP.md).
+- **Application branding & cross-platform release packaging** (`assets/aurora-icon.png`, `assets/aurora.ico`, `assets/social-preview.png`, Windows/macOS/Linux release scripts, and GitHub Actions workflows).

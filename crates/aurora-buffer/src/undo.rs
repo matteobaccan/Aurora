@@ -93,6 +93,10 @@ impl UndoStack {
         !self.redo.is_empty()
     }
 
+    pub fn undo_count(&self) -> usize {
+        self.undo.len()
+    }
+
     pub fn begin_group(&mut self) {
         if !self.enabled {
             return;
@@ -108,13 +112,11 @@ impl UndoStack {
             return;
         }
         self.group_depth -= 1;
-        if self.group_depth == 0 {
-            if let Some(group) = self.pending.take() {
-                if !group.ops.is_empty() {
+        if self.group_depth == 0
+            && let Some(group) = self.pending.take()
+                && !group.ops.is_empty() {
                     self.push_group(group);
                 }
-            }
-        }
     }
 
     pub fn record(&mut self, op: UndoOp) {

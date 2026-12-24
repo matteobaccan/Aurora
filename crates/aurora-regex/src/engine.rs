@@ -183,9 +183,9 @@ pub(crate) fn match_at(
                 Inst::Match => {
                     let mut groups = [None; 10];
                     groups[0] = Some((start_pos, f.pos));
-                    for i in 1..10 {
+                    for (i, slot) in groups.iter_mut().enumerate().skip(1) {
                         if let (Some(s), Some(e)) = (f.starts[i], f.ends[i]) {
-                            groups[i] = Some((s, e));
+                            *slot = Some((s, e));
                         }
                     }
                     return Some(RawMatch {

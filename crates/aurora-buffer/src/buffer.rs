@@ -1010,10 +1010,7 @@ impl Buffer {
         let mut last_pos = None;
 
         self.undo.begin_group();
-        loop {
-            let Some(found) = self.find(needle, cursor, options, mark_bound, false)? else {
-                break;
-            };
+        while let Some(found) = self.find(needle, cursor, options, mark_bound, false)? {
             let line_text = self.lines[found.row - 1].text.clone();
             let expanded = if options.regexp {
                 found.matched.expand_replacement(&line_text, replacement)
@@ -1053,6 +1050,217 @@ impl Buffer {
 
         Ok((count, last_pos))
     }
+
+    /// Trova tutte le occorrenze nel buffer (`findo` / `scan`).
+    pub fn find_all(
+        &self,
+        pattern: &str,
+        opt: SearchOptions,
+        mark: Option<&Mark>,
+    ) -> Result<Vec<BufferMatch>> {
+        let mut results = Vec::new();
+        let mut cur = Position::new(1, 1);
+        let mut fwd = opt;
+        fwd.reverse = false;
+        while let Some(m) = self.find(pattern, cur, fwd, mark, false)? {
+            let m_row = m.row;
+            let next_col = m.col + m.len_chars.max(1);
+            let line_len = self.lines[m_row - 1].char_len();
+            results.push(m);
+            if next_col > line_len + 1 {
+                if m_row >= self.lines.len() {
+                    break;
+                }
+                cur = Position::new(m_row + 1, 1);
+            } else {
+                cur = Position::new(m_row, next_col);
+            }
+            if cur.row > self.lines.len() {
+                break;
+            }
+        }
+        Ok(results)
+    }
+
+    /// Trova la parentesi corrispondente a partire dalla posizione del cursore (`gotomatch`).
+    /// Supporta `()`, `[]`, `{}`, `<>`.
+    pub fn find_matching_bracket(&self, pos: Position) -> Option<Position> {
+        let line = self.line(pos.row)?;
+        let chars: Vec<char> = line.text.chars().collect();
+        if pos.col == 0 || pos.col > chars.len() {
+            return None;
+        }
+        let ch = chars[pos.col - 1];
+        let (target, forward) = match ch {
+            '(' => (')', true),
+            '[' => (']', true),
+            '{' => ('}', true),
+            '<' => ('>', true),
+            ')' => ('(', false),
+            ']' => ('[', false),
+            '}' => ('{', false),
+            '>' => ('<', false),
+            _ => return None,
+        };
+
+        let mut depth = 0i32;
+        if forward {
+            for r in pos.row..=self.lines.len() {
+                let row_chars: Vec<char> = self.lines[r - 1].text.chars().collect();
+                let start_c = if r == pos.row { pos.col - 1 } else { 0 };
+                for (i, &c) in row_chars.iter().enumerate().skip(start_c) {
+                    if c == ch {
+                        depth += 1;
+                    } else if c == target {
+                        depth -= 1;
+                        if depth == 0 {
+                            return Some(Position::new(r, i + 1));
+                        }
+                    }
+                }
+            }
+        } else {
+            for r in (1..=pos.row).rev() {
+                let row_chars: Vec<char> = self.lines[r - 1].text.chars().collect();
+                if row_chars.is_empty() {
+                    continue;
+                }
+                let end_c = if r == pos.row {
+                    (pos.col - 1).min(row_chars.len() - 1)
+                } else {
+                    row_chars.len() - 1
+                };
+                for i in (0..=end_c).rev() {
+                    let c = row_chars[i];
+                    if c == ch {
+                        depth += 1;
+                    } else if c == target {
+                        depth -= 1;
+                        if depth == 0 {
+                            return Some(Position::new(r, i + 1));
+                        }
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    /// Reformatta / word-wrap un blocco di righe tra `left_margin` e `right_margin` (`formatblock`).
+    pub fn format_block(&mut self, mark: &Mark, left_margin: usize, right_margin: usize) {
+        let top = mark.top().max(1);
+        let bot = mark.bottom().min(self.lines.len());
+        if top > bot {
+            return;
+        }
+        let lm = left_margin.max(1);
+        let rm = right_margin.max(lm + 10);
+        let max_w = rm - lm + 1;
+        let indent = " ".repeat(lm - 1);
+
+        let mut words: Vec<String> = Vec::new();
+        for r in top..=bot {
+            for w in self.lines[r - 1].text.split_whitespace() {
+                words.push(w.to_string());
+            }
+        }
+
+        let mut wrapped: Vec<String> = Vec::new();
+        let mut cur = String::new();
+        for w in words {
+            if cur.is_empty() {
+                cur.push_str(&w);
+            } else if cur.chars().count() + 1 + w.chars().count() <= max_w {
+                cur.push(' ');
+                cur.push_str(&w);
+            } else {
+                wrapped.push(format!("{indent}{cur}"));
+                cur = w;
+            }
+        }
+        if !cur.is_empty() {
+            wrapped.push(format!("{indent}{cur}"));
+        }
+        if wrapped.is_empty() {
+            wrapped.push(String::new());
+        }
+
+        self.undo.begin_group();
+        for _ in top..=bot {
+            self.delete_line(top);
+        }
+        for (i, line) in wrapped.into_iter().enumerate() {
+            if i == 0 && top == 1 && self.lines.len() == 1 && self.lines[0].text.is_empty() {
+                self.lines[0].text = line;
+                self.lines[0].flags.modified = true;
+            } else {
+                self.insert_line_above(top + i, line);
+            }
+        }
+        self.undo.end_group();
+        self.changed = true;
+    }
+
+    /// Salva il contenuto di un blocco marcato su disco (`saveblock`).
+    pub fn save_block(&self, mark: &Mark, path: &Path) -> Result<()> {
+        let lines = self.extract_mark_lines(mark);
+        let sep = self.line_ending.as_bytes();
+        let mut out = Vec::new();
+        for (i, l) in lines.iter().enumerate() {
+            out.extend_from_slice(l.as_bytes());
+            if i + 1 < lines.len() {
+                out.extend_from_slice(sep);
+            }
+        }
+        std::fs::write(path, out).map_err(|e| AuroraError::Io(e.to_string()))
+    }
+
+    /// Restituisce la posizione della parola precedente (`<ctrl left>`).
+    pub fn word_left(&self, pos: Position) -> Position {
+        let mut r = pos.row.clamp(1, self.lines.len().max(1));
+        let mut c = pos.col.max(1);
+        let is_word = |ch: char| ch.is_alphanumeric() || ch == '_';
+        loop {
+            let chars: Vec<char> = self.lines[r - 1].text.chars().collect();
+            if c <= 1 {
+                if r == 1 {
+                    return Position::new(1, 1);
+                }
+                r -= 1;
+                c = self.lines[r - 1].char_len() + 1;
+                continue;
+            }
+            let mut idx = (c - 1).min(chars.len());
+            while idx > 0 && !is_word(chars[idx - 1]) {
+                idx -= 1;
+            }
+            while idx > 0 && is_word(chars[idx - 1]) {
+                idx -= 1;
+            }
+            return Position::new(r, idx + 1);
+        }
+    }
+
+    /// Restituisce la posizione della parola successiva (`<ctrl right>`).
+    pub fn word_right(&self, pos: Position) -> Position {
+        let r = pos.row.clamp(1, self.lines.len().max(1));
+        let chars: Vec<char> = self.lines[r - 1].text.chars().collect();
+        let is_word = |ch: char| ch.is_alphanumeric() || ch == '_';
+        let mut idx = (pos.col.saturating_sub(1)).min(chars.len());
+        while idx < chars.len() && is_word(chars[idx]) {
+            idx += 1;
+        }
+        while idx < chars.len() && !is_word(chars[idx]) {
+            idx += 1;
+        }
+        if idx < chars.len() {
+            Position::new(r, idx + 1)
+        } else if r < self.lines.len() {
+            Position::new(r + 1, 1)
+        } else {
+            Position::new(r, chars.len() + 1)
+        }
+    }
 }
 
 pub fn detab_string(s: &str, tab_width: usize) -> String {
@@ -1083,7 +1291,7 @@ pub fn entab_string(s: &str, tab_width: usize) -> String {
         if ch == ' ' {
             space_run += 1;
             col += 1;
-            if col % tw == 0 {
+            if col.is_multiple_of(tw) {
                 if space_run > 1 {
                     out.push('\t');
                 } else {

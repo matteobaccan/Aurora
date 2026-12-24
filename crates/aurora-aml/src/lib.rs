@@ -97,7 +97,7 @@ mod tests {
         let mut vm = AmlVm::new(r"D:\a");
         let mut host = HeadlessHost::new();
         // Reset palette a zero per provare che OGNI singolo slot viene caricato dal vero COLOR.AML!
-        vm.palette.set_range(1, &vec![0u8; PALETTE_LEN]);
+        vm.palette.set_range(1, &[0u8; PALETTE_LEN]);
 
         vm.eval_file(define_path, &mut host).unwrap();
         vm.eval_file(color_path, &mut host).unwrap();
@@ -132,7 +132,7 @@ mod tests {
             if p.extension().is_some_and(|e| e.eq_ignore_ascii_case("aml")) {
                 let mut vm = AmlVm::new(r"D:\a");
                 let mut host = HeadlessHost::new();
-                vm.palette.set_range(1, &vec![0xFFu8; PALETTE_LEN]);
+                vm.palette.set_range(1, &[0xFFu8; PALETTE_LEN]);
                 vm.eval_file(define_path, &mut host).unwrap();
                 vm.eval_file(&p, &mut host).unwrap();
                 assert_eq!(vm.palette.len(), PALETTE_LEN);

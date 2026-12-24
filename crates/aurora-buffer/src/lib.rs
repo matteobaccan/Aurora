@@ -141,6 +141,20 @@ impl BufferManager {
         &self.order
     }
 
+    pub fn prev_buf_id(&self, id: BufId) -> Option<BufId> {
+        let pos = self.order.iter().position(|&b| b == id)?;
+        if pos > 0 {
+            Some(self.order[pos - 1])
+        } else {
+            None
+        }
+    }
+
+    pub fn next_buf_id(&self, id: BufId) -> Option<BufId> {
+        let pos = self.order.iter().position(|&b| b == id)?;
+        self.order.get(pos + 1).copied()
+    }
+
     // --- Cursori ---
 
     pub fn create_cursor(&mut self, buf_id: BufId) -> Result<CursId> {
@@ -152,6 +166,25 @@ impl BufferManager {
         self.cursors.insert(id, Cursor::new(id, buf_id));
         self.current_cursor = Some(id);
         Ok(id)
+    }
+
+    pub fn destroy_cursor(&mut self, id: CursId) -> bool {
+        let removed = self.cursors.remove(&id).is_some();
+        if self.current_cursor == Some(id) {
+            self.current_cursor = self.cursors.keys().next().copied();
+        }
+        removed
+    }
+
+    pub fn prev_cursor_id(&self, id: CursId) -> Option<CursId> {
+        let mut ids: Vec<u32> = self.cursors.keys().map(|c| c.as_u32()).collect();
+        ids.sort();
+        let pos = ids.iter().position(|&c| c == id.as_u32())?;
+        if pos > 0 {
+            Some(CursId::new(ids[pos - 1]))
+        } else {
+            None
+        }
     }
 
     pub fn cursor(&self, id: CursId) -> Option<&Cursor> {
@@ -198,12 +231,66 @@ impl BufferManager {
         self.current_mark
     }
 
+    pub fn set_current_mark(&mut self, id: MarkId) -> bool {
+        if self.marks.contains_key(&id) {
+            self.current_mark = Some(id);
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn prev_mark_id(&self, id: MarkId) -> Option<MarkId> {
+        let mut ids: Vec<u32> = self.marks.keys().map(|m| m.as_u32()).collect();
+        ids.sort();
+        let pos = ids.iter().position(|&m| m == id.as_u32())?;
+        if pos > 0 {
+            Some(MarkId::new(ids[pos - 1]))
+        } else {
+            None
+        }
+    }
+
+    pub fn copy_mark(&mut self, id: MarkId) -> Option<MarkId> {
+        let mut m = self.marks.get(&id)?.clone();
+        let new_id = MarkId::new(self.next_mark_id);
+        self.next_mark_id += 1;
+        m.id = new_id;
+        self.marks.insert(new_id, m);
+        self.current_mark = Some(new_id);
+        Some(new_id)
+    }
+
     pub fn destroy_mark(&mut self, id: MarkId) -> bool {
         let removed = self.marks.remove(&id).is_some();
         if self.current_mark == Some(id) {
             self.current_mark = None;
         }
         removed
+    }
+
+    /// Sposta il blocco marcato `mark_id` nella posizione `dest_pos` del buffer `dest_buf` (`moveblock`).
+    pub fn move_block(&mut self, mark_id: MarkId, dest_buf: BufId, dest_pos: Position) -> Result<()> {
+        let mark = self
+            .marks
+            .get(&mark_id)
+            .cloned()
+            .ok_or_else(|| AuroraError::NotFound("Mark not found".into()))?;
+        self.copy_block(mark_id, dest_buf, dest_pos, false)?;
+        let adjusted_mark = if mark.buf_id == dest_buf && mark.kind == MarkType::Line && dest_pos.row < mark.top() {
+            let delta = mark.bottom() - mark.top() + 1;
+            let mut m2 = mark.clone();
+            m2.anchor.row += delta;
+            m2.end.row += delta;
+            m2
+        } else {
+            mark.clone()
+        };
+        if let Some(src) = self.buffers.get_mut(&adjusted_mark.buf_id) {
+            src.delete_block(&adjusted_mark);
+        }
+        self.destroy_mark(mark_id);
+        Ok(())
     }
 
     /// Copia il blocco marcato `mark_id` nella posizione `dest_pos` del buffer `dest_buf` (`copyblock` / `copyblockover`).
@@ -300,6 +387,12 @@ impl BufferManager {
 
     pub fn destroy_bookmark(&mut self, name: &str) -> bool {
         self.bookmarks.remove(name).is_some()
+    }
+
+    pub fn bookmark_names(&self) -> Vec<String> {
+        let mut names: Vec<String> = self.bookmarks.keys().cloned().collect();
+        names.sort();
+        names
     }
 }
 

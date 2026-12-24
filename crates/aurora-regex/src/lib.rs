@@ -127,15 +127,13 @@ impl AuroraRegex {
             while pos <= start_limit {
                 if let Some(raw) =
                     match_at(&self.code, &chars, pos, b_start, b_end, options.ignore_case)
+                    && raw.start <= start_limit
+                    && (!options.whole_word || is_whole_word(&chars, raw.start, raw.end))
                 {
-                    if raw.start <= start_limit
-                        && (!options.whole_word || is_whole_word(&chars, raw.start, raw.end))
-                    {
-                        let next_pos = if raw.end > pos { raw.end } else { pos + 1 };
-                        last_match = Some(raw_to_match(raw, &byte_offsets));
-                        pos = next_pos;
-                        continue;
-                    }
+                    let next_pos = if raw.end > pos { raw.end } else { pos + 1 };
+                    last_match = Some(raw_to_match(raw, &byte_offsets));
+                    pos = next_pos;
+                    continue;
                 }
                 pos += 1;
             }
@@ -148,10 +146,9 @@ impl AuroraRegex {
             for pos in start_from..=b_end {
                 if let Some(raw) =
                     match_at(&self.code, &chars, pos, b_start, b_end, options.ignore_case)
+                    && (!options.whole_word || is_whole_word(&chars, raw.start, raw.end))
                 {
-                    if !options.whole_word || is_whole_word(&chars, raw.start, raw.end) {
-                        return Some(raw_to_match(raw, &byte_offsets));
-                    }
+                    return Some(raw_to_match(raw, &byte_offsets));
                 }
             }
             None
@@ -308,9 +305,9 @@ fn index_chars(s: &str) -> (Vec<char>, Vec<usize>) {
 
 fn raw_to_match(raw: engine::RawMatch, offsets: &[usize]) -> Match {
     let mut captures = [None; 10];
-    for i in 0..10 {
-        if let Some((cs, ce)) = raw.groups[i] {
-            captures[i] = Some((offsets[cs], offsets[ce]));
+    for (slot, grp) in captures.iter_mut().zip(raw.groups.iter()) {
+        if let Some((cs, ce)) = *grp {
+            *slot = Some((offsets[cs], offsets[ce]));
         }
     }
     Match {

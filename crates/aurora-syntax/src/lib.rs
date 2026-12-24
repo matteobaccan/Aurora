@@ -133,7 +133,7 @@ pub struct HighlightSpan {
 }
 
 /// Definizione completa di un linguaggio per il Syntax Highlighter.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct SyntaxDef {
     pub name: String,
     pub options: SyntaxOptions,
@@ -154,31 +154,6 @@ pub struct SyntaxDef {
     pub colors: SyntaxColors,
     /// Keyword -> colore opzionale custom (None = usa `colors.keyword`).
     keywords: HashMap<String, Option<ColorAttr>>,
-}
-
-impl Default for SyntaxDef {
-    fn default() -> Self {
-        Self {
-            name: String::new(),
-            options: SyntaxOptions::default(),
-            symbol_set_1: String::new(),
-            symbol_set_2: String::new(),
-            string_chars: String::new(),
-            escape_char: None,
-            numeric_symbol: String::new(),
-            eol_comment_1: String::new(),
-            eol_comment_1_col: 0,
-            eol_comment_2: String::new(),
-            eol_comment_2_col: 0,
-            block_comment_1_start: String::new(),
-            block_comment_1_end: String::new(),
-            block_comment_2_start: String::new(),
-            block_comment_2_end: String::new(),
-            scan_back_lines: 0,
-            colors: SyntaxColors::default(),
-            keywords: HashMap::new(),
-        }
-    }
 }
 
 impl SyntaxDef {

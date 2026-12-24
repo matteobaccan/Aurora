@@ -12,18 +12,15 @@ pub const TO_END: i32 = -1;
 pub const LAST_CHAR: i32 = 0;
 
 #[derive(Debug, Clone, PartialEq)]
+#[derive(Default)]
 pub enum AmlValue {
+    #[default]
     Null,
     Int(i32),
     Str(String),
     Array(Vec<AmlValue>),
 }
 
-impl Default for AmlValue {
-    fn default() -> Self {
-        Self::Null
-    }
-}
 
 impl AmlValue {
     #[inline]
@@ -216,11 +213,10 @@ pub fn parse_aml_int(s: &str) -> Option<i32> {
     if let Some(hex) = t.strip_prefix("0x").or_else(|| t.strip_prefix("0X")) {
         return u32::from_str_radix(hex, 16).ok().map(|v| v as i32);
     }
-    if let Some(hex) = t.strip_suffix('h').or_else(|| t.strip_suffix('H')) {
-        if hex.chars().next().is_some_and(|c| c.is_ascii_digit()) {
+    if let Some(hex) = t.strip_suffix('h').or_else(|| t.strip_suffix('H'))
+        && hex.chars().next().is_some_and(|c| c.is_ascii_digit()) {
             return u32::from_str_radix(hex, 16).ok().map(|v| v as i32);
         }
-    }
     t.parse::<i64>().ok().map(|v| v as i32)
 }
 

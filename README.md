@@ -5,7 +5,10 @@
 </p>
 
 <p align="center">
+  <a href="https://matteobaccan.github.io/Aurora/"><img alt="Website" src="https://img.shields.io/badge/website-GitHub%20Pages-008080.svg" /></a>
+  <a href="https://github.com/matteobaccan/Aurora/actions/workflows/build.yml"><img alt="Build" src="https://github.com/matteobaccan/Aurora/actions/workflows/build.yml/badge.svg" /></a>
   <a href="https://github.com/matteobaccan/Aurora/blob/main/LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-blue.svg" /></a>
+  <img alt="Version: 0.2.0" src="https://img.shields.io/badge/version-0.2.0-0000FF.svg" />
   <img alt="Language: Rust 2024" src="https://img.shields.io/badge/rust-2024%20edition-orange.svg" />
   <img alt="Platforms: Windows | macOS | Linux" src="https://img.shields.io/badge/platforms-Windows%20%7C%20macOS%20%7C%20Linux-brightgreen.svg" />
   <img alt="Zero External Dependencies" src="https://img.shields.io/badge/dependencies-0%20external%20crates-blueviolet.svg" />
@@ -13,12 +16,16 @@
 
 **Aurora-RS** is a portable, cross-platform Rust rewrite of **The Aurora Editor/32 v3.3** (*nText Research*, 1993–1998).
 
-Its goal is to preserve 100% of Aurora's classic workflow, feel, and extensibility on modern **Windows, macOS, and Linux** systems:
-- **Interactive File Manager startup** (`aurora` with no arguments opens the classic directory browser so you can navigate folders and open files right away).
-- **Full AML (Aurora Macro Language) compatibility**: parses all **147 real `.AML` files** from Aurora/32 v3.3 and runs classic macros (`MAIN.AML`, `SIEVE.AML`, `TRIMLINE.AML`, etc.).
-- **100% Menu fidelity (`MENU.AML`)**: complete `EditMen` / `FmgrMen` menubars, dropdowns, submenus, shortcuts, and separators.
-- **100% Color fidelity (`COLOR.AML`)**: all 74 classic VGA palette slots mapped with lossless CP437 bijection and ANSI TrueColor RGB rendering.
-- **Zero external crate dependencies**: built strictly on the Rust standard library (`std`) plus minimal native terminal FFI (`kernel32.dll` on Windows, `stty` on Unix/macOS) for fast, offline-reproducible builds.
+It faithfully reproduces Aurora/32's borderless full-screen TUI, exact VGA colors, classic `KBD.AML` keybindings, interactive File Manager, floating Prompt & Macro dialogs, binary `/b<N>` editing, and AML macro engine on modern **Windows, macOS, and Linux** systems:
+
+- **Borderless Maximized Layout (1-to-1 with Aurora/32)**:
+  - **Zero outer window borders and zero bottom status bar** — Row 0 is the full-width live Title & Status Bar (`─ <path> ... T A U   I   [XX]  C ..  L ..  of ..  ▼` in Edit windows; `─ <dir>\*.* ... ▼` in File Manager).
+  - **File Manager startup**: launches directly into the green File Manager with Row 1 menubar (`File  Window  Mark  Command  Sort  Print  Set  Macro  Help`), Row 2 clickable drive bar (`<♦>  <C>  <D> ...`), and classic `DD-MM-YY HH:MM:SS ATTR SIZE name\` directory listing.
+  - **Authentic Floating Dialogs**: 7-row centered `Prompt` box (`Alt+E`) with blue input field, `Up`/`Down` history scrolling, green `▲` tab, and shadowed `Ok`/`Cancel` buttons; `Yes`/`No`/`Cancel` unsaved-changes confirmation dialog on close/exit; scrollable `Macro List` (`Ctrl+F12`).
+- **Exact Aurora/32 VGA Palette (`COLOR.AML`)**: all 74 palette slots mapped to exact Win32 Console / Aurora 16-color RGB (`#000080` navy Edit, `#008000` green File Manager, `#008080` teal marks, `#800000` red hotkeys, `#C0C0C0` silver menus/dialogs, `#0000FF` Edit titlebar, `#00FF00` active selection, `#00FFFF` bright cyan, `#FFFF00` yellow cursor line).
+- **Complete Reconstructed Menus (`MENU.AML`)**: all 22 pulldown menus (`EditMen` & `FmgrMen`) built directly into the binary (with solid black drop shadows) and seamlessly merged with any external `MENU.AML`.
+- **Full AML & `LIB.X` Compatibility**: parses all **147 real compilable `.AML` files** from Aurora/32 v3.3, includes a complete clean-room open-source reconstruction of `LIB.X` (`lib.aml`), and executes real classic macros (`MAIN.AML`, `SIEVE.AML`, `TRIMLINE.AML`).
+- **Zero External Crate Dependencies**: built strictly on the Rust standard library (`std`) plus minimal native OS FFI (`kernel32.dll`/`user32.dll` on Windows, `stty`/`pbcopy`/`wl-copy` on Unix/macOS) for fast, offline-reproducible builds.
 
 ---
 
@@ -33,16 +40,21 @@ aurora
 aurora /path/to/folder
 ```
 
-### Open Files Directly for Editing
+### Open Files Directly (Text, Line Jump, or Binary `/b<N>`)
 ```bash
 aurora README.md
+aurora src/main.rs:42
+aurora README.md/b16          # Fixed-record 16-byte binary mode with CP437 glyphs
 aurora file1.rs file2.rs
 ```
 
 ### Run & Inspect AML Scripts
 ```bash
-# Run an AML macro and print its return value
+# Run an AML macro and print its return value (alias: -x)
 aurora --run SIEVE.AML
+
+# Evaluate an AML expression inline (alias: -c)
+aurora --eval "upcase 'aurora'"
 
 # Boot an Aurora/32 installation directory (loads MAIN.AML, MENU.AML, COLOR.AML, ...)
 aurora --boot /path/to/aurora-aml-dir
@@ -54,8 +66,12 @@ aurora --parse-dir /path/to/aurora-aml-dir
 # Inspect a classic COLOR.AML palette (all 74 VGA slots)
 aurora --palette /path/to/COLOR.AML
 
-# Dump a rendered ANSI TUI snapshot without entering interactive mode
+# Dump a rendered ANSI TrueColor TUI frame (or plain-text --preview) and exit
 aurora --render README.md
+aurora --preview README.md
+
+# Restore a saved desktop or project file (alias: -p)
+aurora --desk default.dsk
 ```
 
 ---
@@ -64,21 +80,21 @@ aurora --render README.md
 
 | Subsystem | Crate | Highlights |
 |---|---|---|
-| Core, Palette & CP437 | `aurora-core` | 74-slot `AuroraPalette`, lossless 256-byte CP437 table, exact VGA 16-color RGB (`VGA_RGB`), keycode mapping |
+| Core, Palette & CP437 | `aurora-core` | 74-slot `AuroraPalette`, lossless 256-byte CP437 table, exact Aurora/Win32 16-color RGB (`VGA_RGB`), keycode mapping |
 | Aurora RegExp Engine | `aurora-regex` | Full classic Aurora regex dialect (`*`/`+` lazy, `@`/`#` greedy, `[~...]` negated classes, `{...}` capture groups, `\0..\9`, reverse search, word & mark bounds) |
-| Multi-Buffer Editor | `aurora-buffer` | UTF-8 / CP437 / Windows-1252 / Binary-Hex buffers, cursor stack, bookmarks, line/column/char/stream marks, block ops, unlimited undo/redo, nested folding |
-| Syntax Highlighting | `aurora-syntax` | Full `SYNTAX.AML` multi-language rules, keywords, delimiters, line/block comments, numbers, symbols |
-| AML Compiler & VM | `aurora-aml` | Preprocessor (`#if`, `#exec`, `include`), lexer, AST parser, object-oriented runtime VM (`object`, `event`, `key`, `menu`, `menubar`, `databuf`), verified against all 147 original `.AML` files |
-| `LIB.X` Open Replacement | `aurora-lib` | Clean-room open-source reconstruction of Aurora's base object hierarchy (`prf`, `a`, `mon`, `win`, `prompt`, `edit_fmgr`, `popup`, `fmgr`, `edit`) |
-| Cross-Platform TUI | `aurora-tui` | Double-buffered virtual screen, MDI window manager, authentic `MENU.AML` dropdown engine, native raw-mode terminal driver (Windows Console API + Unix/macOS `stty`) |
-| CLI & Interactive App | `aurora-cli` | `aurora` executable with embedded icon & `VERSIONINFO` on Windows, interactive File Manager, editor loop, and AML runner |
+| Multi-Buffer Editor | `aurora-buffer` | UTF-8 / CP437 / Windows-1252 / Fixed-Record Binary (`/bN`) & Hex buffers, cursor stack, bookmarks, two-press line/column/char/stream marks, block ops (`copy`/`move`/`delete`/`fill`/`shift`/`sort`/`case`/`justify`/`format`/`tab`/`save`), unlimited undo/redo, nested folding, bracket matching |
+| Syntax Highlighting | `aurora-syntax` | Full `SYNTAX.AML` multi-language rules (`SYN/*.AML`), keywords, delimiters, line/block comments, numbers, symbols |
+| AML Compiler & VM | `aurora-aml` | Preprocessor (`#if`, `#exec`, `include`), lexer, AST parser, object-oriented runtime VM (`object`, `event`, `key`, `menu`, `menubar`, `databuf`), file I/O, shell capture, clipboard, verified against all 147 original compilable `.AML` files |
+| `LIB.X` Open Replacement | `aurora-lib` | Complete clean-room open-source reconstruction of Aurora's 10-object hierarchy (`prf`, `a`, `mon`, `win`, `prompt`, `popup`, `dialog`, `edit_fmgr`, `fmgr`, `edit`), all 15 `on*` hooks, and ~114 library functions |
+| Cross-Platform TUI | `aurora-tui` | Double-buffered virtual screen, borderless maximized + MDI window manager, 22 reconstructed built-in menus (`EditMen`/`FmgrMen`), floating `Prompt`/`Confirm`/`Macro List` dialogs, zero-dependency OS clipboard, native raw-mode terminal driver (Win32 Console API + Unix/macOS `stty`) |
+| CLI & Interactive App | `aurora-cli` | `aurora` executable with embedded icon & `VERSIONINFO` on Windows, interactive File Manager with drive bar & batch ops, full `KBD.AML` editor (`Ctrl+Left`/`Right` ±5 chars, two-press marks, unsaved-exit confirmation, `SCAN`, `isearch`, `findo`, key macros, `TRAN.AML`, desktop persistence) |
 
 ---
 
 ## Documentation
 
-- **[User Guide](docs/USER-GUIDE.md)** — CLI options, File Manager controls, Editor keybindings, marks & blocks, `MENU.AML` navigation, Aurora RegExp syntax, and color palettes.
-- **[Build & Release Guide](docs/BUILD-AND-RELEASE.md)** — Building from source, running the test suite, Windows icon embedding, cross-platform release scripts, and GitHub Actions CI/CD.
+- **[User Guide](docs/USER-GUIDE.md)** — CLI options, borderless layout reference, File Manager controls, complete `KBD.AML` keybindings, two-press marks, `Alt+E` prompt & history, binary `/bN` mode, `MENU.AML` navigation, and Aurora RegExp syntax.
+- **[Build & Release Guide](docs/BUILD-AND-RELEASE.md)** — Building from source, running the test suite (40 tests), Windows icon embedding, cross-platform release scripts, and GitHub Actions CI/CD.
 - **[Technical Specifications](docs/specs/00-INDEX-AND-ROADMAP.md)** — Complete architecture, AML grammar, built-in catalog, `LIB.X` reconstruction, buffer/regex engine, TUI design, and feature checklist.
 - **[Contributing](CONTRIBUTING.md)** — How to contribute, code conventions, copyright headers, and test guidelines.
 - **[Changelog](CHANGELOG.md)** — Version history and release notes.
@@ -91,7 +107,7 @@ aurora --render README.md
 git clone https://github.com/matteobaccan/Aurora.git
 cd Aurora
 
-# Run the entire workspace test suite
+# Run the entire workspace test suite (40 tests across 8 crates)
 cargo test --workspace
 
 # Build an optimized release binary
@@ -115,12 +131,12 @@ Aurora/
 ├── crates/
 │   ├── aurora-core/         # Types, 74-slot VGA palette, CP437 bijection, keycodes
 │   ├── aurora-regex/        # Aurora classic RegExp parser & engine
-│   ├── aurora-buffer/       # Multi-buffer text model, marks, block ops, undo/redo, folding
+│   ├── aurora-buffer/       # Multi-buffer text/binary model, marks, block ops, undo/redo, folding
 │   ├── aurora-syntax/       # Syntax highlighting engine
 │   ├── aurora-aml/          # AML preprocessor, lexer, AST parser, and VM
-│   ├── aurora-lib/          # Clean-room open-source LIB.X reconstruction
-│   ├── aurora-tui/          # Virtual screen, MDI windows, MENU.AML engine, raw terminal I/O
-│   └── aurora-cli/          # `aurora` binary, File Manager, interactive app, Windows .rc/build.rs
+│   ├── aurora-lib/          # Clean-room open-source LIB.X reconstruction (lib.aml)
+│   ├── aurora-tui/          # Virtual screen, borderless/MDI windows, 22 menus, dialogs, clipboard, raw terminal I/O
+│   └── aurora-cli/          # `aurora` binary, File Manager, interactive app, SCAN/TRAN/Desktop, Windows .rc/build.rs
 ├── docs/
 │   ├── USER-GUIDE.md        # End-user guide
 │   ├── BUILD-AND-RELEASE.md # Build, packaging, and CI/CD guide

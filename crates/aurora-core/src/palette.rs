@@ -10,25 +10,27 @@ use crate::ColorAttr;
 /// Numero standard di slot nella palette di Aurora/32 (`COLOR.AML`: slot 1..=74).
 pub const PALETTE_LEN: usize = 74;
 
-/// Tabella RGB classica VGA / CGA (16 colori, ordine esatto di `DEFINE.AML`:
-/// 0=black, 1=blue, 2=green, 3=cyan, 4=red, 5=magenta, 6=brown, 7=gray,
-/// 8=darkgray, 9=brightblue, 10=brightgreen, 11=brightcyan, 12=brightred, 13=brightmagenta, 14=yellow, 15=white).
+/// Exact 16-color Win32 Console / Aurora/32 VGA RGB palette matching Aurora/32 screenshots:
+/// 0=black, 1=blue (#000080), 2=green (#008000), 3=cyan (#008080), 4=red (#800000),
+/// 5=magenta (#800080), 6=brown (#808000), 7=gray (#C0C0C0), 8=darkgray (#808080),
+/// 9=brightblue (#0000FF), 10=brightgreen (#00FF00), 11=brightcyan (#00FFFF),
+/// 12=brightred (#FF0000), 13=brightmagenta (#FF00FF), 14=yellow (#FFFF00), 15=white (#FFFFFF).
 pub const VGA_RGB: [(u8, u8, u8); 16] = [
     (0x00, 0x00, 0x00), //  0 black
-    (0x00, 0x00, 0xAA), //  1 blue
-    (0x00, 0xAA, 0x00), //  2 green
-    (0x00, 0xAA, 0xAA), //  3 cyan
-    (0xAA, 0x00, 0x00), //  4 red
-    (0xAA, 0x00, 0xAA), //  5 magenta
-    (0xAA, 0x55, 0x00), //  6 brown
-    (0xAA, 0xAA, 0xAA), //  7 gray (light gray)
-    (0x55, 0x55, 0x55), //  8 darkgray
-    (0x55, 0x55, 0xFF), //  9 brightblue
-    (0x55, 0xFF, 0x55), // 10 brightgreen
-    (0x55, 0xFF, 0xFF), // 11 brightcyan
-    (0xFF, 0x55, 0x55), // 12 brightred
-    (0xFF, 0x55, 0xFF), // 13 brightmagenta / pink
-    (0xFF, 0xFF, 0x55), // 14 yellow
+    (0x00, 0x00, 0x80), //  1 blue (deep Aurora navy blue)
+    (0x00, 0x80, 0x00), //  2 green (deep Aurora File Manager green)
+    (0x00, 0x80, 0x80), //  3 cyan (Aurora block/mark teal)
+    (0x80, 0x00, 0x00), //  4 red (menu hotkey dark red)
+    (0x80, 0x00, 0x80), //  5 magenta
+    (0x80, 0x80, 0x00), //  6 brown / olive
+    (0xC0, 0xC0, 0xC0), //  7 gray (silver menu & dialog chrome)
+    (0x80, 0x80, 0x80), //  8 darkgray
+    (0x00, 0x00, 0xFF), //  9 brightblue (Edit window title bar)
+    (0x00, 0xFF, 0x00), // 10 brightgreen (FMGR cursor & active menu highlight)
+    (0x00, 0xFF, 0xFF), // 11 brightcyan (Edit title bar text & End of Text)
+    (0xFF, 0x00, 0x00), // 12 brightred
+    (0xFF, 0x00, 0xFF), // 13 brightmagenta
+    (0xFF, 0xFF, 0x00), // 14 yellow (Edit cursor line & window controls)
     (0xFF, 0xFF, 0xFF), // 15 white
 ];
 

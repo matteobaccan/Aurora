@@ -1756,6 +1756,8 @@ pub fn builtin_and_lib_function_names() -> HashSet<String> {
         "saveblock2", "savecfg", "search2", "shell", "smark", "sortblock2", "splitline2",
         "swapline", "tabfile", "tableft", "tabright", "timestamp", "togglemode", "write",
         "writebak", "destroyfold2", "SetConsoleTitle", "ShellExecute",
+        // Aurora-RS built-in extensions (clipboard & bracket matching)
+        "setclip", "getclip", "matchbracket",
     ];
     NAMES.iter().map(|s| s.to_string()).collect()
 }

@@ -1,0 +1,48 @@
+# Copyright (c) 2026 Matteo Baccan
+# https://github.com/matteobaccan/Aurora
+# SPDX-License-Identifier: MIT
+
+name: Build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  ci:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-22.04, macos-15]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Test
+        run: cargo test --workspace
+
+      - name: Clippy
+        if: runner.os == 'Windows'
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Build release
+        run: cargo build --release -p aurora-cli
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: aurora-rs-${{ runner.os }}
+          path: |
+            target/release/aurora
+            target/release/aurora.exe
+          if-no-files-found: ignore
