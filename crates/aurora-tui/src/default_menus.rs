@@ -270,6 +270,7 @@ pub fn default_menus() -> HashMap<String, UiMenu> {
                 (" &Scan Files..           <ctrl s> ", None),
                 (" &Incremental Search     <ctrl i> ", None),
                 (" Find &Occurrences..     <ctrl h> ", None),
+                (" Cou&nt Occurrences               ", None),
                 ("─", None),
                 (" &Quick Bookmark         <ctrl 2> ", None),
                 (" Pre&v Bookmark          <ctrl 6> ", None),

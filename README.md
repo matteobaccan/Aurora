@@ -8,7 +8,7 @@
   <a href="https://matteobaccan.github.io/Aurora/"><img alt="Website" src="https://img.shields.io/badge/website-GitHub%20Pages-008080.svg" /></a>
   <a href="https://github.com/matteobaccan/Aurora/actions/workflows/build.yml"><img alt="Build" src="https://github.com/matteobaccan/Aurora/actions/workflows/build.yml/badge.svg" /></a>
   <a href="https://github.com/matteobaccan/Aurora/blob/main/LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-blue.svg" /></a>
-  <img alt="Version: 0.5.0" src="https://img.shields.io/badge/version-0.5.0-0000FF.svg" />
+  <img alt="Version: 0.6.0" src="https://img.shields.io/badge/version-0.6.0-0000FF.svg" />
   <img alt="Language: Rust 2024" src="https://img.shields.io/badge/rust-2024%20edition-orange.svg" />
   <img alt="Platforms: Windows | macOS | Linux" src="https://img.shields.io/badge/platforms-Windows%20%7C%20macOS%20%7C%20Linux-brightgreen.svg" />
   <img alt="Zero External Dependencies" src="https://img.shields.io/badge/dependencies-0%20external%20crates-blueviolet.svg" />

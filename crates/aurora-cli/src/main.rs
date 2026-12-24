@@ -11,6 +11,7 @@
 //!   `--palette`, `--render`/`--preview`, `--desk`/`-p`, `-h`/`--help`, `-v`/`--version`.
 
 mod app;
+mod config_hub;
 mod extras;
 mod fmgr;
 mod git;
@@ -1476,6 +1477,109 @@ mod tests {
         app.handle_event(key("<ctrl a>"));
         assert!(app.vm.buffers.current_mark_id().is_some(), "CUA Ctrl+A must select all lines!");
         app.handle_event(key("<alt u>"));
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn m15_config_hub_mouse_marking_fold_reload_and_context_help() {
+        let tmp = std::env::temp_dir().join("aurora_rs_m15_test");
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+
+        // 1. `aurora.cfg` save & auto-load round-trip
+        let cfg = aurora_core::EditorConfig {
+            mou_mark: 'k',
+            win_border: '2',
+            rmargin: 88,
+            save_opt: "t".into(), // keep folds on save (omit 'x')
+            ..Default::default()
+        };
+        cfg.save_config_file(&tmp.join("aurora.cfg")).unwrap();
+
+        let src = tmp.join("fold_rt.aml");
+        std::fs::write(&src, "foldblock header\n  inside one\n  inside two\n\npara two find word\n").unwrap();
+
+        let mut app = AuroraApp::boot(&tmp, &tmp, std::slice::from_ref(&src), 96, 28).unwrap();
+        app.host.use_os_clipboard = false;
+        assert_eq!(app.config.mou_mark, 'k');
+        assert_eq!(app.config.win_border, '2');
+        assert_eq!(app.config.rmargin, 88);
+
+        // 2. Interactive Configuration Hub popup + section dialog submit
+        app.open_config_hub_popup();
+        assert!(app.popup.is_some());
+        app.handle_event(key("<enter>")); // opens Section 1 (Default Window Settings)
+        assert!(app.form_dialog.is_some());
+        app.handle_event(key("<enter>")); // submits section
+        assert!(app.form_dialog.is_none());
+
+        // 3. Lossless Fold Save -> Reload round-trip (`FoldSign`)
+        app.handle_event(key("<ctrl pgup>"));
+        app.handle_event(key("<alt l>"));
+        app.handle_event(key("<down>"));
+        app.handle_event(key("<down>"));
+        app.handle_event(key("<alt l>"));
+        app.handle_event(key("<alt f>")); // creates closed fold on lines 1..=3
+        app.handle_event(key("<alt u>"));
+        app.handle_event(key("<f3>")); // saves WITH `FoldSign` markers because SaveOpt="t" (no 'x')!
+        let disk_txt = std::fs::read_to_string(&src).unwrap();
+        assert!(disk_txt.contains("[fold]"), "Saved file must persist FoldSign markers!");
+
+        // Re-open in a fresh app -> folds MUST reconstruct automatically!
+        let mut app2 = AuroraApp::boot(&tmp, &tmp, std::slice::from_ref(&src), 96, 28).unwrap();
+        let b2 = app2.vm.buffers.current().unwrap();
+        assert!(b2.line(1).unwrap().flags.fold_closed, "Line 1 must reload as closed fold!");
+        assert!(b2.line(2).unwrap().flags.hidden, "Line 2 must reload hidden inside closed fold!");
+        assert!(!b2.line(1).unwrap().text.contains("[fold]"), "Marker comment must be stripped from display!");
+
+        // 4. Full MOUSE.AML: Drag Marking (Column because mou_mark='k'), Double-Click Word, Right-Click Menu, Split Hex Click
+        app2.handle_event(key("<alt 0>")); // remove folds so all lines visible
+        app2.render();
+        let top2 = app2.host.wm.top_window().unwrap();
+        let cr = app2.host.wm.get(top2).unwrap().client_rect();
+        // Drag from (cr.x1, cr.y1) to (cr.x1 + 5, cr.y1 + 1)
+        app2.handle_event(aurora_tui::InputEvent::Mouse { aml_name: "<lbutton>".into(), x: cr.x1 as u16, y: cr.y1 as u16 });
+        app2.handle_event(aurora_tui::InputEvent::Mouse { aml_name: "<lmouse>".into(), x: (cr.x1 + 5) as u16, y: (cr.y1 + 1) as u16 });
+        app2.handle_event(aurora_tui::InputEvent::Mouse { aml_name: "<lbuttonup>".into(), x: (cr.x1 + 5) as u16, y: (cr.y1 + 1) as u16 });
+        let m = app2.vm.buffers.mark(app2.vm.buffers.current_mark_id().unwrap()).unwrap();
+        assert_eq!(m.kind, aurora_buffer::MarkType::Column);
+        assert!(!m.extending, "Mouse release must stop extending mark!");
+        app2.handle_event(key("<alt u>"));
+
+        // Double-click word on line 1 ("foldblock")
+        app2.handle_event(aurora_tui::InputEvent::Mouse { aml_name: "<ldouble>".into(), x: (cr.x1 + 2) as u16, y: cr.y1 as u16 });
+        assert!(app2.vm.buffers.current_mark_id().is_some());
+        app2.handle_event(key("<alt u>"));
+
+        // Split Hex View right-pane click focuses hex nibble!
+        app2.handle_event(key("<alt h>"));
+        let hex_text_cols = ((cr.width() as usize).saturating_sub(3) / 4).max(1) as i32;
+        let hex_click_x = (cr.x1 + hex_text_cols + 5) as u16;
+        app2.handle_event(aurora_tui::InputEvent::Mouse { aml_name: "<lbutton>".into(), x: hex_click_x, y: cr.y1 as u16 });
+        app2.handle_event(aurora_tui::InputEvent::Mouse { aml_name: "<lbuttonup>".into(), x: hex_click_x, y: cr.y1 as u16 });
+        assert_eq!(app2.host.wm.get(top2).unwrap().hex_nibble, Some(0));
+        app2.handle_event(key("<alt h>"));
+
+        // Right-click opens menubar!
+        app2.handle_event(aurora_tui::InputEvent::Mouse { aml_name: "<rbutton>".into(), x: (cr.x1 + 2) as u16, y: cr.y1 as u16 });
+        assert!(app2.host.wm.active_menu.is_some());
+        app2.handle_event(key("<esc>"));
+
+        // 5. Count Occurrences & Previous/Next Paragraph & Context-Sensitive Shift+F1 Help!
+        app2.run_count_occurrences("inside");
+        assert!(app2.status_hint.contains("2 occurrence(s) on 2 line(s)"), "Got: {}", app2.status_hint);
+
+        app2.handle_event(key("<ctrl pgup>"));
+        app2.handle_event(key("<ctrl alt down>")); // jump to para 2 (line 5)
+        assert_eq!(app2.vm.buffers.cursor(app2.vm.buffers.current_cursor_id().unwrap()).unwrap().pos.row, 5);
+        app2.handle_event(key("<ctrl alt up>")); // jump back to para 1 (line 1)
+        assert_eq!(app2.vm.buffers.cursor(app2.vm.buffers.current_cursor_id().unwrap()).unwrap().pos.row, 1);
+
+        // Cursor on "foldblock" at L1:C1 -> Shift+F1 opens `[Help: foldblock]`!
+        app2.handle_event(key("<shift f1>"));
+        let help_w = app2.host.wm.top_window().unwrap();
+        assert_eq!(app2.host.wm.get(help_w).unwrap().title, "[Help: foldblock]");
 
         let _ = std::fs::remove_dir_all(&tmp);
     }

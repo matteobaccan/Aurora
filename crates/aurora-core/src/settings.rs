@@ -199,6 +199,14 @@ pub struct EditorConfig {
     pub time_opt: String,
     pub time_sep: char,
     pub thousand_sep: char,
+    /// Default mouse drag mark mode (`'s'` Stream, `'k'` Column, `'l'` Line — `MOUSE.AML` `_MouMark`).
+    pub mou_mark: char,
+    /// Restored MDI window border style (`'1'` Single, `'2'` Double, `'n'` None).
+    pub win_border: char,
+    /// File Manager filename display case (`'o'` Original, `'l'` lower, `'u'` UPPER, `'c'` Capitalized).
+    pub fmgr_name_case: char,
+    /// Automatically reconstruct folds from `FoldSign` markers when opening files.
+    pub auto_load_folds: bool,
 }
 
 impl Default for EditorConfig {
@@ -247,6 +255,10 @@ impl Default for EditorConfig {
             time_opt: "24".into(),
             time_sep: ':',
             thousand_sep: '.',
+            mou_mark: 's',
+            win_border: '1',
+            fmgr_name_case: 'o',
+            auto_load_folds: true,
         }
     }
 }
@@ -308,5 +320,143 @@ impl EditorConfig {
         }
         let tw = self.tab_width.max(1);
         ((cur_col_1 - 2) / tw) * tw + 1
+    }
+
+    /// Saves all `EditorConfig` fields to a portable plain-text `aurora.cfg` file.
+    pub fn save_config_file(&self, path: &std::path::Path) -> std::io::Result<()> {
+        let vt = self
+            .var_tabs
+            .iter()
+            .map(|n| n.to_string())
+            .collect::<Vec<_>>()
+            .join(" ");
+        let out = format!(
+            "# Aurora-RS Configuration (aurora.cfg)\n\
+             DefaultSet={}\n\
+             LMargin={}\n\
+             RMargin={}\n\
+             TabWidth={}\n\
+             VarTabs={vt}\n\
+             TabOpt={}\n\
+             FormatOpt={}\n\
+             SaveOpt={}\n\
+             BackupDir={}\n\
+             BackupExt={}\n\
+             AutoSave={}\n\
+             BinaryLength={}\n\
+             DelJoin={}\n\
+             BakJoin={}\n\
+             UndoSize={}\n\
+             ClipName={}\n\
+             FoldSign={}\n\
+             AutoLoadFolds={}\n\
+             PromptStyle={}\n\
+             HistSize={}\n\
+             SaveHistory={}\n\
+             SavePosition={}\n\
+             FmgrSort={}\n\
+             FmgrQuit={}\n\
+             FmgrNameCase={}\n\
+             ConDel={}\n\
+             ConRpl={}\n\
+             MouMark={}\n\
+             WinBorder={}\n\
+             DateOpt={}\n\
+             DateSep={}\n\
+             TimeOpt={}\n\
+             TimeSep={}\n",
+            self.default_set,
+            self.lmargin,
+            self.rmargin,
+            self.tab_width,
+            self.tab_opt,
+            self.format_opt,
+            self.save_opt,
+            self.backup_dir,
+            self.backup_ext,
+            self.auto_save_mins,
+            self.binary_length,
+            u8::from(self.del_join),
+            u8::from(self.bak_join),
+            self.undo_size,
+            self.clip_name,
+            self.fold_sign,
+            u8::from(self.auto_load_folds),
+            self.prompt_style,
+            self.hist_size,
+            u8::from(self.save_history),
+            u8::from(self.save_position),
+            self.fmgr_sort,
+            u8::from(self.fmgr_quit),
+            self.fmgr_name_case,
+            u8::from(self.con_del),
+            u8::from(self.con_rpl),
+            self.mou_mark,
+            self.win_border,
+            self.date_opt,
+            self.date_sep,
+            self.time_opt,
+            self.time_sep,
+        );
+        std::fs::write(path, out)
+    }
+
+    /// Applies overrides from an `aurora.cfg` file onto `self` (returns true if file existed).
+    pub fn apply_config_file(&mut self, path: &std::path::Path) -> bool {
+        let Ok(content) = std::fs::read_to_string(path) else {
+            return false;
+        };
+        for raw in content.lines() {
+            let line = raw.trim_end_matches('\r');
+            if line.trim().is_empty() || line.trim_start().starts_with('#') {
+                continue;
+            }
+            let Some((k, v)) = line.split_once('=') else {
+                continue;
+            };
+            let key = k.trim();
+            let val = v.trim();
+            let as_bool = |s: &str| matches!(s, "1" | "true" | "y" | "Y" | "yes");
+            match key {
+                "DefaultSet" if !val.is_empty() => self.default_set = val.to_ascii_lowercase(),
+                "LMargin" => { if let Ok(n) = val.parse::<usize>() { self.lmargin = n.max(1); } }
+                "RMargin" => { if let Ok(n) = val.parse::<usize>() { self.rmargin = n.max(10); } }
+                "TabWidth" => { if let Ok(n) = val.parse::<usize>() { self.tab_width = n.clamp(1, 32); } }
+                "VarTabs" => {
+                    let parsed = Self::parse_var_tabs(val);
+                    if !parsed.is_empty() { self.var_tabs = parsed; }
+                }
+                "TabOpt" => self.tab_opt = val.to_ascii_lowercase(),
+                "FormatOpt" => self.format_opt = val.to_ascii_lowercase(),
+                "SaveOpt" => self.save_opt = val.to_ascii_lowercase(),
+                "BackupDir" => self.backup_dir = val.to_string(),
+                "BackupExt" if !val.is_empty() => self.backup_ext = val.to_string(),
+                "AutoSave" => { if let Ok(n) = val.parse::<u64>() { self.auto_save_mins = n; } }
+                "BinaryLength" => { if let Ok(n) = val.parse::<usize>() { self.binary_length = n.max(1); } }
+                "DelJoin" => self.del_join = as_bool(val),
+                "BakJoin" => self.bak_join = as_bool(val),
+                "UndoSize" => { if let Ok(n) = val.parse::<usize>() { self.undo_size = n.max(16); } }
+                "ClipName" if !val.is_empty() => self.clip_name = val.to_string(),
+                "FoldSign" if !v.is_empty() => self.fold_sign = v.to_string(),
+                "AutoLoadFolds" => self.auto_load_folds = as_bool(val),
+                "PromptStyle" => { if let Some(c) = val.chars().next() { self.prompt_style = c.to_ascii_lowercase(); } }
+                "HistSize" => { if let Ok(n) = val.parse::<usize>() { self.hist_size = n.max(4); } }
+                "SaveHistory" => self.save_history = as_bool(val),
+                "SavePosition" => self.save_position = as_bool(val),
+                "FmgrSort" => { if let Some(c) = val.chars().next() { self.fmgr_sort = c.to_ascii_lowercase(); } }
+                "FmgrQuit" => self.fmgr_quit = as_bool(val),
+                "FmgrNameCase" => { if let Some(c) = val.chars().next() { self.fmgr_name_case = c.to_ascii_lowercase(); } }
+                "ConDel" => self.con_del = as_bool(val),
+                "ConRpl" => self.con_rpl = as_bool(val),
+                "MouMark" => { if let Some(c) = val.chars().next() { self.mou_mark = c.to_ascii_lowercase(); } }
+                "WinBorder" => { if let Some(c) = val.chars().next() { self.win_border = c.to_ascii_lowercase(); } }
+                "DateOpt" if !val.is_empty() => self.date_opt = val.to_ascii_lowercase(),
+                "DateSep" => { if let Some(c) = val.chars().next() { self.date_sep = c; } }
+                "TimeOpt" if !val.is_empty() => self.time_opt = val.to_ascii_lowercase(),
+                "TimeSep" => { if let Some(c) = val.chars().next() { self.time_sep = c; } }
+                _ => {}
+            }
+        }
+        true
     }
 }

@@ -4,6 +4,21 @@ All notable changes to **Aurora-RS** ([https://github.com/matteobaccan/Aurora](h
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.0] - 2026-12-24
+
+### Added (Milestone M15 — Configuration Hub `CFG/*.AML`, Full `MOUSE.AML`, Auto Fold Loading & Context Help)
+- **Interactive Configuration & Setup Hub (`aurora-cli/src/config_hub.rs`) & `aurora.cfg` Persistence**: `Set -> Configuration and Setup..` now opens the 12-category Aurora/32 setup menu (`DefaultSet`, Margins & Tabs, Editing Behavior, Saving & Backups, Line Delimiters, File Manager, Mouse/Borders/Prompts, International Date/Time, Printer Settings, Color Palette, Keyboard Style, Save Configuration). `Set -> Save Configuration` writes portable `aurora.cfg` (auto-loaded at boot) plus `default.prj`.
+- **Automatic Fold Saving & Loading (`FEATURES.DOC`)**: `Buffer::save_file_with_opts` emits lossless `FoldSign` open/closed/end markers (when `'x'` is omitted from `SaveOpt`) and `Buffer::load_folds_from_markers` automatically reconstructs nested open/closed folds when reopening files.
+- **Full `MOUSE.AML` Support**:
+  - Click-and-drag marking in Edit windows respecting `MouMark` (`Stream`, `Column`, or `Line`), automatically finalizing on `<lbuttonup>`/`<lrelease>`.
+  - Double-click word marking (`<ldouble>`) in Edit windows.
+  - Split Hex View click-to-pane (`<lbutton>` left of `│` focuses text pane; right of `│` focuses hex nibble pane at the exact clicked byte column).
+  - Right-click (`<rbutton>`) in client area opens the menubar; right-click on title bar opens File Manager.
+- **Count Occurrences, Previous/Next Paragraph & Context-Sensitive Word Help**:
+  - `Search -> Count Occurrences` (`Ctrl+Alt+F`) counts all matches and distinct matching lines.
+  - `<ctrl alt up>` / `<ctrl alt down>` jump between paragraphs.
+  - `Shift+F1` / `Shift+F2` inspects the AML identifier under the cursor and opens its direct function reference (`[Help: <word>]`).
+
 ## [0.5.0] - 2026-12-24
 
 ### Added (Milestone M14 — Complete Macro Suite, AML Dialog Builder & Keyboard Styles)

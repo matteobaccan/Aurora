@@ -91,6 +91,7 @@ pub enum MenuAction {
     ScanFilesPrompt,
     IncrementalSearch,
     FindOccurrences,
+    CountOccurrences,
     QuickBookmark,
     CycleBookmark,
     PlaceBookmarkPrompt,
@@ -346,6 +347,7 @@ pub fn resolve_menu_action(menu_name: &str, display_label: &str) -> MenuAction {
         ("editsearch", "scan files") => MenuAction::ScanFilesPrompt,
         ("editsearch", "incremental search") => MenuAction::IncrementalSearch,
         ("editsearch", "find occurrences") => MenuAction::FindOccurrences,
+        ("editsearch", "count occurrences") => MenuAction::CountOccurrences,
         ("editsearch", "quick bookmark") => MenuAction::QuickBookmark,
         ("editsearch", "prev bookmark") | ("editsearch", "cycle bookmarks") => {
             MenuAction::CycleBookmark

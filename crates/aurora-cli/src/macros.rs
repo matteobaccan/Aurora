@@ -477,6 +477,21 @@ pub fn find_next_paragraph(buf: &Buffer, cur_row: usize) -> usize {
     }
 }
 
+/// Returns the 1-based row of the previous paragraph start before `cur_row`.
+pub fn find_prev_paragraph(buf: &Buffer, cur_row: usize) -> usize {
+    let n = buf.line_count().max(1);
+    let mut r = cur_row.clamp(1, n).saturating_sub(1).max(1);
+    // Skip blank lines above
+    while r > 1 && buf.line(r).is_some_and(|l| l.text.trim().is_empty()) {
+        r -= 1;
+    }
+    // Walk to start of that paragraph
+    while r > 1 && buf.line(r - 1).is_some_and(|l| !l.text.trim().is_empty()) {
+        r -= 1;
+    }
+    r
+}
+
 /// `Ruler`: Inserts a classic 80-col ruler line above `row_1`.
 pub fn insert_ruler_line(buf: &mut Buffer, row_1: usize, width: usize) {
     let mut s = String::with_capacity(width);

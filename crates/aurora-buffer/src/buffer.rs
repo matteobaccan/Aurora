@@ -356,13 +356,28 @@ impl Buffer {
             if self.encoding == TextEncoding::Utf8Bom {
                 annotated.extend_from_slice(&[0xEF, 0xBB, 0xBF]);
             }
+            let n = self.lines.len();
             for (idx, line) in self.lines.iter().enumerate() {
                 annotated.extend_from_slice(line.text.as_bytes());
-                if line.flags.fold_open || line.flags.fold_closed {
+                if line.flags.fold_closed {
                     annotated.extend_from_slice(b" //");
                     annotated.extend_from_slice(fold_sign.as_bytes());
+                    annotated.extend_from_slice(b"closed");
+                } else if line.flags.fold_open {
+                    annotated.extend_from_slice(b" //");
+                    annotated.extend_from_slice(fold_sign.as_bytes());
+                    annotated.extend_from_slice(b"open");
                 }
-                if idx + 1 < self.lines.len() || self.trailing_newline {
+                let next_depth = if idx + 1 < n { self.lines[idx + 1].flags.fold_depth } else { 0 };
+                if line.flags.fold_depth > next_depth {
+                    let closes = (line.flags.fold_depth - next_depth) as usize;
+                    for _ in 0..closes {
+                        annotated.extend_from_slice(b" //");
+                        annotated.extend_from_slice(fold_sign.as_bytes());
+                        annotated.extend_from_slice(b"end");
+                    }
+                }
+                if idx + 1 < n || self.trailing_newline {
                     self.line_ending.write_to(&mut annotated);
                 }
             }
@@ -380,6 +395,55 @@ impl Buffer {
             l.flags.modified = false;
         }
         Ok(())
+    }
+
+    /// Reconstructs nested open/closed folds from persisted `FoldSign` markers on file load (`FEATURES.DOC`).
+    /// Strips the marker comments from display lines without marking the buffer dirty.
+    pub fn load_folds_from_markers(&mut self, fold_sign: &str) -> usize {
+        if fold_sign.is_empty() || self.encoding == TextEncoding::Binary {
+            return 0;
+        }
+        let open_tok = format!(" //{fold_sign}open");
+        let closed_tok = format!(" //{fold_sign}closed");
+        let end_tok = format!(" //{fold_sign}end");
+
+        let mut stack: Vec<(usize, bool)> = Vec::new();
+        let mut ranges: Vec<(usize, usize, bool)> = Vec::new();
+        for (idx, line) in self.lines.iter_mut().enumerate() {
+            let row_1 = idx + 1;
+            let mut end_count = 0usize;
+            while let Some(stripped) = line.text.strip_suffix(&end_tok) {
+                line.text = stripped.to_string();
+                end_count += 1;
+            }
+            if let Some(stripped) = line.text.strip_suffix(&closed_tok) {
+                line.text = stripped.to_string();
+                stack.push((row_1, true));
+            } else if let Some(stripped) = line.text.strip_suffix(&open_tok) {
+                line.text = stripped.to_string();
+                stack.push((row_1, false));
+            }
+            for _ in 0..end_count {
+                if let Some((start_r, is_closed)) = stack.pop()
+                    && row_1 > start_r
+                {
+                    ranges.push((start_r, row_1, is_closed));
+                }
+            }
+        }
+        if ranges.is_empty() {
+            return 0;
+        }
+        // Apply outermost folds first so nesting depths and closed-fold hiding are exact
+        ranges.sort_by_key(|&(s, e, _)| (s, std::cmp::Reverse(e)));
+        let prev_changed = self.changed;
+        let count = ranges.len();
+        for (s, e, closed) in ranges {
+            self.create_fold(s, e, closed);
+        }
+        self.undo.clear();
+        self.changed = prev_changed;
+        count
     }
 
     /// Exports visible (non-folded-hidden) lines or entire buffer without fold markers.

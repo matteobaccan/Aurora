@@ -11,6 +11,11 @@
 //!   clipboard di sistema + multi-clipboard, key macro recorder, desktop/project persistence e shell `runcap`
 //! - Menu bar e menu a tendina reali da `MENU.AML` (`F10`, `Alt+<lettera>`, click mouse) e Popup modal (`PopupList`).
 
+use crate::config_hub::{
+    CFG_SEC_DEFAULTS, CFG_SEC_EDITING, CFG_SEC_FMGR, CFG_SEC_INTNL, CFG_SEC_MOUSE_PROMPT,
+    CFG_SEC_SAVING, apply_config_section_dialog, build_config_section_dialog, config_hub_entries,
+    lookup_aml_word_help,
+};
 use crate::extras::{
     FileStamp, SessionState, SessionWindow, complete_path, extract_error_location, file_stamp,
     format_datetime_stamp, load_macro_catalog, load_session_file, load_translations,
@@ -26,7 +31,8 @@ use crate::macros::{
     StopwatchState, ToolOutcome, ZapEmState, capital_buffer, compress_buffer, count_chars,
     count_lines_recursive, count_words, current_hhmm, delete_blank_lines, delete_duplicate_lines,
     draw_box_around_mark, expand_code_template, fill_numbers, find_longest_line,
-    find_next_paragraph, format_long_date, global_replace_directory, insert_ruler_line,
+    find_next_paragraph, find_prev_paragraph, format_long_date, global_replace_directory,
+    insert_ruler_line,
     load_bookmarks_file, run_sieve_benchmark, save_bookmarks_file, sort_string_text,
     sum_block_numbers, sweep_subdirs, tabs_transform, trim_trailing_lines, where_is_files,
 };
@@ -66,6 +72,7 @@ pub enum PromptKind {
     CompareWith,
     Search,
     IncrementalSearch,
+    CountOccurrences,
     GotoLine,
     ScanFiles,
     RunCommand,
@@ -131,6 +138,7 @@ pub enum PopupAction {
     PromptHistory { history_key: String },
     PalettePicker { original: AuroraPalette },
     StylePicker,
+    ConfigHub,
     WhereResults,
     HelpTopics,
 }
@@ -176,6 +184,7 @@ pub enum ResizeEdge {
 pub enum MouseDrag {
     Move { win_id: WinId, grab_dx: i32, grab_dy: i32 },
     Resize { win_id: WinId, edge: ResizeEdge },
+    Mark { win_id: WinId, bid: BufId, anchor: Position, started: bool },
 }
 
 #[derive(Debug, Clone)]
@@ -958,7 +967,10 @@ impl AuroraApp {
         sync_vm_to_tui(&vm, &mut host.wm);
 
         let translations = load_translations(bootpath);
-        let config = load_editor_config_from_vm(&vm);
+        let mut config = load_editor_config_from_vm(&vm);
+        // Auto-load persisted `aurora.cfg` from bootpath / start_dir (M15)
+        config.apply_config_file(&bootpath.join("aurora.cfg"));
+        config.apply_config_file(&start_dir.join("aurora.cfg"));
         let translations_enabled = config.default_set.to_ascii_lowercase().contains('t');
         let active_clip_name = config.clip_name.clone();
         let macro_catalog = load_macro_catalog(bootpath);
@@ -1150,6 +1162,9 @@ impl AuroraApp {
                 tabs_transform(b, None, self.config.tab_width, false);
                 b.changed = false;
             }
+            if self.config.auto_load_folds && binary_len.is_none() {
+                b.load_folds_from_markers(&self.config.fold_sign);
+            }
         }
         let max_r = self.vm.buffers.get(bid).map(|b| b.line_count()).unwrap_or(1);
         if let Some(c) = self.vm.buffers.cursor_mut(cid) {
@@ -1180,6 +1195,12 @@ impl AuroraApp {
             .create_window_of_kind(self.desktop_rect(), WindowKind::Edit);
         if let Some(win) = self.host.wm.get_mut(wid) {
             win.maximized = true;
+            win.has_border = self.config.win_border != 'n';
+            win.border = if self.config.win_border == '2' {
+                aurora_tui::BorderStyle::DOUBLE
+            } else {
+                aurora_tui::BorderStyle::SINGLE
+            };
             win.title = path.to_string_lossy().to_string();
             win.has_menubar = false; // Exact match with edit.png: menubar hidden until F10 / Alt+<key>
             win.has_shadow = false;
@@ -1785,6 +1806,9 @@ impl AuroraApp {
                                 self.set_status(&format!("Keyboard style: {}", st.name()));
                             }
                         }
+                        PopupAction::ConfigHub => {
+                            self.open_config_hub_category(&entry.payload);
+                        }
                         PopupAction::WhereResults => {
                             let p = PathBuf::from(&entry.payload);
                             if p.is_dir() {
@@ -2223,6 +2247,12 @@ impl AuroraApp {
             PromptKind::IncrementalSearch => {
                 if !val.is_empty() {
                     self.last_search = val;
+                }
+            }
+            PromptKind::CountOccurrences => {
+                if !val.is_empty() {
+                    self.last_search = val.clone();
+                    self.run_count_occurrences(&val);
                 }
             }
             PromptKind::GotoLine => {
@@ -2856,6 +2886,10 @@ impl AuroraApp {
                     self.open_find_occurrences_popup(&q);
                 }
             }
+            MenuAction::CountOccurrences => {
+                let q = self.last_search.clone();
+                self.open_prompt(PromptKind::CountOccurrences, "Count occurrences of:", &q, "search");
+            }
             MenuAction::QuickBookmark => self.quick_bookmark(),
             MenuAction::CycleBookmark => self.cycle_bookmark(),
             MenuAction::PlaceBookmarkPrompt => {
@@ -2984,12 +3018,14 @@ impl AuroraApp {
                     self.host.screen.width, self.host.screen.height
                 ));
             }
-            MenuAction::ConfigSetupDialog => self.open_margins_tabs_dialog(),
+            MenuAction::ConfigSetupDialog => self.open_config_hub_popup(),
             MenuAction::SaveConfiguration => {
-                let p = self.start_dir.join("default.prj");
-                match self.save_desktop(&p) {
-                    Ok(n) => self.set_status(&format!("Saved session ({n} win) to {}", p.display())),
-                    Err(e) => self.set_status(&format!("Save config error: {e}")),
+                let cfg_p = self.start_dir.join("aurora.cfg");
+                let prj_p = self.start_dir.join("default.prj");
+                let _ = self.config.save_config_file(&cfg_p);
+                match self.save_desktop(&prj_p) {
+                    Ok(n) => self.set_status(&format!("Saved aurora.cfg & session ({n} win)")),
+                    Err(e) => self.set_status(&format!("Saved aurora.cfg (session error: {e})")),
                 }
             }
             MenuAction::RecompileEditor => {
@@ -4954,6 +4990,28 @@ impl AuroraApp {
                     self.open_find_occurrences_popup(&q);
                 }
             }
+            "<ctrl alt f>" => {
+                let q = self.last_search.clone();
+                self.open_prompt(PromptKind::CountOccurrences, "Count occurrences of:", &q, "search");
+            }
+            "<ctrl alt up>" => {
+                if let Some(b) = self.vm.buffers.get(bid) {
+                    let target = find_prev_paragraph(b, pos.row);
+                    if let Some(c) = self.vm.buffers.cursor_mut(cid) {
+                        c.move_to(target, 1);
+                    }
+                    self.set_status(&format!("Previous paragraph: L{target}"));
+                }
+            }
+            "<ctrl alt down>" => {
+                if let Some(b) = self.vm.buffers.get(bid) {
+                    let target = find_next_paragraph(b, pos.row);
+                    if let Some(c) = self.vm.buffers.cursor_mut(cid) {
+                        c.move_to(target, 1);
+                    }
+                    self.set_status(&format!("Next paragraph: L{target}"));
+                }
+            }
             "<ctrl j>" => {
                 self.open_prompt(PromptKind::GotoLine, "Go to line (+/-N or N): ", "", "goto");
             }
@@ -5522,15 +5580,77 @@ impl AuroraApp {
             return;
         }
 
-        // Release mouse drag (accept BOTH `<lrelease>` and `<lbuttonup>` — P0 fix!)
+        // Release mouse drag (accept BOTH `<lrelease>` and `<lbuttonup>` — P0 fix + MOUSE.AML stopmark!)
         if event == "<lrelease>" || event == "<lbuttonup>" {
+            if let Some(MouseDrag::Mark { started: true, .. }) = self.drag_state
+                && let Some(mid) = self.vm.buffers.current_mark_id()
+                && let Some(m) = self.vm.buffers.mark_mut(mid)
+            {
+                m.extending = false;
+            }
             self.drag_state = None;
+            return;
+        }
+        // Right-click (`MOUSE.AML`: client area -> menubar, title bar -> File Manager)
+        if event == "<rbutton>" {
+            if let Some((_, reg)) = self.host.wm.window_at(x, y) {
+                if reg == WindowRegion::TitleBar {
+                    let dir = self.current_working_dir();
+                    let _ = self.open_file_manager(&dir);
+                } else {
+                    self.open_menubar(0);
+                }
+            }
             return;
         }
         if event == "<lmouse>" || event == "<mmouse>" {
             if let Some(drag) = self.drag_state {
                 let desk = self.desktop_rect();
                 match drag {
+                    MouseDrag::Mark {
+                        win_id,
+                        bid,
+                        anchor,
+                        started,
+                    } => {
+                        if let Some(win) = self.host.wm.get(win_id).cloned() {
+                            let cr = win.client_rect();
+                            let max_r = self.vm.buffers.get(bid).map(|b| b.line_count()).unwrap_or(1);
+                            let drag_row = (win.view_top as i32 + (y - cr.y1)).clamp(1, max_r as i32) as usize;
+                            let drag_col = (win.view_left as i32 + (x - cr.x1)).max(1) as usize;
+                            let target = Position::new(drag_row, drag_col);
+                            if !started && target != anchor {
+                                if let Some(old) = self.vm.buffers.current_mark_id() {
+                                    self.vm.buffers.destroy_mark(old);
+                                }
+                                let kind = match self.config.mou_mark {
+                                    'k' => MarkType::Column,
+                                    'l' => MarkType::Line,
+                                    _ => MarkType::Stream,
+                                };
+                                let mid = self.vm.buffers.start_mark(bid, kind, anchor);
+                                if let Some(m) = self.vm.buffers.mark_mut(mid) {
+                                    m.end = target;
+                                }
+                                self.drag_state = Some(MouseDrag::Mark {
+                                    win_id,
+                                    bid,
+                                    anchor,
+                                    started: true,
+                                });
+                            } else if started
+                                && let Some(mid) = self.vm.buffers.current_mark_id()
+                                && let Some(m) = self.vm.buffers.mark_mut(mid)
+                            {
+                                m.end = target;
+                            }
+                            if let Some(cid) = win.cursor_id
+                                && let Some(c) = self.vm.buffers.cursor_mut(cid)
+                            {
+                                c.move_to(drag_row, drag_col);
+                            }
+                        }
+                    }
                     MouseDrag::Move { win_id, grab_dx, grab_dy } => {
                         if let Some(w) = self.host.wm.get_mut(win_id)
                             && !w.maximized
@@ -5726,17 +5846,48 @@ impl AuroraApp {
                 let cr = win.client_rect();
                 if cr.contains(x, y) {
                     let click_row = win.view_top + (y - cr.y1) as usize;
-                    let click_col = win.view_left + (x - cr.x1) as usize;
+                    let mut click_col = win.view_left + (x - cr.x1) as usize;
                     let max_r = win
                         .buf_id
                         .and_then(|b| self.vm.buffers.get(b))
                         .map(|b| b.line_count())
                         .unwrap_or(1);
                     let clamped_row = click_row.min(max_r);
+
+                    // Split Hex View click-to-pane (`MOUSE.AML:77-83`)
+                    if win.kind == WindowKind::Edit && win.settings.hex_view {
+                        let vis_cols = cr.width().max(1) as usize;
+                        let hex_text_cols = ((vis_cols.saturating_sub(3)) / 4).max(1) as i32;
+                        let div_x = cr.x1 + hex_text_cols;
+                        if x > div_x {
+                            let byte_idx = ((x - div_x - 2).max(0) / 3) as usize;
+                            click_col = win.view_left + byte_idx;
+                            if let Some(w) = self.host.wm.get_mut(wid) {
+                                w.hex_nibble = Some(0);
+                            }
+                        } else if let Some(w) = self.host.wm.get_mut(wid) {
+                            w.hex_nibble = None;
+                        }
+                    }
+
                     if let Some(cid) = win.cursor_id
                         && let Some(c) = self.vm.buffers.cursor_mut(cid)
                     {
                         c.move_to(clamped_row, click_col);
+                    }
+                    if win.kind == WindowKind::Edit
+                        && let Some(bid) = win.buf_id
+                    {
+                        if event == "<ldouble>" {
+                            self.mark_word_at_cursor(bid, Position::new(clamped_row, click_col));
+                        } else if event == "<lbutton>" {
+                            self.drag_state = Some(MouseDrag::Mark {
+                                win_id: wid,
+                                bid,
+                                anchor: Position::new(clamped_row, click_col),
+                                started: false,
+                            });
+                        }
                     }
                     if win.kind == WindowKind::FileManager {
                         if event == "<ctrl lbutton>" {
@@ -6772,6 +6923,23 @@ impl AuroraApp {
                     "Margins {}..{}  TabWidth={}",
                     self.config.lmargin, self.config.rmargin, self.config.tab_width
                 ));
+            }
+            FormKind::ConfigSection(sec) => {
+                let msg = apply_config_section_dialog(sec, &form, &mut self.config);
+                // Apply border style immediately to open windows
+                let has_b = self.config.win_border != 'n';
+                let bstyle = if self.config.win_border == '2' {
+                    aurora_tui::BorderStyle::DOUBLE
+                } else {
+                    aurora_tui::BorderStyle::SINGLE
+                };
+                for &wid in &self.host.wm.z_order_ids().to_vec() {
+                    if let Some(w) = self.host.wm.get_mut(wid) {
+                        w.has_border = has_b;
+                        w.border = bstyle;
+                    }
+                }
+                self.set_status(&msg);
             }
             FormKind::AmlCustom => {
                 let vals: Vec<String> = form.fields.iter().map(|f| f.value.clone()).collect();
@@ -8799,12 +8967,116 @@ impl AuroraApp {
     }
 
     fn open_context_help(&mut self, topic_id: &str) {
+        // Context-sensitive word lookup under cursor (`Shift+F1` / `Shift+F2`)
+        if let Some(word) = self.word_under_cursor()
+            && let Some(doc) = lookup_aml_word_help(&word)
+        {
+            let _ = self.open_readonly_scratch_window(&format!("[Help: {word}]"), &doc, None);
+            return;
+        }
         let topics = load_help_topics(&self.vm.bootpath);
         if let Some(t) = topics.into_iter().find(|t| t.id == topic_id) {
             let _ = self.open_readonly_scratch_window(&format!("[Help] {}", t.title), &t.body, None);
         } else {
             self.open_help_topics_popup();
         }
+    }
+
+    fn word_under_cursor(&self) -> Option<String> {
+        let top = self.host.wm.top_window()?;
+        let win = self.host.wm.get(top)?;
+        if win.kind != WindowKind::Edit {
+            return None;
+        }
+        let (bid, cid) = (win.buf_id?, win.cursor_id?);
+        let pos = self.vm.buffers.cursor(cid)?.pos;
+        let line = self.vm.buffers.get(bid)?.line(pos.row)?;
+        let chars: Vec<char> = line.text.chars().collect();
+        if chars.is_empty() {
+            return None;
+        }
+        let idx = pos.col.saturating_sub(1).min(chars.len() - 1);
+        let is_id = |c: char| c.is_alphanumeric() || c == '_' || c == '?';
+        if !is_id(chars[idx]) {
+            return None;
+        }
+        let mut s = idx;
+        while s > 0 && is_id(chars[s - 1]) {
+            s -= 1;
+        }
+        let mut e = idx;
+        while e + 1 < chars.len() && is_id(chars[e + 1]) {
+            e += 1;
+        }
+        Some(chars[s..=e].iter().collect())
+    }
+
+    pub fn open_config_hub_popup(&mut self) {
+        self.popup = Some(ActivePopup {
+            action: PopupAction::ConfigHub,
+            list: PopupList::new(
+                "Configuration and Setup (CFGMAIN)",
+                config_hub_entries(),
+                "Enter=Configure  Esc=Close",
+            ),
+        });
+    }
+
+    fn open_config_hub_category(&mut self, cat: &str) {
+        match cat {
+            "defaults" => self.form_dialog = Some(build_config_section_dialog(CFG_SEC_DEFAULTS, &self.config)),
+            "margins" => self.open_margins_tabs_dialog(),
+            "editing" => self.form_dialog = Some(build_config_section_dialog(CFG_SEC_EDITING, &self.config)),
+            "saving" => self.form_dialog = Some(build_config_section_dialog(CFG_SEC_SAVING, &self.config)),
+            "delim" => {
+                if let Some(b) = self.vm.buffers.current_mut() {
+                    b.line_ending = match b.line_ending {
+                        LineEnding::CrLf => LineEnding::Lf,
+                        LineEnding::Lf => LineEnding::Cr,
+                        _ => LineEnding::CrLf,
+                    };
+                    self.set_status("Cycled active buffer line delimiter");
+                }
+            }
+            "fmgr" => self.form_dialog = Some(build_config_section_dialog(CFG_SEC_FMGR, &self.config)),
+            "mouse" => self.form_dialog = Some(build_config_section_dialog(CFG_SEC_MOUSE_PROMPT, &self.config)),
+            "intnl" => self.form_dialog = Some(build_config_section_dialog(CFG_SEC_INTNL, &self.config)),
+            "print" => self.open_print_settings_dialog(),
+            "palette" => self.open_palette_picker(),
+            "style" => self.open_style_picker(),
+            "save" => {
+                let cfg_p = self.start_dir.join("aurora.cfg");
+                let _ = self.config.save_config_file(&cfg_p);
+                let _ = self.save_desktop(&self.start_dir.join("default.prj"));
+                self.set_status(&format!("Saved configuration to {}", cfg_p.display()));
+            }
+            _ => {}
+        }
+    }
+
+    pub fn run_count_occurrences(&mut self, query: &str) {
+        self.sync_active_cursor();
+        let mark_bound = if self.search_block_only {
+            self.vm
+                .buffers
+                .current_mark_id()
+                .and_then(|id| self.vm.buffers.mark(id))
+                .cloned()
+        } else {
+            None
+        };
+        let hits = self
+            .vm
+            .buffers
+            .current()
+            .and_then(|b| b.find_all(query, self.search_opts, mark_bound.as_ref()).ok())
+            .unwrap_or_default();
+        let unique_lines: std::collections::HashSet<usize> = hits.iter().map(|m| m.row).collect();
+        self.set_status(&format!(
+            "'{query}': {} occurrence(s) on {} line(s)",
+            hits.len(),
+            unique_lines.len()
+        ));
     }
 }
 

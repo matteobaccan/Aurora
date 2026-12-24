@@ -690,6 +690,7 @@ pub enum FormKind {
     FmgrAttrs,
     FmgrOptions,
     MarginsTabs,
+    ConfigSection(u8),
     AmlCustom,
 }
 

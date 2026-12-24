@@ -23,6 +23,7 @@
 | 10 | [10-FMGR-PROMPT-WINDOWS-SESSION-SPEC.md](./10-FMGR-PROMPT-WINDOWS-SESSION-SPEC.md) | Spec for full Prompt editor, complete File Manager, Pan/Minimize/HScroll/Ruler/Synch, Session (`Default.prj`), Macro List CRUD & CLI (**M12**) |
 | 11 | [11-AML-VM-LIBX-EVENTS-PARITY-SPEC.md](./11-AML-VM-LIBX-EVENTS-PARITY-SPEC.md) | Spec for AML parser/VM fixes, 33 missing built-ins, 21 semantic fixes, interactive AML Dialog bridge (`LIB.X`), and full Event Loop (**M13**) |
 | 12 | [12-MACROS-DIALOGS-STYLES-SPEC.md](./12-MACROS-DIALOGS-STYLES-SPEC.md) | Spec for all 62+ standalone built-in macros, interactive visual tools (`Calcpad`/`Calendar`/`Clock`/`Clrchart`/`Stopwtch`/`ZapEm`), AML Dialog Builder bridge & 5 Keyboard Styles (**M14 / v0.5.0**) |
+| 13 | [13-CONFIG-HUB-MOUSE-FOLDS-KBD-SPEC.md](./13-CONFIG-HUB-MOUSE-FOLDS-KBD-SPEC.md) | Spec for Interactive Configuration Hub (`CFG/*.AML`) + `aurora.cfg`, Full `MOUSE.AML` Drag Marking & Hex Click, Automatic Fold Loading, Count Occurrences & Context Help (**M15 / v0.6.0**) |
 
 ---
 
@@ -122,3 +123,9 @@ Each milestone produces **compilable, tested, and independently verifiable** sof
 - Implement all 62 `MACLIST.DAT` entries + `Sweep` natively in standalone Rust (`crates/aurora-cli/src/macros.rs`), covering text/block processing, multi-file tools (`Globrepl`, `Where`, `Countlin`, `Sweep`), and full interactive VGA widgets (`Calcpad`, `Calendar`, `Calen4`, `Clock`, `Clrchart`, `Stopwtch`, `Alarm`, `Keycodes`, `Scrsaver`, `ZapEm`, `Vcursor`, `Winclock`, `Template`, `Dlgdemo`).
 - Bridge `LIB.X` AML Dialog Builder (`dialog`/`field`/`button`/`groupbox`/`listbox`/`showdialog`/`getdialog`) to live `FormDialog` in `aurora-tui`.
 - Add 5 live Keyboard Emulation Styles (`Aurora`, `CUA`, `Brief`, `WordStar`, `QEdit`) switchable via `Style`.
+
+### Milestone M15 — Interactive Configuration Hub (`CFG/*.AML`), Full `MOUSE.AML` Marking, Automatic Fold Loading & Context Help *(completed in v0.6.0, spec [13](./13-CONFIG-HUB-MOUSE-FOLDS-KBD-SPEC.md))*
+- Full `aurora.cfg` persistence + 12-category Interactive Configuration & Setup Hub (`CFGMAIN.AML`–`CFGUPD.AML`).
+- Lossless `FoldSign` automatic fold save & reload reconstruction.
+- Complete `MOUSE.AML` drag marking (Stream/Column/Line), double-click word select, Split Hex pane click, and right-click context menu.
+- `Count Occurrences`, Previous/Next Paragraph, and Context-Sensitive `Shift+F1`/`F2` word lookup.
