@@ -24,6 +24,7 @@
 | 11 | [11-AML-VM-LIBX-EVENTS-PARITY-SPEC.md](./11-AML-VM-LIBX-EVENTS-PARITY-SPEC.md) | Spec for AML parser/VM fixes, 33 missing built-ins, 21 semantic fixes, interactive AML Dialog bridge (`LIB.X`), and full Event Loop (**M13**) |
 | 12 | [12-MACROS-DIALOGS-STYLES-SPEC.md](./12-MACROS-DIALOGS-STYLES-SPEC.md) | Spec for all 62+ standalone built-in macros, interactive visual tools (`Calcpad`/`Calendar`/`Clock`/`Clrchart`/`Stopwtch`/`ZapEm`), AML Dialog Builder bridge & 5 Keyboard Styles (**M14 / v0.5.0**) |
 | 13 | [13-CONFIG-HUB-MOUSE-FOLDS-KBD-SPEC.md](./13-CONFIG-HUB-MOUSE-FOLDS-KBD-SPEC.md) | Spec for Interactive Configuration Hub (`CFG/*.AML`) + `aurora.cfg`, Full `MOUSE.AML` Drag Marking & Hex Click, Automatic Fold Loading, Count Occurrences & Context Help (**M15 / v0.6.0**) |
+| 14 | [14-EXT-COMMANDS-BEAUTIFIER-FMGR-SPEC.md](./14-EXT-COMMANDS-BEAUTIFIER-FMGR-SPEC.md) | Spec for Complete `EXT.AML` Commands (`askrepkey`/`openword`/`caseword`/`quote`/`joinfixed`/`askcomplete`/`askasave`/`killhist`), `BeautyCode` & `Slang`, Live Syntax Switcher + Clipper/xBase, FMGR Formatting & Live Alarms (**M16 / v0.7.0**) |
 
 ---
 
@@ -129,3 +130,10 @@ Each milestone produces **compilable, tested, and independently verifiable** sof
 - Lossless `FoldSign` automatic fold save & reload reconstruction.
 - Complete `MOUSE.AML` drag marking (Stream/Column/Line), double-click word select, Split Hex pane click, and right-click context menu.
 - `Count Occurrences`, Previous/Next Paragraph, and Context-Sensitive `Shift+F1`/`F2` word lookup.
+
+### Milestone M16 — Complete `EXT.AML` Commands, Custom Extensions, Live Syntax Switcher, FMGR Formatting & Live Alarms *(v0.7.0, spec [14](./14-EXT-COMMANDS-BEAUTIFIER-FMGR-SPEC.md))*
+- Full interactive `EXT.AML` command set: `askrepkey` (`<alt f5>`), `openword` (`<ctrl shift o>`), `caseword` (`<ctrl k><w>`), `quote`, `joinfixed`, buffer word auto-completion (`<ctrl space>`), `askasave`, and `killhist`.
+- Custom `EXT.AML` processors: `BeautyCode` (368 Clipper/xBase keywords, string/comment-aware) and `Slang` (`TWT-Slang` transform).
+- Live Syntax Highlighting Language Switcher (`Set -> Syntax Language..`) + built-in Clipper/xBase profile (16 built-ins + `SYN/*.AML`).
+- File Manager `fmgr_name_case` (`o`/`l`/`u`/`c`), Fixed vs Variable layout, and column visibility options wired live to the Configuration Hub.
+- Real-time Alarm firing in the event loop (`check_alarms_at`).

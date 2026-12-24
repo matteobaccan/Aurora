@@ -1583,4 +1583,176 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&tmp);
     }
+
+    #[test]
+    fn m16_ext_commands_beautifier_slang_autocomplete_and_alarms() {
+        let tmp = std::env::temp_dir().join("aurora_rs_m16_test");
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+
+        let target = tmp.join("linked.prg");
+        std::fs::write(
+            &target,
+            "function main()\n   local x := \"local string\"\n   // local comment\n   if empty(x)\n      alert(\"ok\")\n   endif\nreturn nil\n",
+        )
+        .unwrap();
+
+        let src = tmp.join("work.txt");
+        std::fs::write(
+            &src,
+            "see linked.prg:4 here\nhello world\n   joined   next\n\npara alpha\npara beta\n\nautocomplete_long_identifier\nauto\n",
+        )
+        .unwrap();
+
+        let mut app = AuroraApp::boot(&tmp, &tmp, std::slice::from_ref(&src), 96, 28).unwrap();
+        app.host.use_os_clipboard = false;
+
+        // 1. `openword` (`<ctrl shift o>`): cursor on `linked.prg:4` opens linked.prg at L4!
+        app.handle_event(key("<ctrl pgup>"));
+        for _ in 0..5 {
+            app.handle_event(key("<right>"));
+        }
+        app.handle_event(key("<ctrl shift o>"));
+        assert!(
+            app.vm.buffers.current().unwrap().name.ends_with("linked.prg"),
+            "openword must open linked.prg!"
+        );
+        assert_eq!(
+            app.vm.buffers.cursor(app.vm.buffers.current_cursor_id().unwrap()).unwrap().pos.row,
+            4,
+            "openword must jump to :4!"
+        );
+
+        // 2. `BeautyCode` on Clipper/xBase `.prg` (must uppercase keywords, preserve strings & comments!)
+        app.run_named_macro_entry("BeautyCode");
+        let b_prg = app.vm.buffers.current().unwrap();
+        assert_eq!(b_prg.get_text(1, 1, None), "FUNCTION main()");
+        assert_eq!(
+            b_prg.get_text(2, 1, None),
+            "   LOCAL x := \"local string\"",
+            "BeautyCode must NOT modify string literals!"
+        );
+        assert_eq!(
+            b_prg.get_text(3, 1, None),
+            "   // local comment",
+            "BeautyCode must NOT modify comments!"
+        );
+        assert_eq!(b_prg.get_text(4, 1, None), "   IF EMPTY(x)");
+        assert_eq!(b_prg.get_text(6, 1, None), "   ENDIF");
+
+        // 3. Live Syntax Switcher (`Set -> Syntax Language..`)
+        app.open_syntax_language_picker();
+        assert!(app.popup.is_some());
+        app.handle_event(key("<down>")); // Rust
+        app.handle_event(key("<enter>"));
+        let prg_top = app.host.wm.top_window().unwrap();
+        assert_eq!(
+            app.host.wm.get(prg_top).unwrap().syntax_obj.as_deref(),
+            Some("builtin_lang:rust")
+        );
+        app.open_syntax_language_picker();
+        app.handle_event(key("<enter>")); // None (Plain Text)
+        assert!(app.host.wm.get(prg_top).unwrap().syntax_obj.is_none());
+        assert!(!app.host.wm.get(prg_top).unwrap().settings.syntax_highlight);
+
+        // Close linked.prg without saving (discard) -> back to work.txt
+        app.handle_event(key("<alt q>"));
+        if app.confirm.is_some() {
+            app.handle_event(ch_key('n'));
+        }
+        assert!(app.vm.buffers.current().unwrap().name.ends_with("work.txt"));
+
+        // 4. `caseword` (`<ctrl k><w>`): cycles lowercase -> UPPERCASE -> Capitalized -> lowercase
+        app.handle_event(key("<ctrl pgup>"));
+        app.handle_event(key("<down>")); // line 2: "hello world"
+        app.handle_event(key("<home>"));
+        app.handle_event(key("<ctrl k>"));
+        app.handle_event(ch_key('w'));
+        assert_eq!(app.vm.buffers.current().unwrap().get_text(2, 1, None), "HELLO world");
+        app.handle_event(key("<ctrl k>"));
+        app.handle_event(ch_key('w'));
+        assert_eq!(app.vm.buffers.current().unwrap().get_text(2, 1, None), "Hello world");
+        app.handle_event(key("<ctrl u>")); // undo back to HELLO
+        assert_eq!(app.vm.buffers.current().unwrap().get_text(2, 1, None), "HELLO world");
+
+        // 5. `joinfixed`: joins line 2 + line 3 ("   joined   next") with single normalized space!
+        app.join_line_fixed_cmd();
+        assert_eq!(
+            app.vm.buffers.current().unwrap().get_text(2, 1, None),
+            "HELLO world joined   next"
+        );
+
+        // 6. `quote` (`<ctrl k><q>`): automatically quotes enclosing paragraph when unmarked!
+        app.handle_event(key("<down>")); // line 3 (blank)
+        app.handle_event(key("<down>")); // line 4 ("para alpha")
+        app.handle_event(key("<ctrl k>"));
+        app.handle_event(ch_key('q'));
+        assert_eq!(app.vm.buffers.current().unwrap().get_text(4, 1, None), ">para alpha");
+        assert_eq!(app.vm.buffers.current().unwrap().get_text(5, 1, None), ">para beta");
+
+        // 7. `Slang` on marked line 4 + atomic undo
+        app.handle_event(key("<alt l>"));
+        app.handle_event(key("<alt l>"));
+        app.run_named_macro_entry("Slang");
+        assert!(app.vm.buffers.current().unwrap().get_text(4, 1, None).contains('α'));
+        app.handle_event(key("<ctrl u>"));
+        assert_eq!(app.vm.buffers.current().unwrap().get_text(4, 1, None), ">para alpha");
+        app.handle_event(key("<alt u>"));
+
+        // 8. Buffer Word Auto-Completion (`<ctrl space>`) on line 8 ("auto") -> "autocomplete_long_identifier"
+        app.handle_event(key("<ctrl pgdn>")); // last line: "auto"
+        app.handle_event(key("<end>"));
+        app.handle_event(key("<ctrl space>"));
+        assert_eq!(
+            app.vm.buffers.current().unwrap().get_text(8, 1, None),
+            "autocomplete_long_identifier"
+        );
+
+        // 9. `askrepkey` (`<alt f5>`): record `!`, press `<esc>`, enter `3` -> inserts `!!!`
+        app.handle_event(key("<alt f5>"));
+        assert!(app.repkey_recording);
+        app.handle_event(ch_key('!'));
+        app.handle_event(key("<esc>"));
+        assert!(app.prompt.is_some());
+        app.handle_event(key("<backspace>")); // clear default "2"
+        app.handle_event(ch_key('3'));
+        app.handle_event(key("<enter>"));
+        assert!(
+            app.vm.buffers.current().unwrap().get_text(8, 1, None).ends_with("!!!"),
+            "askrepkey must repeat captured key 3 times!"
+        );
+
+        // 10. `askasave` & `killhist`
+        app.run_named_macro_entry("Autosave");
+        app.handle_event(key("<backspace>"));
+        app.handle_event(ch_key('5'));
+        app.handle_event(key("<enter>"));
+        assert_eq!(app.config.auto_save_mins, 5);
+        assert!(!app.prompt_history.is_empty());
+        app.run_named_macro_entry("Killhist");
+        assert!(app.prompt_history.is_empty());
+
+        // 11. Real-time Alarm firing (`check_alarms_at`)
+        app.alarms.push(("14:30".into(), "Standup meeting".into()));
+        assert!(app.check_alarms_at("14:29").is_empty());
+        let fired = app.check_alarms_at("14:30");
+        assert_eq!(fired.len(), 1);
+        assert!(fired[0].contains("Standup meeting"));
+        assert!(app.alarms.is_empty());
+
+        // 12. FMGR `fmgr_name_case` ('u') & `fmgr_opt` (Fixed width when 'v' omitted) live refresh!
+        app.config.fmgr_name_case = 'u';
+        app.config.fmgr_opt = "dfh1".into();
+        let fmgr_wid = app.open_file_manager(&tmp).unwrap();
+        let fmgr_bid = app.host.wm.get(fmgr_wid).unwrap().buf_id.unwrap();
+        let fmgr_lines: Vec<String> = (1..=app.vm.buffers.get(fmgr_bid).unwrap().line_count())
+            .map(|r| app.vm.buffers.get(fmgr_bid).unwrap().get_text(r, 1, None))
+            .collect();
+        assert!(
+            fmgr_lines.iter().any(|l| l.starts_with("LINKED.PRG")),
+            "Fixed FMGR with fmgr_name_case='u' must place UPPERCASE filename first! Got: {fmgr_lines:?}"
+        );
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
 }

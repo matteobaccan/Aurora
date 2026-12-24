@@ -22,19 +22,22 @@ use crate::extras::{
     parse_open_spec_full, save_macro_catalog, save_session_file, scan_directory,
 };
 use crate::fmgr::{
-    FileManagerState, FmgrEntry, FmgrSort, build_directory_tree, detect_drives, write_os_attrs,
+    FileManagerState, FmgrEntry, FmgrFormatOptions, FmgrSort, build_directory_tree, detect_drives,
+    write_os_attrs,
 };
 use crate::help::load_help_topics;
 use crate::linedraw::{DrawDir, LineDrawStyle, merge_with_neighbors, opposite};
 use crate::macros::{
     CalcPadState, CalendarState, ColorChartState, EditorKeyStyle, InteractiveTool, KeyCodesState,
-    StopwatchState, ToolOutcome, ZapEmState, capital_buffer, compress_buffer, count_chars,
-    count_lines_recursive, count_words, current_hhmm, delete_blank_lines, delete_duplicate_lines,
-    draw_box_around_mark, expand_code_template, fill_numbers, find_longest_line,
-    find_next_paragraph, find_prev_paragraph, format_long_date, global_replace_directory,
-    insert_ruler_line,
-    load_bookmarks_file, run_sieve_benchmark, save_bookmarks_file, sort_string_text,
-    sum_block_numbers, sweep_subdirs, tabs_transform, trim_trailing_lines, where_is_files,
+    StopwatchState, ToolOutcome, ZapEmState, beauty_code_clipper, capital_buffer,
+    collect_word_completions, compress_buffer, count_chars, count_lines_recursive, count_words,
+    current_hhmm, cycle_word_case, delete_blank_lines, delete_duplicate_lines,
+    draw_box_around_mark, expand_code_template, extract_word_path_at_cursor, fill_numbers,
+    find_longest_line, find_next_paragraph, find_prev_paragraph, format_long_date,
+    global_replace_directory, insert_ruler_line, join_line_fixed, load_bookmarks_file,
+    quote_lines_or_paragraph, run_sieve_benchmark, save_bookmarks_file, slang_transform,
+    sort_string_text, sum_block_numbers, sweep_subdirs, tabs_transform, trim_trailing_lines,
+    where_is_files,
 };
 use crate::menu_router::{MenuAction, resolve_menu_action};
 use aurora_aml::{AmlValue, AmlVm, HostUi, RuntimeMenuItem};
@@ -104,6 +107,8 @@ pub enum PromptKind {
     MacroWhereIs,
     MacroSweep,
     MacroAlarm,
+    RepeatCount,
+    AutoSaveInterval,
 }
 
 #[derive(Debug, Clone)]
@@ -139,6 +144,7 @@ pub enum PopupAction {
     PalettePicker { original: AuroraPalette },
     StylePicker,
     ConfigHub,
+    SyntaxPicker,
     WhereResults,
     HelpTopics,
 }
@@ -940,6 +946,11 @@ pub struct AuroraApp {
     pub win_clock_enabled: bool,
     /// Custom extended status line (`MACRO/STATUS.AML`).
     pub custom_status_enabled: bool,
+    /// `askrepkey` (`<alt f5>`) key sequence capture mode & captured key list (M16).
+    pub repkey_recording: bool,
+    pub repkey_sequence: Vec<(String, Option<char>)>,
+    /// Active `<ctrl space>` buffer word completion cycle state: `(buf_id, start_pos, cur_inserted_len, candidates, idx)`.
+    pub word_complete_state: Option<(BufId, Position, usize, Vec<String>, usize)>,
 }
 
 impl AuroraApp {
@@ -1030,6 +1041,9 @@ impl AuroraApp {
             template_enabled: false,
             win_clock_enabled: false,
             custom_status_enabled: false,
+            repkey_recording: false,
+            repkey_sequence: Vec::new(),
+            word_complete_state: None,
         };
 
         // 3. Comportamento classico Aurora: senza argomenti parte nel File Manager della cartella corrente!
@@ -1092,7 +1106,8 @@ impl AuroraApp {
             'o' => FmgrSort::DefaultOrder,
             _ => FmgrSort::Name,
         };
-        let fmgr = FileManagerState::load(dir, default_sort)?;
+        let mut fmgr = FileManagerState::load(dir, default_sort)?;
+        fmgr.fmt_opts = FmgrFormatOptions::from_config(&self.config);
         let bid = self.vm.buffers.create_buf(fmgr.dir.to_string_lossy().to_string());
         if let Some(buf) = self.vm.buffers.get_mut(bid) {
             fmgr.populate_buffer(buf);
@@ -1590,6 +1605,32 @@ impl AuroraApp {
                     self.handle_pan_key(&aml_name);
                     return;
                 }
+                if self.repkey_recording {
+                    if aml_name == "<esc>" {
+                        self.repkey_recording = false;
+                        if self.repkey_sequence.is_empty() {
+                            self.set_status("Repeat keys cancelled");
+                        } else {
+                            let n = self.repkey_sequence.len();
+                            self.open_prompt(
+                                PromptKind::RepeatCount,
+                                &format!("Number of repetitions ({n} key(s)):"),
+                                "2",
+                                "repkey",
+                            );
+                        }
+                    } else {
+                        self.repkey_sequence.push((aml_name, ch));
+                        let n = self.repkey_sequence.len();
+                        self.set_status(&format!(
+                            "Recording keys to repeat ({n}) — press <esc> when done"
+                        ));
+                    }
+                    return;
+                }
+                if aml_name != "<ctrl space>" {
+                    self.word_complete_state = None;
+                }
                 if self.pending_literal {
                     self.pending_literal = false;
                     if let Some(c) = ch {
@@ -1808,6 +1849,9 @@ impl AuroraApp {
                         }
                         PopupAction::ConfigHub => {
                             self.open_config_hub_category(&entry.payload);
+                        }
+                        PopupAction::SyntaxPicker => {
+                            self.apply_syntax_picker_choice(&entry.payload, entry.label.trim());
                         }
                         PopupAction::WhereResults => {
                             let p = PathBuf::from(&entry.payload);
@@ -2585,6 +2629,39 @@ impl AuroraApp {
                     self.set_status(&format!("Alarm set for {time_spec}: {msg} ({}/4)", self.alarms.len()));
                 }
             }
+            PromptKind::RepeatCount => {
+                let count = val.trim().parse::<usize>().unwrap_or(0).min(10_000);
+                let seq = self.repkey_sequence.clone();
+                if count == 0 || seq.is_empty() {
+                    self.set_status("Repeat keys: nothing to replay");
+                } else {
+                    for _ in 0..count {
+                        for (k, c) in &seq {
+                            self.handle_event(InputEvent::Key {
+                                aml_name: k.clone(),
+                                ch: *c,
+                            });
+                        }
+                    }
+                    self.set_status(&format!(
+                        "Repeated {} key(s) {count} time(s)",
+                        seq.len()
+                    ));
+                }
+            }
+            PromptKind::AutoSaveInterval => {
+                if let Ok(mins) = val.trim().parse::<u64>() {
+                    self.config.auto_save_mins = mins;
+                    self.last_autosave = Instant::now();
+                    if mins == 0 {
+                        self.set_status("AutoSave disabled");
+                    } else {
+                        self.set_status(&format!("AutoSave interval set to {mins} min(s)"));
+                    }
+                } else {
+                    self.set_status("Invalid AutoSave interval (enter minutes, 0=disable)");
+                }
+            }
         }
     }
 
@@ -2704,6 +2781,7 @@ impl AuroraApp {
             MenuAction::OpenAndInsertPrompt => {
                 self.open_prompt(PromptKind::OpenAndInsert, "Open and Insert file:", "", "open");
             }
+            MenuAction::OpenWordAtCursor => self.open_word_at_cursor(),
             MenuAction::OpenLast => {
                 self.reopen_last_closed_file();
             }
@@ -2866,6 +2944,7 @@ impl AuroraApp {
             MenuAction::BlockRightJustify => self.apply_block_justify(JustifyMode::Right),
             MenuAction::BlockReformat => self.reformat_block(false),
             MenuAction::BlockReformatRight => self.reformat_block(true),
+            MenuAction::BlockQuote => self.quote_block_or_paragraph(),
 
             // --- Search & Bookmarks ---
             MenuAction::FindDialog => self.open_find_dialog(),
@@ -2935,6 +3014,7 @@ impl AuroraApp {
             MenuAction::InsertLine => self.handle_edit_key("<ctrl enter>", None),
             MenuAction::DeleteLine => self.handle_edit_key("<ctrl backspace>", None),
             MenuAction::JoinLine => self.handle_edit_key("<alt j>", None),
+            MenuAction::JoinFixed => self.join_line_fixed_cmd(),
             MenuAction::SplitLine => self.handle_edit_key("<alt s>", None),
             MenuAction::CenterLine => self.handle_edit_key("<alt 6>", None),
             MenuAction::CommentLine => self.handle_edit_key("<alt f1>", None),
@@ -2942,6 +3022,9 @@ impl AuroraApp {
             MenuAction::DuplicateLine => self.handle_edit_key("<alt 4>", None),
             MenuAction::EraseToEnd => self.handle_edit_key("<f6>", None),
             MenuAction::SwapLines => self.handle_edit_key("<alt 5>", None),
+            MenuAction::CaseWord => self.case_word_at_cursor(),
+            MenuAction::CompleteWord => self.complete_word_at_cursor(),
+            MenuAction::RepeatKeys => self.start_repkey_capture(),
             MenuAction::AsciiChart => {
                 self.ascii_chart = Some(AsciiChartDialog::default());
             }
@@ -2995,6 +3078,16 @@ impl AuroraApp {
                 self.set_status(&format!("Line Draw: {}", self.line_draw.display_name()));
             }
             MenuAction::MarginsAndTabsDialog => self.open_margins_tabs_dialog(),
+            MenuAction::SyntaxLanguagePicker => self.open_syntax_language_picker(),
+            MenuAction::AutoSaveIntervalPrompt => {
+                let cur = self.config.auto_save_mins.to_string();
+                self.open_prompt(
+                    PromptKind::AutoSaveInterval,
+                    "Autosave interval in minutes (0=disable):",
+                    &cur,
+                    "asave",
+                );
+            }
             MenuAction::LineDelimiterCycle => {
                 if let Some(b) = self.vm.buffers.current_mut() {
                     b.line_ending = match b.line_ending {
@@ -3184,6 +3277,7 @@ impl AuroraApp {
             MenuAction::MacroCompilePrompt => {
                 self.open_prompt(PromptKind::CompileMacroFile, "Compile/syntax-check AML file:", "", "open");
             }
+            MenuAction::ClearPromptHistory => self.clear_prompt_history(),
             MenuAction::OsCommandPrompt => {
                 self.open_prompt(PromptKind::OsCommand, "OS Command:", "", "cmd");
             }
@@ -3250,6 +3344,9 @@ impl AuroraApp {
                 (_, Some('c')) | ("<ctrl c>", _) => self.apply_block_justify(JustifyMode::Center),
                 (_, Some('t')) | ("<ctrl t>", _) => self.insert_datetime_stamp(),
                 (_, Some('x')) | ("<ctrl x>", _) => self.expand_tabs_in_buffer(),
+                (_, Some('q')) | ("<ctrl q>", _) => self.quote_block_or_paragraph(),
+                (_, Some('w')) | ("<ctrl w>", _) => self.case_word_at_cursor(),
+                (_, Some('r')) | ("<ctrl r>", _) => self.start_repkey_capture(),
                 ("<grey+>", _) | ("<ctrl grey+>", _) => self.clip_copy_or_cut(false, false, true),
                 ("<grey*>", _) | ("<ctrl grey*>", _) => self.clip_paste(false, true),
                 _ => self.set_status(&format!("Unknown chord <ctrl k>{key}")),
@@ -4994,6 +5091,9 @@ impl AuroraApp {
                 let q = self.last_search.clone();
                 self.open_prompt(PromptKind::CountOccurrences, "Count occurrences of:", &q, "search");
             }
+            "<alt f5>" => self.start_repkey_capture(),
+            "<ctrl shift o>" => self.open_word_at_cursor(),
+            "<ctrl space>" => self.complete_word_at_cursor(),
             "<ctrl alt up>" => {
                 if let Some(b) = self.vm.buffers.get(bid) {
                     let target = find_prev_paragraph(b, pos.row);
@@ -6476,6 +6576,9 @@ impl AuroraApp {
                     if self.last_watch_check.elapsed() >= Duration::from_secs(1) {
                         self.last_watch_check = Instant::now();
                         self.check_external_file_changes();
+                        if !self.check_alarms_at(&current_hhmm()).is_empty() {
+                            let _ = std::io::Write::write_all(&mut std::io::stdout(), b"\x07");
+                        }
                     }
                     if self.config.auto_save_mins > 0
                         && self.last_autosave.elapsed() >= Duration::from_secs(self.config.auto_save_mins * 60)
@@ -6938,6 +7041,9 @@ impl AuroraApp {
                         w.has_border = has_b;
                         w.border = bstyle;
                     }
+                }
+                if sec == CFG_SEC_FMGR {
+                    self.refresh_all_fmgr_formatting();
                 }
                 self.set_status(&msg);
             }
@@ -8744,6 +8850,36 @@ impl AuroraApp {
                     self.set_status(&format!("Trimmed trailing whitespace on {n} line(s)"));
                 }
             }
+            "beautycode" => {
+                if let Some(b) = self.vm.buffers.current_mut() {
+                    let n = beauty_code_clipper(b, cur_mark.as_ref());
+                    self.set_status(&format!(
+                        "BeautyCode: uppercased {n} Clipper/xBase keyword(s)"
+                    ));
+                }
+            }
+            "slang" => {
+                if let Some(b) = self.vm.buffers.current_mut() {
+                    let n = slang_transform(b, cur_mark.as_ref());
+                    self.set_status(&format!("TWT-Slang: transformed {n} character(s)"));
+                }
+            }
+            "repkey" => self.start_repkey_capture(),
+            "openword" => self.open_word_at_cursor(),
+            "caseword" => self.case_word_at_cursor(),
+            "quote" => self.quote_block_or_paragraph(),
+            "joinfixed" => self.join_line_fixed_cmd(),
+            "autosave" => {
+                let cur = self.config.auto_save_mins.to_string();
+                self.open_prompt(
+                    PromptKind::AutoSaveInterval,
+                    "Autosave interval in minutes (0=disable):",
+                    &cur,
+                    "asave",
+                );
+            }
+            "killhist" => self.clear_prompt_history(),
+            "syntaxlang" => self.open_syntax_language_picker(),
 
             // --- File, Multi-File Search & Project Macros (Group B) ---
             "compare" => self.open_prompt(PromptKind::CompareWith, "Compare with file:", "", "open"),
@@ -9078,6 +9214,371 @@ impl AuroraApp {
             unique_lines.len()
         ));
     }
+
+    // -----------------------------------------------------------------------
+    // Milestone M16: EXT.AML Commands, Syntax Switcher, FMGR Formatting & Alarms
+    // -----------------------------------------------------------------------
+
+    pub fn start_repkey_capture(&mut self) {
+        self.repkey_recording = true;
+        self.repkey_sequence.clear();
+        self.set_status("Enter keys to repeat, then <esc>:");
+    }
+
+    pub fn open_word_at_cursor(&mut self) {
+        self.sync_active_cursor();
+        let Some(top) = self.host.wm.top_window() else { return };
+        let Some((bid, cid)) = self
+            .host
+            .wm
+            .get(top)
+            .and_then(|w| Some((w.buf_id?, w.cursor_id?)))
+        else {
+            return;
+        };
+        let pos = self
+            .vm
+            .buffers
+            .cursor(cid)
+            .map(|c| c.pos)
+            .unwrap_or(Position::new(1, 1));
+        let (line_text, base_dir) = match self.vm.buffers.get(bid) {
+            Some(b) => {
+                let dir = Path::new(&b.name)
+                    .parent()
+                    .filter(|p| !p.as_os_str().is_empty())
+                    .map(|p| p.to_path_buf())
+                    .unwrap_or_else(|| self.start_dir.clone());
+                (
+                    b.line(pos.row).map(|l| l.text.clone()).unwrap_or_default(),
+                    dir,
+                )
+            }
+            None => return,
+        };
+        let Some((token, line_no)) = extract_word_path_at_cursor(&line_text, pos.col) else {
+            self.set_status("No filename under cursor");
+            return;
+        };
+        let cand_raw = PathBuf::from(&token);
+        let resolved = if cand_raw.is_absolute() && cand_raw.is_file() {
+            Some(cand_raw)
+        } else if base_dir.join(&token).is_file() {
+            Some(base_dir.join(&token))
+        } else if self.start_dir.join(&token).is_file() {
+            Some(self.start_dir.join(&token))
+        } else {
+            None
+        };
+        if let Some(path) = resolved {
+            match self.open_edit_file(&path) {
+                Ok(new_wid) => {
+                    if let Some(ln) = line_no {
+                        self.goto_line_in_window(new_wid, ln);
+                        self.set_status(&format!("Opened {} at L{ln}", path.display()));
+                    } else {
+                        self.set_status(&format!("Opened {}", path.display()));
+                    }
+                }
+                Err(e) => self.set_status(&format!("Open error: {e}")),
+            }
+        } else {
+            self.set_status(&format!("File not found: {token}"));
+        }
+    }
+
+    pub fn case_word_at_cursor(&mut self) {
+        self.sync_active_cursor();
+        let Some(top) = self.host.wm.top_window() else { return };
+        let Some((bid, cid)) = self
+            .host
+            .wm
+            .get(top)
+            .and_then(|w| Some((w.buf_id?, w.cursor_id?)))
+        else {
+            return;
+        };
+        let pos = self
+            .vm
+            .buffers
+            .cursor(cid)
+            .map(|c| c.pos)
+            .unwrap_or(Position::new(1, 1));
+        if let Some(b) = self.vm.buffers.get_mut(bid) {
+            if let Some(mode) = cycle_word_case(b, pos) {
+                self.set_status(&format!("Word case -> {mode}"));
+            } else {
+                self.set_status("No word at cursor");
+            }
+        }
+    }
+
+    pub fn quote_block_or_paragraph(&mut self) {
+        self.sync_active_cursor();
+        let Some(top) = self.host.wm.top_window() else { return };
+        let Some((bid, cid)) = self
+            .host
+            .wm
+            .get(top)
+            .and_then(|w| Some((w.buf_id?, w.cursor_id?)))
+        else {
+            return;
+        };
+        let pos = self
+            .vm
+            .buffers
+            .cursor(cid)
+            .map(|c| c.pos)
+            .unwrap_or(Position::new(1, 1));
+        let cur_mark = self
+            .vm
+            .buffers
+            .current_mark_id()
+            .and_then(|id| self.vm.buffers.mark(id))
+            .cloned();
+        if let Some(b) = self.vm.buffers.get_mut(bid) {
+            let n = quote_lines_or_paragraph(b, cur_mark.as_ref(), pos, ">");
+            if n == 0 {
+                self.set_status("Nothing to quote");
+            } else {
+                self.set_status(&format!("Quoted {n} line(s)"));
+            }
+        }
+    }
+
+    pub fn join_line_fixed_cmd(&mut self) {
+        self.sync_active_cursor();
+        let Some(top) = self.host.wm.top_window() else { return };
+        let Some((bid, cid)) = self
+            .host
+            .wm
+            .get(top)
+            .and_then(|w| Some((w.buf_id?, w.cursor_id?)))
+        else {
+            return;
+        };
+        let pos = self
+            .vm
+            .buffers
+            .cursor(cid)
+            .map(|c| c.pos)
+            .unwrap_or(Position::new(1, 1));
+        if let Some(b) = self.vm.buffers.get_mut(bid) {
+            if join_line_fixed(b, pos) {
+                self.set_status("Joined line (normalized space)");
+            } else {
+                self.set_status("Nothing below to join");
+            }
+        }
+    }
+
+    pub fn complete_word_at_cursor(&mut self) {
+        self.sync_active_cursor();
+        let Some(top) = self.host.wm.top_window() else { return };
+        let Some((bid, cid)) = self
+            .host
+            .wm
+            .get(top)
+            .and_then(|w| Some((w.buf_id?, w.cursor_id?)))
+        else {
+            return;
+        };
+        let pos = self
+            .vm
+            .buffers
+            .cursor(cid)
+            .map(|c| c.pos)
+            .unwrap_or(Position::new(1, 1));
+
+        // Cycle existing completion if active on same buffer & row
+        if let Some((s_bid, start_pos, cur_len, candidates, idx)) = self.word_complete_state.take()
+            && s_bid == bid
+            && start_pos.row == pos.row
+            && !candidates.is_empty()
+        {
+            let next_idx = (idx + 1) % candidates.len();
+            let next_word = candidates[next_idx].clone();
+            let new_len = next_word.chars().count();
+            if let Some(b) = self.vm.buffers.get_mut(bid) {
+                b.undo.begin_group();
+                b.delete_chars(start_pos.row, start_pos.col, cur_len);
+                b.insert_text(start_pos.row, start_pos.col, &next_word);
+                b.undo.end_group();
+            }
+            if let Some(c) = self.vm.buffers.cursor_mut(cid) {
+                c.move_to(start_pos.row, start_pos.col + new_len);
+            }
+            let total = candidates.len();
+            self.word_complete_state = Some((bid, start_pos, new_len, candidates, next_idx));
+            self.set_status(&format!(
+                "Complete ({}/{total}): {next_word} — <ctrl space> for next",
+                next_idx + 1
+            ));
+            return;
+        }
+
+        // Start a fresh completion from the identifier prefix immediately before the cursor
+        let Some(line) = self
+            .vm
+            .buffers
+            .get(bid)
+            .and_then(|b| b.line(pos.row))
+            .map(|l| l.text.clone())
+        else {
+            return;
+        };
+        let chars: Vec<char> = line.chars().collect();
+        let end_idx = pos.col.saturating_sub(1).min(chars.len());
+        let mut start_idx = end_idx;
+        while start_idx > 0 && (chars[start_idx - 1].is_alphanumeric() || chars[start_idx - 1] == '_') {
+            start_idx -= 1;
+        }
+        let prefix: String = chars[start_idx..end_idx].iter().collect();
+        if prefix.is_empty() {
+            self.set_status("Complete: move after a word prefix first");
+            return;
+        }
+        let prefix_len = end_idx - start_idx;
+        let start_col = start_idx + 1;
+
+        let all_ids = self.vm.buffers.buf_ids().to_vec();
+        let mut bufs: Vec<&aurora_buffer::Buffer> = Vec::with_capacity(all_ids.len());
+        let mut active_idx = 0usize;
+        for id in all_ids {
+            if let Some(b) = self.vm.buffers.get(id) {
+                if id == bid {
+                    active_idx = bufs.len();
+                }
+                bufs.push(b);
+            }
+        }
+        let candidates = collect_word_completions(&bufs, active_idx, &prefix);
+        if candidates.is_empty() {
+            self.set_status(&format!("No completions for '{prefix}'"));
+            return;
+        }
+        let first = candidates[0].clone();
+        let new_len = first.chars().count();
+        if let Some(b) = self.vm.buffers.get_mut(bid) {
+            b.undo.begin_group();
+            b.delete_chars(pos.row, start_col, prefix_len);
+            b.insert_text(pos.row, start_col, &first);
+            b.undo.end_group();
+        }
+        if let Some(c) = self.vm.buffers.cursor_mut(cid) {
+            c.move_to(pos.row, start_col + new_len);
+        }
+        let total = candidates.len();
+        self.word_complete_state = Some((bid, Position::new(pos.row, start_col), new_len, candidates, 0));
+        self.set_status(&format!(
+            "Complete (1/{total}): {first} — <ctrl space> for next"
+        ));
+    }
+
+    pub fn open_syntax_language_picker(&mut self) {
+        let mut entries = vec![PopupEntry {
+            label: "None (Plain Text)".to_string(),
+            payload: "__none__".to_string(),
+        }];
+        for &lang in aurora_syntax::builtins::supported_languages() {
+            entries.push(PopupEntry {
+                label: lang.to_string(),
+                payload: format!("builtin:{lang}"),
+            });
+        }
+        let mut aml_objs: Vec<String> = self
+            .vm
+            .objects
+            .iter()
+            .filter_map(|(k, o)| o.syntax.as_ref().map(|_| k.clone()))
+            .collect();
+        aml_objs.sort();
+        for obj in aml_objs {
+            entries.push(PopupEntry {
+                label: format!("AML Syntax ({obj})"),
+                payload: format!("aml:{obj}"),
+            });
+        }
+        self.popup = Some(ActivePopup {
+            action: PopupAction::SyntaxPicker,
+            list: PopupList::new(
+                "Syntax Highlighting Language",
+                entries,
+                "Enter=Apply  Esc=Cancel",
+            ),
+        });
+    }
+
+    fn apply_syntax_picker_choice(&mut self, payload: &str, label: &str) {
+        let Some(top) = self.host.wm.top_window() else { return };
+        if payload == "__none__" {
+            if let Some(w) = self.host.wm.get_mut(top) {
+                w.syntax_obj = None;
+                w.settings.syntax_highlight = false;
+            }
+            self.set_status("Syntax highlighting: None (Plain Text)");
+            return;
+        }
+        if let Some(lang) = payload.strip_prefix("builtin:") {
+            if let Some(def) = aurora_syntax::builtins::for_name(lang) {
+                let key = format!("builtin_lang:{}", lang.to_ascii_lowercase());
+                self.builtin_syntaxes.insert(key.clone(), def);
+                if let Some(w) = self.host.wm.get_mut(top) {
+                    w.syntax_obj = Some(key);
+                    w.settings.syntax_highlight = true;
+                }
+                self.set_status(&format!("Syntax highlighting: {label}"));
+            }
+        } else if let Some(obj) = payload.strip_prefix("aml:") {
+            if let Some(w) = self.host.wm.get_mut(top) {
+                w.syntax_obj = Some(obj.to_string());
+                w.settings.syntax_highlight = true;
+            }
+            self.set_status(&format!("Syntax highlighting: {label}"));
+        }
+    }
+
+    pub fn clear_prompt_history(&mut self) {
+        let count: usize = self.prompt_history.values().map(Vec::len).sum();
+        self.prompt_history.clear();
+        self.set_status(&format!("Cleared {count} prompt history entries"));
+    }
+
+    pub fn refresh_all_fmgr_formatting(&mut self) {
+        let opts = FmgrFormatOptions::from_config(&self.config);
+        let pairs: Vec<(WinId, Option<BufId>)> = self
+            .fmgr_windows
+            .keys()
+            .map(|&wid| (wid, self.host.wm.get(wid).and_then(|w| w.buf_id)))
+            .collect();
+        for (wid, maybe_bid) in pairs {
+            if let Some(fm) = self.fmgr_windows.get_mut(&wid) {
+                fm.fmt_opts = opts.clone();
+                if let Some(bid) = maybe_bid
+                    && let Some(buf) = self.vm.buffers.get_mut(bid)
+                {
+                    fm.populate_buffer(buf);
+                }
+            }
+        }
+    }
+
+    /// Checks `self.alarms` against `hhmm` (`"HH:MM"`), firing and removing any due alarms.
+    pub fn check_alarms_at(&mut self, hhmm: &str) -> Vec<String> {
+        let mut fired = Vec::new();
+        self.alarms.retain(|(t, msg)| {
+            if t.trim() == hhmm {
+                fired.push(format!("ALARM [{hhmm}]: {msg}"));
+                false
+            } else {
+                true
+            }
+        });
+        if let Some(last) = fired.last() {
+            self.set_status(last);
+        }
+        fired
+    }
 }
 
 fn leading_whitespace(s: &str) -> String {
@@ -9254,15 +9755,33 @@ pub fn sync_vm_to_tui(vm: &AmlVm, wm: &mut WindowManager) {
             };
             match mname.as_str() {
                 "editFile" => {
+                    append_if_missing(&mut ui, "open word at cursor", " Open &Word at Cursor           ");
                     append_if_missing(&mut ui, "compare files", " Com&pare Files..               ");
                     append_if_missing(&mut ui, "git diff", " Git &Diff                      ");
                     append_if_missing(&mut ui, "git blame", " Git &Blame                     ");
                 }
+                "editBlock" => {
+                    append_if_missing(&mut ui, "quote", " &Quote           <ctrl k><q>  ");
+                }
+                "editEdit" => {
+                    append_if_missing(&mut ui, "join fixed", " Join Fi&xed                     ");
+                    append_if_missing(&mut ui, "toggle word case", " Toggle Word &Case   <ctrl k><w> ");
+                    append_if_missing(&mut ui, "complete word", " Complete W&ord     <ctrl space> ");
+                    append_if_missing(&mut ui, "repeat keys", " &Repeat Keys..         <alt f5> ");
+                }
                 "editWindow" => {
                     append_if_missing(&mut ui, "ruler", " &Ruler                        ");
                 }
-                "editSet" | "fmgrSet" => {
+                "editSet" => {
+                    append_if_missing(&mut ui, "syntax language", " Syntax &Language..              ");
+                    append_if_missing(&mut ui, "autosave interval", " Auto&Save Interval..            ");
                     append_if_missing(&mut ui, "color palette", " Color &Palette..                ");
+                }
+                "fmgrSet" => {
+                    append_if_missing(&mut ui, "color palette", " Color &Palette..                ");
+                }
+                "editMacro" => {
+                    append_if_missing(&mut ui, "clear history", " Clear &History                 ");
                 }
                 "fmgrCommand" => {
                     append_if_missing(&mut ui, "compare marked", " Com&pare Marked Files          ");

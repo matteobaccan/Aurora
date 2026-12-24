@@ -1874,3 +1874,470 @@ fn render_zapem(screen: &mut VirtualScreen, st: &ZapEmState, palette: &AuroraPal
     }
     screen.cursor_pos = None;
 }
+
+// =============================================================================
+// Milestone M16 — Classic & Custom EXT.AML Text Processors
+// =============================================================================
+
+/// Exact 368 Clipper/xBase keywords & functions from `D:\a\EXT.AML` (`beauty1` + `beauty2`).
+/// Kept sorted alphabetically for O(log n) binary search.
+const CLIPPER_KEYWORDS: &[&str] = &[
+    "aadd", "abs", "accept", "achoice", "aclone", "acopy", "adel", "adir", "aeval", "afields",
+    "afill", "ains", "alert", "alias", "alltrim", "altd", "alternate", "announce", "append",
+    "array", "asc", "ascan", "asize", "asort", "at", "atail", "average", "begin", "bell", "bin2i",
+    "bin2l", "bin2w", "bof", "box", "break", "browse", "call", "cancel", "case", "cdow", "century",
+    "chr", "clear", "close", "cmonth", "col", "color", "colorselect", "commit", "confirm",
+    "console", "continue", "copy", "count", "create", "ctod", "curdir", "cursor", "date", "day",
+    "dbappend", "dbclearfil", "dbclearind", "dbclearrel", "dbcloseall", "dbclosearea", "dbcommit",
+    "dbcommitall", "dbcreate", "dbcreateind", "dbdelete", "dbedit", "dbeval", "dbf", "dbfilter",
+    "dbgobottom", "dbgoto", "dbgotop", "dbrecall", "dbreindex", "dbrelation", "dbrlock",
+    "dbrlocklist", "dbrselect", "dbrunlock", "dbseek", "dbselectar", "dbsetdriver", "dbsetfilter",
+    "dbsetindex", "dbsetorder", "dbsetrelat", "dbskip", "dbstruct", "dbunlock", "dbunlockall",
+    "dbusearea", "decimals", "declare", "default", "delete", "deleted", "delimiters", "descend",
+    "device", "devout", "devoutpict", "devpos", "dir", "directory", "diskspace", "dispbegin",
+    "dispbox", "dispcount", "dispend", "display", "dispout", "do", "doserror", "dow", "dtoc",
+    "dtos", "eject", "else", "elseif", "empty", "endcase", "enddo", "endif", "eof", "epoch",
+    "erase", "errorblock", "errorlevel", "escape", "eval", "exact", "exclusive", "exit", "exp",
+    "external", "fclose", "fcount", "fcreate", "ferase", "ferror", "field", "fieldblock",
+    "fieldget", "fieldname", "fieldpos", "fieldput", "fieldwblock", "file", "filter", "find",
+    "fixed", "fklabel", "fkmax", "flock", "fopen", "for", "format", "found", "fread", "freadstr",
+    "frename", "fseek", "function", "fwrite", "get", "getenv", "go", "hardcr", "header", "i2bin",
+    "if", "index", "indexext", "indexkey", "indexord", "init", "inkey", "input", "int",
+    "intensity", "isalpha", "iscolor", "isdigit", "islower", "isprinter", "isupper", "join", "key",
+    "keyboard", "l2bin", "label", "lastkey", "lastrec", "left", "len", "list", "local", "locate",
+    "log", "loop", "lower", "ltrim", "lupdate", "margin", "max", "maxcol", "maxrow", "memoedit",
+    "memoline", "memoread", "memory", "memotran", "memowrit", "memvar", "memvarblock", "menu",
+    "message", "min", "mlcount", "mlctopos", "mlpos", "mod", "month", "mpostolc", "neterr",
+    "netname", "next", "nextkey", "nosnow", "note", "ordbagext", "ordbagname", "ordcreate",
+    "orddestroy", "order", "ordfor", "ordkey", "ordlistadd", "ordlistclear", "ordlistrebui",
+    "ordname", "ordnumber", "ordsetfocus", "os", "otherwise", "outerr", "outstd", "pack", "padc",
+    "padl", "padr", "parameter", "parameters", "path", "pcol", "pcount", "picture", "printer",
+    "private", "procedure", "procline", "procname", "prompt", "prow", "public", "qout", "quit",
+    "range", "rat", "rddlist", "rddname", "rddsetdefault", "read", "readexit", "readinsert",
+    "readkey", "readmodal", "readvar", "recall", "reccount", "recno", "recover", "recsize",
+    "reindex", "relation", "release", "rename", "replace", "replicate", "report", "request",
+    "restore", "restscreen", "return", "right", "rlock", "round", "row", "rtrim", "run", "save",
+    "savescreen", "say", "scoreboard", "screen", "scroll", "seconds", "seek", "select", "sequence",
+    "set", "setblink", "setcancel", "setcolor", "setcursor", "setkey", "setmode", "setpos",
+    "setprc", "skip", "softseek", "sort", "soundex", "space", "sqrt", "static", "step", "store",
+    "str", "strtran", "stuff", "substr", "sum", "tag", "text", "time", "to", "tone", "total",
+    "transform", "type", "typeahead", "unique", "unlock", "update", "updated", "upper", "use",
+    "used", "using", "val", "valid", "valtype", "version", "wait", "when", "while", "with", "word",
+    "wrap", "year", "zap",
+];
+
+fn replace_row_undoable(buf: &mut Buffer, row: usize, new_text: &str) {
+    let old_len = buf
+        .line(row)
+        .map(|l| l.text.chars().count())
+        .unwrap_or(0);
+    if old_len > 0 {
+        buf.delete_chars(row, 1, old_len);
+    }
+    if !new_text.is_empty() {
+        buf.insert_text(row, 1, new_text);
+    }
+}
+
+/// Uppercases all 368 Clipper/xBase keywords (`EXT.AML` `beautycode`), skipping strings & comments.
+pub fn beauty_code_clipper(buf: &mut Buffer, mark: Option<&Mark>) -> usize {
+    let total = buf.line_count();
+    if total == 0 {
+        return 0;
+    }
+    let (r1, r2) = target_row_range(buf, mark);
+    let mut replaced = 0usize;
+    let mut in_block_comment = false;
+
+    buf.undo.begin_group();
+    for row in r1..=r2.min(total) {
+        let Some(orig) = buf.line(row).map(|l| l.text.clone()) else {
+            continue;
+        };
+        let chars: Vec<char> = orig.chars().collect();
+        let n = chars.len();
+        let mut out = String::with_capacity(orig.len());
+        let mut i = 0usize;
+        let mut quote_ch: Option<char> = None;
+        let mut line_changes = 0usize;
+
+        while i < n {
+            if in_block_comment {
+                if chars[i] == '*' && i + 1 < n && chars[i + 1] == '/' {
+                    out.push('*');
+                    out.push('/');
+                    in_block_comment = false;
+                    i += 2;
+                } else {
+                    out.push(chars[i]);
+                    i += 1;
+                }
+                continue;
+            }
+            if let Some(q) = quote_ch {
+                out.push(chars[i]);
+                if chars[i] == q {
+                    quote_ch = None;
+                }
+                i += 1;
+                continue;
+            }
+            // Start of block comment `/*`
+            if chars[i] == '/' && i + 1 < n && chars[i + 1] == '*' {
+                out.push('/');
+                out.push('*');
+                in_block_comment = true;
+                i += 2;
+                continue;
+            }
+            // Line comments `//` or `&&`
+            if (chars[i] == '/' && i + 1 < n && chars[i + 1] == '/')
+                || (chars[i] == '&' && i + 1 < n && chars[i + 1] == '&')
+            {
+                for &c in &chars[i..] {
+                    out.push(c);
+                }
+                break;
+            }
+            // String literals
+            if chars[i] == '"' || chars[i] == '\'' {
+                quote_ch = Some(chars[i]);
+                out.push(chars[i]);
+                i += 1;
+                continue;
+            }
+            // Identifier token
+            if chars[i].is_ascii_alphabetic() || chars[i] == '_' {
+                let start = i;
+                while i < n && (chars[i].is_ascii_alphanumeric() || chars[i] == '_') {
+                    i += 1;
+                }
+                let word: String = chars[start..i].iter().collect();
+                let lower = word.to_ascii_lowercase();
+                if CLIPPER_KEYWORDS.binary_search(&lower.as_str()).is_ok() {
+                    let upper = word.to_ascii_uppercase();
+                    if upper != word {
+                        line_changes += 1;
+                    }
+                    out.push_str(&upper);
+                } else {
+                    out.push_str(&word);
+                }
+                continue;
+            }
+            out.push(chars[i]);
+            i += 1;
+        }
+
+        if line_changes > 0 {
+            replaced += line_changes;
+            replace_row_undoable(buf, row, &out);
+        }
+    }
+    buf.undo.end_group();
+    replaced
+}
+
+/// Applies Matteo Baccan's `TWT-Slang` (`EXT.AML` L3055–3087) character substitution.
+pub fn slang_transform(buf: &mut Buffer, mark: Option<&Mark>) -> usize {
+    const MAP: &[(char, char)] = &[
+        ('a', 'α'), ('A', 'Æ'), ('B', 'ß'), ('c', 'ç'), ('C', '<'), ('d', 'δ'), ('e', 'ε'),
+        ('E', 'Σ'), ('f', 'ƒ'), ('F', '╒'), ('H', '╫'), ('i', '¡'), ('I', '│'), ('J', '⌡'),
+        ('l', ' '), ('L', '£'), ('n', 'π'), ('N', '∩'), ('o', 'σ'), ('O', 'Θ'), ('r', 'Γ'),
+        ('R', '₧'), ('P', '⌠'), ('q', ' '), ('Q', 'φ'), ('S', '$'), ('t', 'τ'), ('u', 'µ'),
+        ('V', '√'), ('Y', '¥'), ('x', '%'),
+    ];
+    let total = buf.line_count();
+    if total == 0 {
+        return 0;
+    }
+    let (r1, r2) = target_row_range(buf, mark);
+    let mut changed_chars = 0usize;
+    buf.undo.begin_group();
+    for row in r1..=r2.min(total) {
+        let Some(orig) = buf.line(row).map(|l| l.text.clone()) else {
+            continue;
+        };
+        let mut out = String::with_capacity(orig.len());
+        let mut delta = 0usize;
+        for ch in orig.chars() {
+            if let Some(&(_, rep)) = MAP.iter().find(|&&(from, _)| from == ch) {
+                out.push(rep);
+                delta += 1;
+            } else {
+                out.push(ch);
+            }
+        }
+        if delta > 0 {
+            changed_chars += delta;
+            replace_row_undoable(buf, row, &out);
+        }
+    }
+    buf.undo.end_group();
+    changed_chars
+}
+
+/// Extracts a filename/path (with optional `:line` or `(line)`) under 1-based `col_1` (`EXT.AML` `openword`).
+pub fn extract_word_path_at_cursor(line: &str, col_1: usize) -> Option<(String, Option<usize>)> {
+    let chars: Vec<char> = line.chars().collect();
+    if chars.is_empty() {
+        return None;
+    }
+    let idx = col_1.saturating_sub(1).min(chars.len().saturating_sub(1));
+    let is_path_char = |c: char| {
+        c.is_alphanumeric()
+            || matches!(c, '_' | '.' | '/' | '\\' | ':' | '-' | '~' | '(' | ')' | '+')
+    };
+    if !is_path_char(chars[idx]) {
+        return None;
+    }
+    let mut start = idx;
+    while start > 0 && is_path_char(chars[start - 1]) {
+        start -= 1;
+    }
+    let mut end = idx + 1;
+    while end < chars.len() && is_path_char(chars[end]) {
+        end += 1;
+    }
+    let raw: String = chars[start..end].iter().collect();
+    let trimmed = raw
+        .trim_matches(['"', '\'', '<', '>', ',', ';'])
+        .trim_end_matches(['.', ':']);
+    if trimmed.is_empty() {
+        return None;
+    }
+
+    // Check `path(line)` suffix
+    if let Some(open_p) = trimmed.rfind('(')
+        && trimmed.ends_with(')')
+    {
+        let inner = &trimmed[open_p + 1..trimmed.len() - 1];
+        if let Ok(line_no) = inner.parse::<usize>()
+            && open_p > 0
+        {
+            return Some((trimmed[..open_p].to_string(), Some(line_no.max(1))));
+        }
+    }
+
+    // Check `path:line` suffix (avoiding splitting Windows `C:\...` drive colon at index 1)
+    if let Some(colon) = trimmed.rfind(':')
+        && colon > 1
+    {
+        let tail = &trimmed[colon + 1..];
+        let num_str = tail.split(':').next().unwrap_or("");
+        if let Ok(line_no) = num_str.parse::<usize>() {
+            return Some((trimmed[..colon].to_string(), Some(line_no.max(1))));
+        }
+    }
+
+    Some((trimmed.to_string(), None))
+}
+
+/// Cycles the case of the word under `pos` (`lowercase -> UPPERCASE -> Capitalize -> lowercase`), undoable (`EXT.AML` `caseword`).
+pub fn cycle_word_case(buf: &mut Buffer, pos: Position) -> Option<&'static str> {
+    let orig = buf.line(pos.row)?.text.clone();
+    let chars: Vec<char> = orig.chars().collect();
+    if chars.is_empty() {
+        return None;
+    }
+    let idx = pos.col.saturating_sub(1).min(chars.len().saturating_sub(1));
+    let is_word = |c: char| c.is_alphanumeric() || c == '_';
+    if !is_word(chars[idx]) {
+        return None;
+    }
+    let mut start = idx;
+    while start > 0 && is_word(chars[start - 1]) {
+        start -= 1;
+    }
+    let mut end = idx + 1;
+    while end < chars.len() && is_word(chars[end]) {
+        end += 1;
+    }
+    let word: String = chars[start..end].iter().collect();
+    let has_alpha = word.chars().any(|c| c.is_alphabetic());
+    if !has_alpha {
+        return None;
+    }
+    let all_lower = word.chars().filter(|c| c.is_alphabetic()).all(|c| c.is_lowercase());
+    let all_upper = word.chars().filter(|c| c.is_alphabetic()).all(|c| c.is_uppercase());
+    let (new_word, mode) = if all_lower {
+        (word.to_uppercase(), "UPPERCASE")
+    } else if all_upper {
+        let mut wc = word.chars();
+        let cap = match wc.next() {
+            Some(first) => {
+                let mut s = first.to_uppercase().to_string();
+                s.push_str(&wc.as_str().to_lowercase());
+                s
+            }
+            None => String::new(),
+        };
+        (cap, "Capitalized")
+    } else {
+        (word.to_lowercase(), "lowercase")
+    };
+
+    let mut rebuilt = String::with_capacity(orig.len());
+    for &c in &chars[..start] {
+        rebuilt.push(c);
+    }
+    rebuilt.push_str(&new_word);
+    for &c in &chars[end..] {
+        rebuilt.push(c);
+    }
+    buf.undo.begin_group();
+    replace_row_undoable(buf, pos.row, &rebuilt);
+    buf.undo.end_group();
+    Some(mode)
+}
+
+/// Quotes the marked block or current paragraph with `prefix` (`EXT.AML` `quote`).
+pub fn quote_lines_or_paragraph(
+    buf: &mut Buffer,
+    mark: Option<&Mark>,
+    pos: Position,
+    prefix: &str,
+) -> usize {
+    let total = buf.line_count();
+    if total == 0 {
+        return 0;
+    }
+    let (r1, r2) = if let Some(m) = mark.filter(|m| m.buf_id == buf.id) {
+        (m.top().max(1), m.bottom().min(total).max(1))
+    } else {
+        let cur = pos.row.clamp(1, total);
+        if buf
+            .line(cur)
+            .map(|l| l.text.trim().is_empty())
+            .unwrap_or(true)
+        {
+            return 0;
+        }
+        let mut top = cur;
+        while top > 1
+            && !buf
+                .line(top - 1)
+                .map(|l| l.text.trim().is_empty())
+                .unwrap_or(true)
+        {
+            top -= 1;
+        }
+        let mut bot = cur;
+        while bot < total
+            && !buf
+                .line(bot + 1)
+                .map(|l| l.text.trim().is_empty())
+                .unwrap_or(true)
+        {
+            bot += 1;
+        }
+        (top, bot)
+    };
+    let mut count = 0usize;
+    buf.undo.begin_group();
+    for row in r1..=r2.min(total) {
+        if let Some(line) = buf.line(row).map(|l| l.text.clone()) {
+            replace_row_undoable(buf, row, &format!("{prefix}{line}"));
+            count += 1;
+        }
+    }
+    buf.undo.end_group();
+    count
+}
+
+/// Joins the next line onto `pos.row` with a single normalized separating space (`EXT.AML` `joinfixed`).
+pub fn join_line_fixed(buf: &mut Buffer, pos: Position) -> bool {
+    let total = buf.line_count();
+    if pos.row == 0 || pos.row >= total {
+        return false;
+    }
+    let cur = buf
+        .line(pos.row)
+        .map(|l| l.text.trim_end().to_string())
+        .unwrap_or_default();
+    let next = buf
+        .line(pos.row + 1)
+        .map(|l| l.text.trim_start().to_string())
+        .unwrap_or_default();
+    let joined = if cur.is_empty() {
+        next
+    } else if next.is_empty() {
+        cur
+    } else {
+        format!("{cur} {next}")
+    };
+    buf.undo.begin_group();
+    replace_row_undoable(buf, pos.row, &joined);
+    buf.delete_line(pos.row + 1);
+    buf.undo.end_group();
+    true
+}
+
+/// Collects unique identifier completions matching `prefix` from open buffers (active buffer prioritized).
+pub fn collect_word_completions(
+    buffers: &[&Buffer],
+    active_idx: usize,
+    prefix: &str,
+) -> Vec<String> {
+    if prefix.is_empty() {
+        return Vec::new();
+    }
+    let prefix_lower = prefix.to_ascii_lowercase();
+    let mut exact_matches: Vec<String> = Vec::new();
+    let mut ci_matches: Vec<String> = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    seen.insert(prefix.to_string());
+
+    let mut order: Vec<usize> = Vec::with_capacity(buffers.len());
+    if active_idx < buffers.len() {
+        order.push(active_idx);
+    }
+    for i in 0..buffers.len() {
+        if i != active_idx {
+            order.push(i);
+        }
+    }
+
+    for bi in order {
+        let b = buffers[bi];
+        for r in 1..=b.line_count().min(10_000) {
+            let Some(line) = b.line(r).map(|l| l.text.as_str()) else {
+                continue;
+            };
+            let mut start: Option<usize> = None;
+            for (byte_i, ch) in line.char_indices() {
+                let is_id = ch.is_alphanumeric() || ch == '_';
+                if is_id {
+                    if start.is_none() {
+                        start = Some(byte_i);
+                    }
+                } else if let Some(s) = start.take() {
+                    let word = &line[s..byte_i];
+                    if word.len() > prefix.len() && !seen.contains(word) {
+                        if word.starts_with(prefix) {
+                            seen.insert(word.to_string());
+                            exact_matches.push(word.to_string());
+                        } else if word.to_ascii_lowercase().starts_with(&prefix_lower) {
+                            seen.insert(word.to_string());
+                            ci_matches.push(word.to_string());
+                        }
+                    }
+                }
+            }
+            if let Some(s) = start {
+                let word = &line[s..];
+                if word.len() > prefix.len() && !seen.contains(word) {
+                    if word.starts_with(prefix) {
+                        seen.insert(word.to_string());
+                        exact_matches.push(word.to_string());
+                    } else if word.to_ascii_lowercase().starts_with(&prefix_lower) {
+                        seen.insert(word.to_string());
+                        ci_matches.push(word.to_string());
+                    }
+                }
+            }
+        }
+    }
+    exact_matches.extend(ci_matches);
+    exact_matches
+}

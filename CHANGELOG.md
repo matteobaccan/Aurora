@@ -4,6 +4,27 @@ All notable changes to **Aurora-RS** ([https://github.com/matteobaccan/Aurora](h
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.0] - 2026-12-24
+
+### Added (Milestone M16 — Complete `EXT.AML` Commands, Custom Extensions, Live Syntax Switcher, FMGR Formatting & Live Alarms)
+- **Classic `EXT.AML` Editing & Automation Commands**:
+  - **Repeat Keys (`askrepkey`, `<alt f5>` / `<ctrl k><r>`)**: records any key sequence until `<esc>`, prompts for repetition count (`1..=10000`), and replays it automatically.
+  - **Open Word at Cursor (`openword`, `<ctrl shift o>`)**: opens the filename/path under the cursor (relative to active file or CWD, stripping quotes/`<>`, with `:line` and `(line)` jump support).
+  - **Toggle Word Case (`caseword`, `<ctrl k><w>`)**: cycles the word at the cursor through `lowercase -> UPPERCASE -> Capitalized` in a single atomic undo step without modifying active marks.
+  - **Quote Block or Paragraph (`quote`, `<ctrl k><q>`)**: prefixes `>` to every line in the active mark or automatically quotes the current paragraph when unmarked.
+  - **Join Fixed (`joinfixed`)**: joins the next line onto the current line with a single normalized space (atomic undo).
+  - **Buffer Word Auto-Completion (`<ctrl space>`)**: completes the identifier prefix before the cursor from open buffers and cycles matches on repeated presses.
+  - **AutoSave Interval (`askasave`) & Clear Prompt History (`killhist`)**: interactive live AutoSave interval configuration and safe in-memory history clearing.
+- **Custom `EXT.AML` Processors (`BeautyCode` & `Slang`)**:
+  - **`BeautyCode`**: embeds all 368 Clipper/xBase keywords & functions from `EXT.AML` (`beauty1`/`beauty2`), uppercasing whole-word matches while skipping strings and `//`/`&&`/`/*...*/` comments.
+  - **`Slang`**: authentic 31-character `TWT-Slang` CP437/leet transformer over marked block or buffer.
+- **Live Syntax Highlighting Language Switcher & Clipper/xBase Profile**:
+  - `Set -> Syntax Language..` (`SyntaxLang`) lets users switch the active Edit window live between `None (Plain Text)`, 16 built-in profiles (including new **Clipper/xBase** `.prg`/`.ch`), and any loaded `SYN/*.AML` profile.
+- **File Manager Display Formatting Parity (`fmgr.rs`)**:
+  - Wired `FmgrNameCase` (`o`/`l`/`u`/`c`), Fixed vs Variable layout (`fmgr_var_format`), and column toggles (`Size`/`Date`/`Time`/`Attr`) live from the Configuration Hub to all open File Manager windows.
+- **Real-Time Alarm Notifications**: `run_interactive` checks scheduled `Alarm` entries every second and fires status + bell alerts when due.
+- **Website Quick-Install One-Liners**: added PowerShell & Bash/curl quick-install commands on the GitHub Pages site.
+
 ## [0.6.0] - 2026-12-24
 
 ### Added (Milestone M15 — Configuration Hub `CFG/*.AML`, Full `MOUSE.AML`, Auto Fold Loading & Context Help)

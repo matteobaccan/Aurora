@@ -57,6 +57,30 @@ pub fn for_extension(ext: &str) -> Option<SyntaxDef> {
         "sh" | "bash" | "zsh" | "ps1" | "bat" | "cmd" => Some(shell_syntax()),
         "aml" => Some(aml_syntax()),
         "diff" | "patch" => Some(diff_syntax()),
+        "prg" | "ch" | "ppo" => Some(clipper_syntax()),
+        _ => None,
+    }
+}
+
+/// Returns a built-in `SyntaxDef` by its display name (case-insensitive).
+pub fn for_name(name: &str) -> Option<SyntaxDef> {
+    match name.trim().to_ascii_lowercase().as_str() {
+        "rust" => Some(rust_syntax()),
+        "c/c++" | "c" | "cpp" => Some(c_cpp_syntax()),
+        "java/go/c#" | "java" | "go" | "c#" => Some(java_like_syntax()),
+        "python" | "py" => Some(python_syntax()),
+        "javascript/typescript" | "javascript" | "typescript" | "js" | "ts" => Some(js_ts_syntax()),
+        "html/xml" | "html" | "xml" => Some(html_xml_syntax()),
+        "css/scss" | "css" | "scss" => Some(css_syntax()),
+        "json" => Some(json_syntax()),
+        "yaml" | "yml" => Some(yaml_syntax()),
+        "toml/ini" | "toml" | "ini" => Some(toml_ini_syntax()),
+        "sql" => Some(sql_syntax()),
+        "markdown" | "md" => Some(markdown_syntax()),
+        "shell/powershell/batch" | "shell" | "bash" | "powershell" => Some(shell_syntax()),
+        "aml" => Some(aml_syntax()),
+        "diff/patch" | "diff" | "patch" => Some(diff_syntax()),
+        "clipper/xbase" | "clipper" | "xbase" | "prg" => Some(clipper_syntax()),
         _ => None,
     }
 }
@@ -79,6 +103,7 @@ pub fn supported_languages() -> &'static [&'static str] {
         "Shell/PowerShell/Batch",
         "AML",
         "Diff/Patch",
+        "Clipper/xBase",
     ]
 }
 
@@ -321,5 +346,25 @@ fn diff_syntax() -> SyntaxDef {
     s.colors.eol_comment2 = ColorAttr::from_fg_bg(12, 1); // brightred for - lines
     s.colors.keyword = ColorAttr::from_fg_bg(14, 1);
     s.add_keywords(["diff", "index", "@@"]);
+    s
+}
+
+fn clipper_syntax() -> SyntaxDef {
+    let mut s = base_def("Clipper/xBase", true);
+    s.symbol_set_1 = "(){}[]+-*/%=!<>&|^~?:;.,#@$".into();
+    s.string_chars = "\"'".into();
+    s.eol_comment_1 = "//".into();
+    s.eol_comment_2 = "&&".into();
+    s.block_comment_1_start = "/*".into();
+    s.block_comment_1_end = "*/".into();
+    s.add_keywords([
+        "announce", "begin", "break", "case", "declare", "do", "else", "elseif", "endcase",
+        "enddo", "endif", "exit", "external", "field", "for", "function", "if", "init", "local",
+        "loop", "memvar", "next", "otherwise", "parameters", "private", "procedure", "public",
+        "recover", "request", "return", "sequence", "static", "step", "to", "using", "while",
+        "nil", "set", "use", "index", "select", "replace", "append", "delete", "commit",
+        "aadd", "ascan", "asort", "alltrim", "chr", "ctod", "dtoc", "empty", "len", "substr",
+        "str", "val", "upper", "lower", "say", "get", "read", "clear", "alert",
+    ]);
     s
 }

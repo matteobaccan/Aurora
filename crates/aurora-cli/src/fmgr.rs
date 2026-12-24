@@ -9,7 +9,7 @@
 //! batch su file/directory (copia, rinomina/sposta, elimina, crea cartella).
 
 use aurora_buffer::Buffer;
-use aurora_core::{AuroraError, Result};
+use aurora_core::{AuroraError, EditorConfig, Result};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
@@ -61,6 +61,70 @@ pub struct FmgrEntry {
     pub marked: bool,
 }
 
+/// File Manager formatting options derived from `EditorConfig` (`CFGFMGR.AML` / `FEATURES.DOC`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FmgrFormatOptions {
+    /// `'o'` = Original, `'l'` = lowercase, `'u'` = UPPERCASE, `'c'` = Capitalize.
+    pub name_case: char,
+    /// `true` = variable-width modern format (`DATE TIME ATTR SIZE NAME`),
+    /// `false` = fixed-width classic format (`NAME  SIZE DATE TIME ATTR`).
+    pub var_format: bool,
+    pub show_size: bool,
+    pub show_date: bool,
+    pub show_time: bool,
+    pub show_attr: bool,
+}
+
+impl Default for FmgrFormatOptions {
+    fn default() -> Self {
+        Self {
+            name_case: 'o',
+            var_format: true,
+            show_size: true,
+            show_date: true,
+            show_time: true,
+            show_attr: true,
+        }
+    }
+}
+
+impl FmgrFormatOptions {
+    pub fn from_config(cfg: &EditorConfig) -> Self {
+        let opt_low = cfg.fmgr_opt.to_ascii_lowercase();
+        Self {
+            name_case: cfg.fmgr_name_case,
+            var_format: opt_low.contains('v'),
+            show_size: true,
+            show_date: true,
+            show_time: true,
+            show_attr: true,
+        }
+    }
+}
+
+/// Applies Aurora/32 `FmgrNameCase` (`'o'`/`'l'`/`'u'`/`'c'`) to a displayed filename.
+pub fn format_entry_name(name: &str, name_case: char) -> String {
+    if name == ".." {
+        return "..".to_string();
+    }
+    match name_case.to_ascii_lowercase() {
+        'l' => name.to_lowercase(),
+        'u' => name.to_uppercase(),
+        'c' => {
+            let mut chars = name.chars();
+            match chars.next() {
+                Some(first) => {
+                    let mut out = first.to_uppercase().to_string();
+                    out.push_str(&chars.as_str().to_lowercase());
+                    out
+                }
+                None => String::new(),
+            }
+        }
+        _ => name.to_string(),
+    }
+}
+
 /// Stato di una finestra File Manager.
 #[derive(Debug, Clone)]
 pub struct FileManagerState {
@@ -69,6 +133,7 @@ pub struct FileManagerState {
     pub sort: FmgrSort,
     pub filter: Option<String>,
     pub git: Option<crate::git::GitDirStatus>,
+    pub fmt_opts: FmgrFormatOptions,
 }
 
 impl FileManagerState {
@@ -80,6 +145,7 @@ impl FileManagerState {
             sort,
             filter: None,
             git: None,
+            fmt_opts: FmgrFormatOptions::default(),
         };
         st.refresh()?;
         Ok(st)
@@ -484,9 +550,14 @@ impl FileManagerState {
         Ok(full)
     }
 
-    /// Popola il buffer associato alla finestra File Manager con le righe formattate 1-a-1 come `browse.png`:
-    /// `DD-MM-YY HH:MM:SS ATTR       SIZE name\`
+    /// Popola il buffer associato alla finestra File Manager usando `self.fmt_opts`
+    /// (`DD-MM-YY HH:MM:SS ATTR       SIZE name\` in modalità Variable, oppure `NAME  SIZE DATE TIME ATTR` in modalità Fixed).
     pub fn populate_buffer(&self, buf: &mut Buffer) {
+        self.populate_buffer_with_opts(buf, &self.fmt_opts);
+    }
+
+    /// Popola il buffer del File Manager applicando opzioni di formattazione esplicite (`FmgrFormatOptions`).
+    pub fn populate_buffer_with_opts(&self, buf: &mut Buffer, opts: &FmgrFormatOptions) {
         buf.name = self.dir.to_string_lossy().to_string();
         buf.readonly = true;
         buf.lines.clear();
@@ -517,17 +588,53 @@ impl FileManagerState {
                 None
             };
             let g_sfx = git_badge.as_deref().unwrap_or("");
-            let line_text = if e.is_dir {
-                format!(
-                    "{date_str} {time_str} {attr_str} {:>10} {mark_prefix}{}\\{g_sfx}",
-                    "", e.name
-                )
+            let disp_name = format_entry_name(&e.name, opts.name_case);
+            let name_col = if e.is_dir {
+                format!("{mark_prefix}{disp_name}\\")
             } else {
-                format!(
-                    "{date_str} {time_str} {attr_str} {:>10} {mark_prefix}{}{g_sfx}",
-                    format_size(e.size),
-                    e.name
-                )
+                format!("{mark_prefix}{disp_name}")
+            };
+            let size_col = if e.is_dir {
+                String::new()
+            } else {
+                format_size(e.size)
+            };
+
+            let line_text = if opts.var_format {
+                let mut parts: Vec<String> = Vec::with_capacity(5);
+                if opts.show_date {
+                    parts.push(date_str);
+                }
+                if opts.show_time {
+                    parts.push(time_str);
+                }
+                if opts.show_attr {
+                    parts.push(attr_str);
+                }
+                if opts.show_size {
+                    parts.push(format!("{size_col:>10}"));
+                }
+                parts.push(format!("{name_col}{g_sfx}"));
+                parts.join(" ")
+            } else {
+                // Classic Fixed-width Aurora/32 FMGR layout: filename column first, then size/date/time/attr
+                let mut parts: Vec<String> = vec![format!("{name_col:<22}")];
+                if opts.show_size {
+                    parts.push(format!("{size_col:>10}"));
+                }
+                if opts.show_date {
+                    parts.push(date_str);
+                }
+                if opts.show_time {
+                    parts.push(time_str);
+                }
+                if opts.show_attr {
+                    parts.push(attr_str);
+                }
+                if !g_sfx.is_empty() {
+                    parts.push(g_sfx.trim().to_string());
+                }
+                parts.join(" ")
             };
             let mut line = aurora_buffer::Line::new(line_text);
             line.flags.marked = e.marked;
