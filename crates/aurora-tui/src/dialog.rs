@@ -690,6 +690,7 @@ pub enum FormKind {
     FmgrAttrs,
     FmgrOptions,
     MarginsTabs,
+    AmlCustom,
 }
 
 /// Interactive Aurora/32 form dialog with text inputs, checkboxes, and shadowed Ok/Cancel buttons.

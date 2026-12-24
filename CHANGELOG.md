@@ -4,6 +4,17 @@ All notable changes to **Aurora-RS** ([https://github.com/matteobaccan/Aurora](h
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.0] - 2026-12-24
+
+### Added (Milestone M14 — Complete Macro Suite, AML Dialog Builder & Keyboard Styles)
+- **All 63 Classic `MACRO\MACLIST.DAT` Macros Implemented Natively Standalone (`aurora-cli/src/macros.rs`)**:
+  - **Text & Block Processing (18 macros)**: `Capital`, `Compress` (fold non-matching lines), `Countchr`, `Countwrd`, `Countlin` (recursive line count report), `Delblank`, `Deldup`, `Drawbox` (CP437 box around column/line mark), `Fillnum` (numeric sequences), `Hilitewd`, `Longdate`, `Longline`, `Paragrph`, `Ruler`, `Sieve` (8191 Sieve of Eratosthenes benchmark), `Sortstr`, `Sumblock` (count/sum/avg/min/max), `Tabs` & `Tabs e` (detab/entab), and `Trimline`.
+  - **Multi-File & Automation Macros (14 macros)**: `Globrepl` (recursive multi-file search-and-replace with report), `Where` (recursive wildcard file finder popup), `Sweep` (run OS command across subdirectories), `Findo`, `Scan`/`Scan2`, `Saveall`, `Fattr`, `Fcopy`, `Filestat`, `Bookauto` (`bookmarks.dat` auto-save/load), `Tabauto`, `Booklist`, `Clipview`, `Tree`, `Compare`, `Desksave`/`Deskopen`, `Projsave`/`Projopen`.
+  - **Interactive VGA Visual Tools & Toggles (24 macros)**: `Calcpad` (full expression calculator `+ - * / % ^ () 0xHex 0bBin` with live DEC/HEX/BIN and `F2` insert), `Calendar` (1-month) & `Calen4` (4-month) interactive Gregorian calendars, `Clock` (5-row ASCII-art digital clock), `Clrchart` (interactive 256-color 16×16 VGA attribute chart with `color fg on bg` insert), `Stopwtch` (live stopwatch with laps), `Alarm` (up to 4 alarms), `Keycodes` (live AML keycode inspector), `Keydef` (complete active keymap reference), `Logevent` (live event logger), `Vcursor` (vertical cursor column guide), `Winclock` (live `HH:MM` titlebar clock), `Status` (custom status badge), `Template` (code-block expansion on `Tab`), `Scrsaver` (animated VGA starfield), `ZapEm` (classic Aurora arcade shoot'em-up), and `Install`/`Installs`.
+- **Interactive AML Dialog Builder Bridge (`LIB.X` → `aurora-tui`)**: `dialog`, `field`, `groupbox`, `button`, `listbox`, `showdialog`, and `getdialog` in [lib.aml](crates/aurora-lib/aml/lib.aml) now drive real interactive `FormDialog` (`FormKind::AmlCustom`) dialogs in `aurora-tui` (verified with `Dlgdemo`).
+- **5 Live Keyboard Emulation Styles (`STYLE/*.AML`)**: switchable live via `Macro List -> Style` between **Aurora** (default `KBD.AML`), **CUA** (modern `Ctrl+S/O/Z/A/W`), **Brief**, **WordStar**, and **QEdit**.
+- **Release Pipeline Hardening**: single `macos-15` runner builds both `macos-arm64` and `macos-x64` targets and creates tags only after all 4 platform builds succeed.
+
 ## [0.4.0] - 2026-12-24
 
 ### Fixed (P0 Data-Integrity & Parity Fixes — Milestone M10)

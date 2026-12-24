@@ -16,6 +16,7 @@ mod fmgr;
 mod git;
 mod help;
 mod linedraw;
+mod macros;
 mod menu_router;
 
 use app::{AuroraApp, TuiHost};
@@ -1322,5 +1323,160 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn m14_all_macros_tools_aml_dialog_and_key_styles() {
+        let tmp = std::env::temp_dir().join("aurora_rs_m14_test");
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(tmp.join("sub")).unwrap();
+
+        let f1 = tmp.join("text.txt");
+        let f2 = tmp.join("sub").join("nested.txt");
+        std::fs::write(&f1, "hello world   \n\nhello world   \nfoo 10 bar 20\n\nsecond paragraph\n").unwrap();
+        std::fs::write(&f2, "foo alpha\nfoo beta\n").unwrap();
+
+        // Boot purely standalone (no D:\a\MACRO needed!)
+        let mut app = AuroraApp::boot(&tmp, &tmp, std::slice::from_ref(&f1), 96, 28).unwrap();
+        app.host.use_os_clipboard = false;
+
+        // 1. Text & block processing macros
+        app.run_named_macro_entry("Trimline");
+        assert_eq!(app.vm.buffers.current().unwrap().get_text(1, 1, None), "hello world");
+
+        app.run_named_macro_entry("Deldup");
+        app.run_named_macro_entry("Delblank");
+        assert_eq!(app.vm.buffers.current().unwrap().line_count(), 3);
+
+        app.run_named_macro_entry("Capital");
+        assert_eq!(app.vm.buffers.current().unwrap().get_text(1, 1, None), "Hello World");
+
+        app.run_named_macro_entry("Countchr");
+        assert!(app.status_hint.contains("Chars:"));
+        app.run_named_macro_entry("Countwrd");
+        assert!(app.status_hint.contains("Words:"));
+        app.run_named_macro_entry("Sumblock");
+        assert!(app.status_hint.contains("30.0000"), "Sumblock should sum 10+20=30: {}", app.status_hint);
+
+        app.run_named_macro_entry("Longline");
+        app.run_named_macro_entry("Paragrph");
+        app.run_named_macro_entry("Ruler");
+        assert!(app.vm.buffers.current().unwrap().lines.iter().any(|l| l.text.contains("----+----1")));
+        app.handle_event(key("<ctrl u>")); // undo ruler
+
+        app.run_named_macro_entry("Sieve");
+        assert!(app.status_hint.contains("1899 primes"));
+
+        // Tabs & Tabs e
+        app.handle_event(key("<ctrl pgup>"));
+        app.handle_event(key("<home>"));
+        app.handle_event(key("<tab>"));
+        app.run_named_macro_entry("Tabs e");
+        assert!(app.vm.buffers.current().unwrap().get_text(1, 1, None).starts_with('\t'));
+        app.run_named_macro_entry("Tabs");
+        assert!(!app.vm.buffers.current().unwrap().get_text(1, 1, None).starts_with('\t'));
+
+        // Drawbox around a column mark
+        app.handle_event(key("<ctrl pgup>"));
+        app.handle_event(key("<alt b>"));
+        app.handle_event(key("<down>"));
+        app.handle_event(key("<down>"));
+        for _ in 0..8 {
+            app.handle_event(key("<right>"));
+        }
+        app.handle_event(key("<alt b>"));
+        app.run_named_macro_entry("Drawbox");
+        assert!(app.vm.buffers.current().unwrap().get_text(1, 1, None).contains('┌'));
+        app.handle_event(key("<alt u>"));
+        app.handle_event(key("<ctrl u>"));
+
+        // Fillnum & Compress & Sortstr
+        app.handle_event(key("<ctrl pgup>"));
+        app.run_named_macro_entry("Fillnum");
+        app.handle_event(key("<enter>"));
+        assert!(app.vm.buffers.current().unwrap().get_text(1, 1, None).contains('1'));
+        app.run_named_macro_entry("Longdate");
+        assert!(app.status_hint.contains(','));
+
+        // 2. Multi-file macros (`Countlin`, `Where`, `Globrepl`, `Filestat`, `Saveall`)
+        app.run_named_macro_entry("Countlin");
+        assert!(app.status_hint.contains("Counted"));
+        app.handle_event(key("<alt q>")); // close [Count Lines] scratch
+
+        app.run_named_macro_entry("Where");
+        for _ in 0..3 {
+            app.handle_event(key("<backspace>"));
+        }
+        for c in "*.txt".chars() {
+            app.handle_event(ch_key(c));
+        }
+        app.handle_event(key("<enter>"));
+        assert!(app.popup.is_some());
+        app.handle_event(key("<esc>"));
+
+        app.run_named_macro_entry("Globrepl");
+        for c in "alpha => omega".chars() {
+            app.handle_event(ch_key(c));
+        }
+        app.handle_event(key("<enter>"));
+        assert!(std::fs::read_to_string(&f2).unwrap().contains("omega"));
+        app.handle_event(key("<alt q>")); // close [Global Replace]
+
+        // 3. Interactive Visual VGA Tools (`Calcpad`, `Calendar`, `Calen4`, `Clock`, `Clrchart`, `Stopwtch`, `Keycodes`, `Scrsaver`, `ZapEm`)
+        app.run_named_macro_entry("Calcpad");
+        for c in "(0x10 + 4) * 3".chars() {
+            app.handle_event(ch_key(c));
+        }
+        app.handle_event(key("<enter>"));
+        app.render();
+        let snap_calc = app.host.screen.snapshot_text();
+        assert!(snap_calc.iter().any(|l| l.contains("DEC: 60") && l.contains("0x3C")));
+        app.handle_event(key("<f2>")); // inserts "60" into active buffer!
+        assert!(app.active_tool.is_none());
+
+        for tool_name in ["Calendar", "Calen4", "Clock", "Clrchart", "Stopwtch", "Scrsaver", "ZapEm"] {
+            app.run_named_macro_entry(tool_name);
+            assert!(app.active_tool.is_some(), "Tool {tool_name} must open!");
+            app.render();
+            if tool_name == "ZapEm" {
+                app.handle_event(ch_key(' ')); // fire laser
+            }
+            app.handle_event(key("<esc>"));
+            assert!(app.active_tool.is_none());
+        }
+
+        // Vcursor, Winclock, Status, Template, Logevent, Keydef
+        app.run_named_macro_entry("Vcursor");
+        app.run_named_macro_entry("Winclock");
+        app.run_named_macro_entry("Status");
+        app.render();
+        let top = app.host.wm.top_window().unwrap();
+        assert!(app.host.wm.get(top).unwrap().vcursor_highlight);
+        assert!(app.host.wm.get(top).unwrap().win_clock.is_some());
+
+        app.run_named_macro_entry("Template");
+        assert!(app.template_enabled);
+        app.run_named_macro_entry("Keydef");
+        app.handle_event(key("<alt q>"));
+
+        // 4. AML Dialog Builder bridge (`Dlgdemo` -> real `FormDialog`!)
+        app.run_named_macro_entry("Dlgdemo");
+        assert!(app.form_dialog.is_some());
+        assert_eq!(app.form_dialog.as_ref().unwrap().kind, aurora_tui::FormKind::AmlCustom);
+        app.render();
+        let snap_dlg = app.host.screen.snapshot_text();
+        assert!(snap_dlg.iter().any(|l| l.contains("AML Dialog Box Demo")));
+        app.handle_event(key("<enter>")); // Field 0 -> Field 1
+        app.handle_event(key("<enter>")); // Submit!
+        assert!(app.form_dialog.is_none());
+        assert_eq!(app.host.last_dialog_values.len(), 2);
+
+        // 5. Keyboard Styles (`Style`: switch to CUA -> Ctrl+A selects all, Ctrl+S saves!)
+        app.key_style = crate::macros::EditorKeyStyle::Cua;
+        app.handle_event(key("<ctrl a>"));
+        assert!(app.vm.buffers.current_mark_id().is_some(), "CUA Ctrl+A must select all lines!");
+        app.handle_event(key("<alt u>"));
+
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }

@@ -780,6 +780,7 @@ pub fn load_macro_catalog(bootpath: &Path) -> Vec<(String, String)> {
         ("Stopwtch", "Stopwatch timer"),
         ("Style", "Change the editor keyboard/menu style"),
         ("Sumblock", "Add up numbers in a marked block"),
+        ("Sweep", "Run an OS command across subdirectories"),
         ("Synch", "Synchronized scrolling toggle"),
         ("Tabauto", "Expand tabs automatically when opening files"),
         ("Tabs", "Detab a file or block"),

@@ -22,6 +22,7 @@
 | 09 | [09-EDITOR-SETTINGS-FOLD-HEX-PRINT-SPEC.md](./09-EDITOR-SETTINGS-FOLD-HEX-PRINT-SPEC.md) | Spec for P0 fixes, per-window settings, Word Wrap/Tabs/Backup, 2-key chords, Folding, Bookmarks, Multi-Clipboard, Split Hex & Print (**M10–M11**) |
 | 10 | [10-FMGR-PROMPT-WINDOWS-SESSION-SPEC.md](./10-FMGR-PROMPT-WINDOWS-SESSION-SPEC.md) | Spec for full Prompt editor, complete File Manager, Pan/Minimize/HScroll/Ruler/Synch, Session (`Default.prj`), Macro List CRUD & CLI (**M12**) |
 | 11 | [11-AML-VM-LIBX-EVENTS-PARITY-SPEC.md](./11-AML-VM-LIBX-EVENTS-PARITY-SPEC.md) | Spec for AML parser/VM fixes, 33 missing built-ins, 21 semantic fixes, interactive AML Dialog bridge (`LIB.X`), and full Event Loop (**M13**) |
+| 12 | [12-MACROS-DIALOGS-STYLES-SPEC.md](./12-MACROS-DIALOGS-STYLES-SPEC.md) | Spec for all 62+ standalone built-in macros, interactive visual tools (`Calcpad`/`Calendar`/`Clock`/`Clrchart`/`Stopwtch`/`ZapEm`), AML Dialog Builder bridge & 5 Keyboard Styles (**M14 / v0.5.0**) |
 
 ---
 
@@ -116,3 +117,8 @@ Each milestone produces **compilable, tested, and independently verifiable** sof
 - Parser/VM fixes (34 zero-arg built-ins, `this`/`obj[expr]`, arrays by-ref, `ref` writeback for built-ins, `public`/`private`, `#if` inside `case`, `databuf` append).
 - Implement all 33 missing official built-ins and fix all 21 semantically mismatched built-ins.
 - Wire interactive AML dialog builder (`dialog`/`field`/`button`/`groupbox`/`listbox`/`showdialog`/`getdialog`/`msgbox`/`askbox`/`popup`) into TUI + full event dispatch (8 `<...>` events, 16 `on*` hooks, 13 mouse events, timers/queue, `hiliteword`, `KBD.AML` & `STYLE/*.AML` emulation profiles), enabling all 62 classic `MACRO/*.AML` and `CFG/*.AML` to run natively.
+
+### Milestone M14 — Complete Built-in Macro Suite (62+), Visual Tools, AML Dialog Builder & Keyboard Styles *(completed in v0.5.0, spec [12](./12-MACROS-DIALOGS-STYLES-SPEC.md))*
+- Implement all 62 `MACLIST.DAT` entries + `Sweep` natively in standalone Rust (`crates/aurora-cli/src/macros.rs`), covering text/block processing, multi-file tools (`Globrepl`, `Where`, `Countlin`, `Sweep`), and full interactive VGA widgets (`Calcpad`, `Calendar`, `Calen4`, `Clock`, `Clrchart`, `Stopwtch`, `Alarm`, `Keycodes`, `Scrsaver`, `ZapEm`, `Vcursor`, `Winclock`, `Template`, `Dlgdemo`).
+- Bridge `LIB.X` AML Dialog Builder (`dialog`/`field`/`button`/`groupbox`/`listbox`/`showdialog`/`getdialog`) to live `FormDialog` in `aurora-tui`.
+- Add 5 live Keyboard Emulation Styles (`Aurora`, `CUA`, `Brief`, `WordStar`, `QEdit`) switchable via `Style`.

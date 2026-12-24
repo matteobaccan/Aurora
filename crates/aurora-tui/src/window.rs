@@ -137,6 +137,10 @@ pub struct Window {
     pub flag_status_event: bool,
     pub resizable: bool,
     pub title_controls: String,
+    /// Vertical cursor column highlight (`MACRO/VCURSOR.AML`)
+    pub vcursor_highlight: bool,
+    /// Optional live `HH:MM` clock shown in Edit Row 0 (`MACRO/WINCLOCK.AML`)
+    pub win_clock: Option<String>,
     pub event_obj: String,
     pub cursor_id: Option<CursId>,
     pub buf_id: Option<BufId>,
@@ -202,6 +206,8 @@ impl Window {
             flag_status_event: false,
             resizable: true,
             title_controls: String::new(),
+            vcursor_highlight: false,
+            win_clock: None,
             event_obj: String::from(match kind {
                 WindowKind::Edit => "edit",
                 WindowKind::FileManager => "fmgr",
@@ -1098,8 +1104,13 @@ fn render_window<'a>(
                 };
                 let ins_ch = if insert_mode { 'I' } else { 'O' };
                 let mod_ch = if buf.changed { '*' } else { ' ' };
+                let clk = win
+                    .win_clock
+                    .as_deref()
+                    .map(|c| format!("{c}  "))
+                    .unwrap_or_default();
                 let right_status = format!(
-                    "{mod_ch} {}   {ins_ch}   {char_tag}  C {:<4} L {:<5} of {:<5} ",
+                    "{clk}{mod_ch} {}   {ins_ch}   {char_tag}  C {:<4} L {:<5} of {:<5} ",
                     win.mode_flags, cursor_pos.col, cursor_pos.row, total_lines
                 );
                 let rw = right_status.chars().count() as i32;
@@ -1369,6 +1380,8 @@ fn render_buffer_client(
             let col_1 = win.view_left + dx;
             let cell_attr = if active_mark.is_some_and(|m| m.contains(row_1, col_1)) {
                 mark_cell_attr
+            } else if win.vcursor_highlight && !is_curs_row && col_1 == cursor_pos.col {
+                ColorAttr::from_fg_bg(base_attr.fg(), 3) // subtle cyan vertical guide
             } else {
                 base_attr
             };

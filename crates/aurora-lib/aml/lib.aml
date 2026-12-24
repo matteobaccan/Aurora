@@ -292,19 +292,24 @@ function about
     msgbox ("Aurora-RS " + getversion + " (Aurora/32 v3.3 compatible)") "About Aurora-RS"
 end
 
-// --- Custom Dialog Builder Framework (10 functions) ---
+// --- Custom Dialog Builder Framework (10 functions, bridged to aurora-tui FormDialog) ---
 function dialog (title width height color)
-    set "_dlg_title" (if? title title "") "prf"
+    t = if? title title "Dialog"
+    set "_dlg_title" t "prf"
     set "_dlg_w" (if? width width 50) "prf"
     set "_dlg_h" (if? height height 12) "prf"
     set "_dlg_fields" (array 0) "prf"
+    __dlg_new t
     ondialog
     return 1
 end
 
 function field (prompt x y width defval histname)
-    fkey = "_dlg_field_" + (if? prompt prompt "f")
-    set fkey (if? defval defval "") "prf"
+    lbl = if? prompt prompt "Field:"
+    val = if? defval defval ""
+    fkey = "_dlg_field_" + lbl
+    set fkey val "prf"
+    __dlg_field lbl val
     return fkey
 end
 
@@ -314,8 +319,10 @@ function button (label x y width)
 end
 
 function groupbox (title x y width items)
-    gkey = "_dlg_group_" + (if? title title "g")
+    lbl = if? title title "Option"
+    gkey = "_dlg_group_" + lbl
     set gkey (if? items "") "prf"
+    __dlg_check lbl 0
     return gkey
 end
 
@@ -340,12 +347,14 @@ function whenselect (fn)
 end
 
 function showdialog
+    __dlg_show
     return 1
 end
 
 function getdialog (v1 v2 v3 v4 v5)
+    __dlg_show
     onclosedlg
-    return "Ok"
+    return __dlg_get 0
 end
 
 // --- Key Macros (5 functions) ---
