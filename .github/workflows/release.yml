@@ -4,16 +4,15 @@
 
 name: Release
 
-# Builds the cross-platform binaries and publishes a GitHub release.
+# Builds all 4 cross-platform binaries and publishes a GitHub Release with SHA256SUMS.
 #
-# Three ways it runs:
-#   1. Automatically on push to main whenever `version` in Cargo.toml is bumped
-#      to a version whose tag vX.Y.Z does not exist yet (tag is created and
-#      published automatically; if the tag already exists, build/publish are skipped).
-#   2. Manually (Actions > Release > Run workflow) on main, leaving "tag" empty
-#      (or specifying an existing tag to rebuild and republish it).
-#   3. Pushing a version tag yourself, e.g.:
-#        git tag -a v0.2.0 -m "Release v0.2.0" && git push origin v0.2.0
+# Key design choices:
+#   - Both macOS targets (arm64 + x64) are built on a SINGLE macos-15 runner to avoid
+#     GitHub Actions macOS runner queue starvation / cancellation.
+#   - The git tag vX.Y.Z is created/pushed ONLY in `publish` AFTER all 4 platform builds
+#     succeed, so an orphan tag without release assets can never be left behind.
+#   - Automatically runs on push to `main` whenever `Cargo.toml` version has no GitHub
+#     Release yet, on manual `workflow_dispatch`, or on `git push origin vX.Y.Z`.
 on:
   push:
     branches: [main]
@@ -21,7 +20,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Tag to publish, e.g. v0.2.0 (empty = v + version in Cargo.toml, created if missing)"
+        description: "Tag to publish, e.g. v0.4.0 (empty = v + version in Cargo.toml)"
         required: false
         default: ""
 
@@ -36,13 +35,16 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       tag: ${{ steps.tag.outputs.tag }}
+      ref: ${{ steps.tag.outputs.ref }}
       should_release: ${{ steps.tag.outputs.should_release }}
+      create_tag: ${{ steps.tag.outputs.create_tag }}
     steps:
       - uses: actions/checkout@v7
 
-      - name: Resolve, verify and create the tag
+      - name: Resolve version and check existing release
         id: tag
         env:
+          GH_TOKEN: ${{ github.token }}
           INPUT_TAG: ${{ github.event.inputs.tag }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
@@ -65,21 +67,38 @@ jobs:
 
           if git ls-remote --exit-code --tags origin "refs/tags/$TAG" > /dev/null; then
             tag_exists=true
-            # On automatic push to main, skip if this Cargo.toml version is already released.
-            if [ "$GITHUB_EVENT_NAME" = "push" ] && [ "$GITHUB_REF_TYPE" = "branch" ]; then
-              echo "Tag $TAG already exists; skipping automatic release (bump Cargo.toml version or run workflow_dispatch to republish)."
-              echo "tag=$TAG" >> "$GITHUB_OUTPUT"
-              echo "should_release=false" >> "$GITHUB_OUTPUT"
-              exit 0
-            fi
-            git fetch --depth 1 origin "refs/tags/$TAG"
-            git checkout -q FETCH_HEAD
           else
             tag_exists=false
+          fi
+
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            release_exists=true
+          else
+            release_exists=false
+          fi
+
+          # On automatic push to main, skip ONLY if the GitHub Release already exists!
+          if [ "$GITHUB_EVENT_NAME" = "push" ] && [ "$GITHUB_REF_TYPE" = "branch" ] && [ "$release_exists" = "true" ]; then
+            echo "Release $TAG already published; skipping automatic release."
+            echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+            echo "ref=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+            echo "should_release=false" >> "$GITHUB_OUTPUT"
+            echo "create_tag=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if [ "$tag_exists" = "true" ]; then
+            git fetch --depth 1 origin "refs/tags/$TAG"
+            TARGET_REF=$(git rev-parse FETCH_HEAD)
+            git checkout -q FETCH_HEAD
+            create_tag=false
+          else
             if [ "$GITHUB_REF_NAME" != "$DEFAULT_BRANCH" ]; then
               echo "::error::Tag $TAG does not exist yet: run the workflow on $DEFAULT_BRANCH to create it"
               exit 1
             fi
+            TARGET_REF="$GITHUB_SHA"
+            create_tag=true
           fi
 
           version=$(cargo_version)
@@ -88,18 +107,11 @@ jobs:
             exit 1
           fi
 
-          if [ "$tag_exists" = "false" ]; then
-            git config user.name "github-actions[bot]"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git tag -a "$TAG" -m "Release $TAG"
-            git push origin "$TAG"
-            echo "Created tag $TAG at $(git rev-parse --short HEAD)"
-          else
-            echo "Using existing tag $TAG"
-          fi
-
+          echo "Prepared release $TAG at commit $TARGET_REF (create_tag=$create_tag)"
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "ref=$TARGET_REF" >> "$GITHUB_OUTPUT"
           echo "should_release=true" >> "$GITHUB_OUTPUT"
+          echo "create_tag=$create_tag" >> "$GITHUB_OUTPUT"
 
   build:
     needs: prepare
@@ -111,70 +123,86 @@ jobs:
       matrix:
         include:
           - os: windows-latest
-            target: x86_64-pc-windows-msvc
             name: windows-x64
-            exe: aurora.exe
+            target: x86_64-pc-windows-msvc
           - os: ubuntu-22.04
-            target: x86_64-unknown-linux-gnu
             name: linux-x64
-            exe: aurora
+            target: x86_64-unknown-linux-gnu
           - os: macos-15
+            name: macos-all
             target: aarch64-apple-darwin
-            name: macos-arm64
-            exe: aurora
-          - os: macos-15
-            target: x86_64-apple-darwin
-            name: macos-x64
-            exe: aurora
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ env.TAG }}
+          ref: ${{ needs.prepare.outputs.ref }}
 
-      - uses: dtolnay/rust-toolchain@stable
+      - name: Setup Rust toolchain (Windows/Linux)
+        if: runner.os != 'macOS'
+        uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
 
+      - name: Setup Rust toolchain (macOS arm64 + x64)
+        if: runner.os == 'macOS'
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+
       - uses: Swatinem/rust-cache@v2
         with:
-          key: ${{ matrix.target }}
+          key: ${{ matrix.name }}
 
       - name: Test
-        if: matrix.target != 'x86_64-apple-darwin'
         run: cargo test --workspace --target ${{ matrix.target }}
 
-      - name: Build release
-        run: cargo build --release -p aurora-cli --target ${{ matrix.target }}
-
-      - name: Package (Windows)
+      - name: Build & Package (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $dir = "aurora-rs-${{ matrix.name }}-$env:TAG"
+          cargo build --release -p aurora-cli --target ${{ matrix.target }}
+          New-Item -ItemType Directory -Force out | Out-Null
+          $dir = "aurora-rs-windows-x64-$env:TAG"
           New-Item -ItemType Directory -Force "$dir/docs" | Out-Null
-          Copy-Item target/${{ matrix.target }}/release/${{ matrix.exe }} $dir/
+          Copy-Item target/${{ matrix.target }}/release/aurora.exe $dir/
           Copy-Item README.md, LICENSE, CHANGELOG.md $dir/
           Copy-Item docs/USER-GUIDE.md $dir/docs/
-          Compress-Archive -Path "$dir/*" -DestinationPath "$dir.zip" -Force
-          "ARCHIVE=$dir.zip" | Out-File -FilePath $env:GITHUB_ENV -Append
+          Compress-Archive -Path "$dir/*" -DestinationPath "out/$dir.zip" -Force
 
-      - name: Package (Linux/macOS)
-        if: runner.os != 'Windows'
+      - name: Build & Package (Linux)
+        if: runner.os == 'Linux'
         run: |
-          dir="aurora-rs-${{ matrix.name }}-$TAG"
+          cargo build --release -p aurora-cli --target ${{ matrix.target }}
+          mkdir -p out
+          dir="aurora-rs-linux-x64-$TAG"
           mkdir -p "$dir/docs"
-          cp target/${{ matrix.target }}/release/${{ matrix.exe }} "$dir/"
-          chmod +x "$dir/${{ matrix.exe }}"
+          cp target/${{ matrix.target }}/release/aurora "$dir/"
+          chmod +x "$dir/aurora"
           cp README.md LICENSE CHANGELOG.md "$dir/"
           cp docs/USER-GUIDE.md "$dir/docs/"
-          tar -czf "$dir.tar.gz" "$dir"
-          echo "ARCHIVE=$dir.tar.gz" >> "$GITHUB_ENV"
+          tar -czf "out/$dir.tar.gz" "$dir"
+
+      - name: Build & Package (macOS arm64 + x64)
+        if: runner.os == 'macOS'
+        run: |
+          mkdir -p out
+          for pair in "aarch64-apple-darwin:macos-arm64" "x86_64-apple-darwin:macos-x64"; do
+            target="${pair%%:*}"
+            plat="${pair##*:}"
+            cargo build --release -p aurora-cli --target "$target"
+            dir="aurora-rs-${plat}-${TAG}"
+            mkdir -p "$dir/docs"
+            cp "target/${target}/release/aurora" "$dir/"
+            chmod +x "$dir/aurora"
+            cp README.md LICENSE CHANGELOG.md "$dir/"
+            cp docs/USER-GUIDE.md "$dir/docs/"
+            tar -czf "out/${dir}.tar.gz" "$dir"
+          done
 
       - uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.name }}
-          path: ${{ env.ARCHIVE }}
+          path: out/*
 
   publish:
     needs: [prepare, build]
@@ -183,6 +211,21 @@ jobs:
       TAG: ${{ needs.prepare.outputs.tag }}
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v7
+        if: needs.prepare.outputs.create_tag == 'true'
+        with:
+          ref: ${{ needs.prepare.outputs.ref }}
+
+      - name: Create and push tag after all builds succeeded
+        if: needs.prepare.outputs.create_tag == 'true'
+        run: |
+          if ! git ls-remote --exit-code --tags origin "refs/tags/$TAG" > /dev/null; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git tag -a "$TAG" -m "Release $TAG"
+            git push origin "$TAG"
+          fi
+
       - uses: actions/download-artifact@v8
         with:
           path: dist
