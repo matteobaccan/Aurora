@@ -4,6 +4,20 @@ All notable changes to **Aurora-RS** ([https://github.com/matteobaccan/Aurora](h
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.0] - 2026-12-24
+
+### Added
+- **Built-in Standalone Syntax Highlighting (`aurora-syntax/src/builtins.rs`)**: out-of-the-box VGA syntax profiles for **15 language families** (Rust, C/C++, Java/Go/C#, Python, JavaScript/TypeScript, HTML/XML, CSS/SCSS, JSON, YAML, TOML/INI, SQL, Markdown, Shell/PowerShell/Batch, AML, Diff/Patch) used automatically whenever external `SYN/*.AML` files are absent.
+- **Live Color Palette Switcher (`Set -> Color Palette..`)**: embedded all **5 classic Aurora/32 palettes** (`BLUGREEN`, `FLUORESC`, `GREENCH`, `REDBLUE`, `WIMBLEDN`, exact 74 VGA bytes each) plus `Monochrome`, with live preview on `Up`/`Down` and `Esc` rollback.
+- **Full Interactive Form Dialogs (`aurora-tui/src/dialog.rs`)**: centered Aurora/32 dialogs with text inputs, toggleable checkboxes (`[x]`/`[ ]`), and shadowed `Ok`/`Cancel` buttons for **Find** (`Ctrl+F`), **Find & Replace** (`Ctrl+G`), and **Sort Block Options** (`Block -> Sort`).
+- **Line Drawing Mode (`Ctrl+D`, `Set -> Line Style`) & 256-Char ASCII/CP437 Chart (`Ctrl+F11` / `Alt+=`)**: neighbor-aware automatic single/double CP437 box-drawing intersections (`┌ ┐ └ ┘ ├ ┤ ┬ ┴ ┼ ╔ ╗ ╚ ╝ ╠ ╣ ╦ ╩ ╬`) plus interactive 16×16 CP437 character picker.
+- **Split Windows, Interactive Toolbar & Mouse MDI Controls**: `Window -> Split Horz` / `Split Vert` (including synchronized second view on the same buffer), clickable Toolbar (`Ctrl+F8` / `Window -> Tool Bar`), clickable vertical/horizontal scrollbars, and mouse title-bar drag & bottom-right corner resize on restored MDI windows.
+- **Integrated `F1` Help Browser (`aurora-cli/src/help.rs`)**: built-in multi-topic manual covering Quick Reference, `KBD.AML` shortcuts, Aurora RegExp, Binary/LineDraw/Diff/Git, and AML, plus automatic loading of `DOC/*.DOX` files when present.
+- **Synchronized Side-by-Side Diff (`aurora-buffer/src/diff.rs` + `--diff`)**: zero-dependency LCS diff engine with full-screen VGA side-by-side viewer (`n`/`p` next/prev hunk), available via `aurora --diff a b`, `File -> Compare Files..`, and File Manager `Command -> Compare Marked Files`.
+- **File Watcher & Auto-Reload**: periodic on-disk timestamp/size check for open buffers with a `Yes`/`No`/`Cancel` reload confirmation dialog when files change externally.
+- **Optional Lightweight Git Integration (`aurora-cli/src/git.rs`)**: displays `[git:<branch>]` and compact status badges (`[M]`, `[A]`, `[?]`, `[D]`) in File Manager when inside a Git repository, plus `File -> Git Diff` (with Diff syntax highlighting) and `File -> Git Blame`.
+- **Large-File Fast Path (100k+ lines / 10 MB+)**: zero-copy `Cow` UTF-8 loading, pre-sized line vector, automatic `large_file_mode` (`LG` indicator, syntax paused), and byte-level `fast_find_literal` search (110k-line search in milliseconds).
+
 ## [0.2.0] - 2026-12-24
 
 ### Added

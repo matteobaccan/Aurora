@@ -117,6 +117,7 @@ pub struct Window {
     pub has_vscroll: bool,
     pub has_hscroll: bool,
     pub has_menubar: bool,
+    pub has_toolbar: bool,
     pub border: BorderStyle,
     pub title: String,
     pub status_msg: String,
@@ -172,6 +173,7 @@ impl Window {
             has_vscroll: true,
             has_hscroll: false,
             has_menubar: false,
+            has_toolbar: false,
             border: BorderStyle::SINGLE,
             title: String::new(),
             status_msg: String::new(),
@@ -297,6 +299,7 @@ impl Window {
 
     pub fn client_rect(&self) -> Rect {
         let menu_offset = if self.has_menubar { 1 } else { 0 };
+        let tool_offset = if self.has_toolbar { 1 } else { 0 };
         let drive_offset = if self.kind == WindowKind::FileManager && !self.fmgr_drives.is_empty() {
             1
         } else {
@@ -305,25 +308,38 @@ impl Window {
         if self.maximized {
             Rect {
                 x1: self.rect.x1,
-                y1: self.rect.y1 + 1 + menu_offset + drive_offset,
+                y1: self.rect.y1 + 1 + menu_offset + tool_offset + drive_offset,
                 x2: self.rect.x2,
                 y2: self.rect.y2,
             }
         } else if self.has_border {
             Rect {
                 x1: self.rect.x1 + 1,
-                y1: self.rect.y1 + 1 + menu_offset + drive_offset,
+                y1: self.rect.y1 + 1 + menu_offset + tool_offset + drive_offset,
                 x2: self.rect.x2 - 1,
                 y2: self.rect.y2 - 1,
             }
         } else {
             Rect {
                 x1: self.rect.x1,
-                y1: self.rect.y1 + menu_offset + drive_offset,
+                y1: self.rect.y1 + menu_offset + tool_offset + drive_offset,
                 x2: self.rect.x2,
                 y2: self.rect.y2,
             }
         }
+    }
+
+    /// Row coordinate of the optional interactive toolbar (`Window -> Tool Bar` / `Ctrl+F8`).
+    pub fn toolbar_y(&self) -> Option<i32> {
+        if !self.has_toolbar {
+            return None;
+        }
+        let base = if self.maximized || self.has_border {
+            self.rect.y1 + 1
+        } else {
+            self.rect.y1
+        };
+        Some(base + if self.has_menubar { 1 } else { 0 })
     }
 
     pub fn resize_video_surface(&mut self) {
@@ -528,6 +544,10 @@ impl WindowManager {
             let x1 = (area.x1 + off).min((area.x2 - 15).max(area.x1));
             let y1 = (area.y1 + off / 2).min((area.y2 - 6).max(area.y1));
             if let Some(win) = self.windows.get_mut(&id) {
+                win.maximized = false;
+                win.has_border = true;
+                win.has_vscroll = true;
+                win.has_hscroll = true;
                 win.rect = Rect {
                     x1,
                     y1,
@@ -543,14 +563,67 @@ impl WindowManager {
     /// Massimizza o ripristina una finestra (`maximize` / `restore`).
     pub fn toggle_maximize(&mut self, id: WinId, area: Rect) {
         if let Some(win) = self.windows.get_mut(&id) {
-            if let Some(saved) = win.saved_rect.take() {
-                win.rect = saved;
+            if win.maximized {
+                let fallback = Rect {
+                    x1: area.x1 + 2,
+                    y1: area.y1 + 1,
+                    x2: (area.x2 - 2).max(area.x1 + 20),
+                    y2: (area.y2 - 1).max(area.y1 + 8),
+                };
+                win.maximized = false;
+                win.has_border = true;
+                win.has_shadow = true;
+                win.has_vscroll = true;
+                win.has_hscroll = true;
+                win.rect = win.saved_rect.take().unwrap_or(fallback);
             } else {
                 win.saved_rect = Some(win.rect);
+                win.maximized = true;
+                win.has_border = false;
+                win.has_shadow = false;
                 win.rect = area;
             }
             win.resize_video_surface();
         }
+    }
+
+    /// Interactive toolbar buttons `(label, action_id)` modeled after `MENU.AML` `menubar "" 2`.
+    pub fn toolbar_buttons() -> &'static [(&'static str, &'static str)] {
+        &[
+            ("New", "new"),
+            ("Open", "open"),
+            ("Save", "save"),
+            ("Find", "find"),
+            ("Repl", "replace"),
+            ("Undo", "undo"),
+            ("Redo", "redo"),
+            ("Copy", "copy"),
+            ("Paste", "paste"),
+            ("Split", "split_v"),
+            ("Diff", "diff"),
+            ("Palette", "palette"),
+            ("Help", "help"),
+        ]
+    }
+
+    /// Returns the toolbar action id clicked at screen coordinate `x`, if any.
+    pub fn toolbar_action_at(&self, win: &Window, x: i32) -> Option<&'static str> {
+        if !win.has_toolbar {
+            return None;
+        }
+        let mut cx = if win.maximized || !win.has_border {
+            win.rect.x1
+        } else {
+            win.rect.x1 + 1
+        };
+        for &(label, action) in Self::toolbar_buttons() {
+            let bw = label.len() as i32 + 2; // `[Label]`
+            if x >= cx && x < cx + bw {
+                return Some(action);
+            }
+            cx += bw + 1;
+        }
+        None
     }
 
     /// Restituisce l'indice della voce di menubar cliccata alla coordinata `x`.
@@ -657,6 +730,11 @@ impl WindowManager {
                 }
             };
             if let Some(win) = self.windows.get_mut(&id) {
+                win.maximized = false;
+                win.has_border = true;
+                win.has_shadow = false;
+                win.has_vscroll = true;
+                win.has_hscroll = true;
                 win.rect = rect;
                 win.resize_video_surface();
             }
@@ -736,9 +814,41 @@ impl WindowManager {
                 }
             }
 
+            // Optional interactive Toolbar (`Window -> Tool Bar` / `Ctrl+F8`, `MENU.AML` menubar 2)
+            if let Some(ty) = win.toolbar_y() {
+                let tx1 = if win.maximized || !win.has_border {
+                    win.rect.x1
+                } else {
+                    win.rect.x1 + 1
+                };
+                let tw = if win.maximized || !win.has_border {
+                    win.rect.width()
+                } else {
+                    win.rect.width() - 2
+                };
+                let tb_attr = ColorAttr::from_fg_bg(0, 7); // black on silver
+                let btn_attr = ColorAttr::from_fg_bg(15, 1); // white on deep blue
+                for ox in 0..tw {
+                    screen.set_cell(tx1 + ox, ty, ' ', tb_attr);
+                }
+                let mut cx = tx1;
+                for &(label, _) in Self::toolbar_buttons() {
+                    let text = format!("[{label}]");
+                    let bw = text.len() as i32;
+                    if cx + bw > tx1 + tw {
+                        break;
+                    }
+                    screen.write_str(cx, ty, &text, btn_attr);
+                    cx += bw + 1;
+                }
+            }
+
             // Classic Aurora File Manager Drive Bar (`<♦>  <C>  <E>  <M>  <T>  <U>`, browse.png!)
             if win.kind == WindowKind::FileManager && !win.fmgr_drives.is_empty() {
-                let dy = win.rect.y1 + 1 + if win.has_menubar { 1 } else { 0 };
+                let dy = win.rect.y1
+                    + 1
+                    + if win.has_menubar { 1 } else { 0 }
+                    + if win.has_toolbar { 1 } else { 0 };
                 let dx1 = if win.maximized || !win.has_border {
                     win.rect.x1
                 } else {

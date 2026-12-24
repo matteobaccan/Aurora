@@ -550,7 +550,7 @@
     <section class="hero">
       <div class="badge-pill">
         <span class="badge-dot"></span>
-        <span>Aurora-RS v0.2.0 — Zero Dependencies • Rust 2024</span>
+        <span>Aurora-RS v0.3.0 — Zero Dependencies • Rust 2024</span>
       </div>
 
       <h1>The Aurora Editor/32<br>Rewritten in Rust</h1>
@@ -616,7 +616,7 @@ Copyright (C) 2007 Free Software Foundation, Inc.
     <section id="features">
       <div class="section-title">
         <h2>Engineered for Speed, Portability &amp; Classic Fidelity</h2>
-        <p>8 modular Rust 2024 crates with 0 external dependencies and 40 automated unit &amp; end-to-end tests.</p>
+        <p>8 modular Rust 2024 crates with 0 external dependencies and 43 automated unit &amp; end-to-end tests.</p>
       </div>
 
       <div class="features-grid">
@@ -666,6 +666,30 @@ Copyright (C) 2007 Free Software Foundation, Inc.
           </div>
           <h4>Zero External Dependencies</h4>
           <p>Built exclusively on Rust <code>std</code> with native Win32 Console &amp; Clipboard FFI on Windows and <code>stty</code> / <code>pbcopy</code> / <code>wl-copy</code> on macOS &amp; Linux — instant offline builds everywhere.</p>
+        </div>
+
+        <div class="feature-box">
+          <div class="feature-icon" style="color: #f472b6;">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="13.5" cy="6.5" r=".5"/><circle cx="17.5" cy="10.5" r=".5"/><circle cx="8.5" cy="7.5" r=".5"/><circle cx="6.5" cy="12.5" r=".5"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2z"/></svg>
+          </div>
+          <h4>Built-In Syntax &amp; 6 Classic Palettes</h4>
+          <p>Standalone syntax highlighting for 15 language families (Rust, C/C++, Python, JS/TS, HTML, JSON, YAML, TOML, SQL, Shell, AML, Diff) plus live preview switching across all 5 classic Aurora/32 palettes &amp; Monochrome.</p>
+        </div>
+
+        <div class="feature-box">
+          <div class="feature-icon" style="color: #4ade80;">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="12" y1="3" x2="12" y2="21"/></svg>
+          </div>
+          <h4>Split View, Side-by-Side Diff &amp; Line Draw</h4>
+          <p>Synchronized <code>--diff</code> side-by-side comparison, horizontal/vertical window splitting, interactive toolbar &amp; mouse drag/resize, neighbor-aware CP437 box drawing (<code>Ctrl+D</code>), 256-char ASCII chart, and <code>F1</code> Help.</p>
+        </div>
+
+        <div class="feature-box">
+          <div class="feature-icon" style="color: #fbbf24;">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+          </div>
+          <h4>File Watcher, Git &amp; Large-File Mode</h4>
+          <p>External file-change auto-reload dialogs, optional Git branch/status badges + <code>Git Diff</code> / <code>Git Blame</code> views, and zero-copy fast search across 100k+ line log files.</p>
         </div>
       </div>
     </section>
@@ -755,6 +779,16 @@ Copyright (C) 2007 Free Software Foundation, Inc.
               <td>Record / Play key macro sequence, or open scrollable <code>MACLIST.DAT</code> dialog</td>
             </tr>
             <tr>
+              <td><strong>Line Draw &amp; ASCII/CP437 Chart</strong></td>
+              <td><kbd>Ctrl+D</kbd> / <kbd>Ctrl+F11</kbd></td>
+              <td>Auto-joining CP437 box drawing with arrows, plus 16×16 CP437 character picker (<kbd>Alt+=</kbd>)</td>
+            </tr>
+            <tr>
+              <td><strong>Help, Toolbar &amp; Split View</strong></td>
+              <td><kbd>F1</kbd> / <kbd>Ctrl+F8</kbd> / <kbd>Alt+V</kbd></td>
+              <td>Integrated Help browser, clickable Toolbar toggle, and vertical/horizontal split views</td>
+            </tr>
+            <tr>
               <td><strong>Save / Close / Exit</strong></td>
               <td><kbd>F3</kbd> / <kbd>Alt+Q</kbd> / <kbd>Alt+X</kbd></td>
               <td>Displays <code>Yes</code> / <code>No</code> / <code>Cancel</code> confirmation dialog when buffers have unsaved edits</td>
@@ -783,22 +817,22 @@ Copyright (C) 2007 Free Software Foundation, Inc.
           <tbody>
             <tr>
               <td><strong>Windows 10/11 (x64)</strong></td>
-              <td><code>aurora-rs-windows-x64-v0.2.0.zip</code></td>
+              <td><code>aurora-rs-windows-x64-v0.3.0.zip</code></td>
               <td>Native Win32 Console &amp; Clipboard FFI, embedded icon &amp; <code>VERSIONINFO</code></td>
             </tr>
             <tr>
               <td><strong>Linux (x64)</strong></td>
-              <td><code>aurora-rs-linux-x64-v0.2.0.tar.gz</code></td>
+              <td><code>aurora-rs-linux-x64-v0.3.0.tar.gz</code></td>
               <td>Zero dependencies; native terminal raw mode &amp; <code>wl-copy</code>/<code>xclip</code>/<code>xsel</code></td>
             </tr>
             <tr>
               <td><strong>macOS Apple Silicon</strong></td>
-              <td><code>aurora-rs-macos-arm64-v0.2.0.tar.gz</code></td>
+              <td><code>aurora-rs-macos-arm64-v0.3.0.tar.gz</code></td>
               <td>Unsigned binary: run <code>xattr -d com.apple.quarantine ./aurora</code> on first launch</td>
             </tr>
             <tr>
               <td><strong>macOS Intel</strong></td>
-              <td><code>aurora-rs-macos-x64-v0.2.0.tar.gz</code></td>
+              <td><code>aurora-rs-macos-x64-v0.3.0.tar.gz</code></td>
               <td>Unsigned binary: run <code>xattr -d com.apple.quarantine ./aurora</code> on first launch</td>
             </tr>
           </tbody>

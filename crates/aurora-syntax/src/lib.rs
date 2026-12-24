@@ -12,6 +12,8 @@
 //! - Due commenti fino a fine riga (con colonna fissa opzionale, es. COBOL/Fortran)
 //! - Due coppie di commenti multi-linea con stato persistente fra le righe!
 
+pub mod builtins;
+
 use aurora_core::ColorAttr;
 use std::collections::HashMap;
 

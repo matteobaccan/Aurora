@@ -366,3 +366,20 @@ pub fn load_macro_catalog(bootpath: &Path) -> Vec<(String, String)> {
         .map(|&(k, v)| (k.to_string(), v.to_string()))
         .collect()
 }
+
+/// Lightweight on-disk timestamp + size fingerprint for external file-change detection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FileStamp {
+    pub modified: std::time::SystemTime,
+    pub len: u64,
+}
+
+/// Reads the current on-disk `FileStamp` of `path` (`None` if unreadable).
+pub fn file_stamp(path: &Path) -> Option<FileStamp> {
+    let meta = std::fs::metadata(path).ok()?;
+    let modified = meta.modified().ok()?;
+    Some(FileStamp {
+        modified,
+        len: meta.len(),
+    })
+}

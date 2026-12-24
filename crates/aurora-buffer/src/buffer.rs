@@ -9,8 +9,14 @@ use crate::mark::{Mark, MarkType};
 use crate::undo::{UndoOp, UndoStack};
 use aurora_core::{AuroraError, BufId, LineEnding, Position, Result, TextEncoding, decode_cp437};
 use aurora_regex::{Match, SearchOptions, search_str};
+use std::borrow::Cow;
 use std::fs;
 use std::path::Path;
+
+/// Threshold (bytes) above which Aurora automatically activates `large_file_mode`.
+pub const LARGE_FILE_BYTES: usize = 10 * 1024 * 1024;
+/// Threshold (line count) above which Aurora automatically activates `large_file_mode`.
+pub const LARGE_FILE_LINES: usize = 100_000;
 
 /// Modalità di cambio maiuscole/minuscole per `caseblock`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -60,6 +66,10 @@ pub struct Buffer {
     pub changed: bool,
     pub readonly: bool,
     pub hex_mode: bool,
+    /// True when the loaded file exceeds `LARGE_FILE_BYTES` or `LARGE_FILE_LINES`.
+    pub large_file_mode: bool,
+    /// Original byte size when loaded from disk/bytes.
+    pub source_byte_len: usize,
     pub undo: UndoStack,
 }
 
@@ -77,6 +87,8 @@ impl Buffer {
             changed: false,
             readonly: false,
             hex_mode: false,
+            large_file_mode: false,
+            source_byte_len: 0,
             undo: UndoStack::default(),
         }
     }
@@ -118,51 +130,63 @@ impl Buffer {
             (TextEncoding::Utf8, bytes)
         };
 
-        let (final_encoding, decoded) = match std::str::from_utf8(text_slice) {
-            Ok(s) => (encoding, s.to_string()),
-            Err(_) => {
-                let enc = if fallback_encoding == TextEncoding::Utf8 {
-                    TextEncoding::Cp437
-                } else {
-                    fallback_encoding
-                };
-                let s = match enc {
-                    TextEncoding::Iso8859_1 | TextEncoding::Windows1252 => {
-                        text_slice.iter().map(|&b| b as char).collect()
-                    }
-                    _ => decode_cp437(text_slice),
-                };
-                (enc, s)
-            }
-        };
+        let (final_encoding, decoded): (TextEncoding, Cow<'_, str>) =
+            match std::str::from_utf8(text_slice) {
+                Ok(s) => (encoding, Cow::Borrowed(s)),
+                Err(_) => {
+                    let enc = if fallback_encoding == TextEncoding::Utf8 {
+                        TextEncoding::Cp437
+                    } else {
+                        fallback_encoding
+                    };
+                    let s: String = match enc {
+                        TextEncoding::Iso8859_1 | TextEncoding::Windows1252 => {
+                            text_slice.iter().map(|&b| b as char).collect()
+                        }
+                        _ => decode_cp437(text_slice),
+                    };
+                    (enc, Cow::Owned(s))
+                }
+            };
 
-        // Rileva terminatore di riga prevalente.
-        let line_ending = if decoded.contains("\r\n") {
+        // Detect line ending on the first 64 KB sample (avoids full scans on 100 MB+ logs).
+        let sample_end = {
+            let mut n = decoded.len().min(65_536);
+            while n > 0 && !decoded.is_char_boundary(n) {
+                n -= 1;
+            }
+            n
+        };
+        let sample = &decoded[..sample_end];
+        let line_ending = if sample.contains("\r\n") {
             LineEnding::CrLf
-        } else if decoded.contains('\n') {
+        } else if sample.contains('\n') {
             LineEnding::Lf
-        } else if decoded.contains('\r') {
+        } else if sample.contains('\r') {
             LineEnding::Cr
         } else {
             LineEnding::Lf
         };
 
-        let mut lines = Vec::new();
-        let mut start = 0usize;
         let raw = decoded.as_bytes();
+        let est_lines = (raw.len() / 48).clamp(16, 2_000_000);
+        let mut lines = Vec::with_capacity(est_lines);
+        let mut start = 0usize;
         let mut i = 0usize;
         let mut ended_with_newline = false;
         while i < raw.len() {
-            if raw[i] == b'\r' {
-                lines.push(Line::new(&decoded[start..i]));
-                if i + 1 < raw.len() && raw[i + 1] == b'\n' {
-                    i += 2;
+            let b = raw[i];
+            if b == b'\n' {
+                let end = if i > start && raw[i - 1] == b'\r' {
+                    i - 1
                 } else {
-                    i += 1;
-                }
+                    i
+                };
+                lines.push(Line::new(&decoded[start..end]));
+                i += 1;
                 start = i;
                 ended_with_newline = i == raw.len();
-            } else if raw[i] == b'\n' {
+            } else if b == b'\r' && (i + 1 >= raw.len() || raw[i + 1] != b'\n') {
                 lines.push(Line::new(&decoded[start..i]));
                 i += 1;
                 start = i;
@@ -176,13 +200,34 @@ impl Buffer {
             lines.push(Line::new(&decoded[start..]));
         }
 
+        let is_large = bytes.len() >= LARGE_FILE_BYTES || lines.len() >= LARGE_FILE_LINES;
         let mut b = Self::new(id, name);
         b.lines = lines;
         b.encoding = final_encoding;
         b.line_ending = line_ending;
         b.trailing_newline = ended_with_newline;
         b.changed = false;
+        b.large_file_mode = is_large;
+        b.source_byte_len = bytes.len();
         b
+    }
+
+    /// Reloads buffer content from disk in place, preserving `id`, `name`, `binary_len` and `tab_width`.
+    pub fn reload_from_disk(
+        &mut self,
+        path: &Path,
+        fallback_encoding: TextEncoding,
+    ) -> Result<()> {
+        let fresh = Self::load_file(self.id, path, self.binary_len, fallback_encoding)?;
+        self.lines = fresh.lines;
+        self.encoding = fresh.encoding;
+        self.line_ending = fresh.line_ending;
+        self.trailing_newline = fresh.trailing_newline;
+        self.large_file_mode = fresh.large_file_mode;
+        self.source_byte_len = fresh.source_byte_len;
+        self.changed = false;
+        self.undo.clear();
+        Ok(())
     }
 
     pub fn load_file(
@@ -928,6 +973,17 @@ impl Buffer {
         if self.lines.is_empty() {
             return Ok(None);
         }
+
+        // Fast literal path (zero per-line Vec<char> allocation; blazing fast on 100 MB+ logs).
+        if !options.regexp
+            && !options.whole_word
+            && mark_bound.is_none()
+            && !needle.is_empty()
+            && (!options.ignore_case || needle.is_ascii())
+        {
+            return Ok(self.fast_find_literal(needle, start, options, skip_hidden_folds));
+        }
+
         let min_row = mark_bound.map(|m| m.top()).unwrap_or(1).clamp(1, self.lines.len());
         let max_row = mark_bound
             .map(|m| m.bottom())
@@ -993,6 +1049,122 @@ impl Buffer {
         }
 
         Ok(None)
+    }
+
+    fn fast_find_literal(
+        &self,
+        needle: &str,
+        start: Position,
+        options: SearchOptions,
+        skip_hidden_folds: bool,
+    ) -> Option<BufferMatch> {
+        let n_bytes = needle.as_bytes();
+        let n_len = n_bytes.len();
+        let n_chars = needle.chars().count();
+        let s_row = start.row.clamp(1, self.lines.len());
+
+        let find_in_slice = |hay: &str, from_byte: usize, reverse: bool| -> Option<usize> {
+            if !options.ignore_case {
+                if reverse {
+                    hay[..from_byte.min(hay.len())].rfind(needle)
+                } else {
+                    let fb = from_byte.min(hay.len());
+                    hay[fb..].find(needle).map(|rel| fb + rel)
+                }
+            } else {
+                let hb = hay.as_bytes();
+                if n_len > hb.len() {
+                    return None;
+                }
+                if reverse {
+                    let max_start = from_byte.min(hb.len()).saturating_sub(n_len);
+                    for i in (0..=max_start).rev() {
+                        if hb[i..i + n_len].eq_ignore_ascii_case(n_bytes) {
+                            return Some(i);
+                        }
+                    }
+                    None
+                } else {
+                    let min_start = from_byte.min(hb.len());
+                    if min_start + n_len > hb.len() {
+                        return None;
+                    }
+                    for i in min_start..=hb.len() - n_len {
+                        if hb[i..i + n_len].eq_ignore_ascii_case(n_bytes) {
+                            return Some(i);
+                        }
+                    }
+                    None
+                }
+            }
+        };
+
+        let make_match = |row: usize, line: &str, byte_start: usize| -> BufferMatch {
+            let start_char = line[..byte_start].chars().count();
+            let end_char = start_char + n_chars;
+            let end_byte = byte_start + n_len;
+            let mut captures = [None; 10];
+            captures[0] = Some((byte_start, end_byte));
+            BufferMatch {
+                row,
+                col: start_char + 1,
+                len_chars: n_chars,
+                matched: Match {
+                    start_char,
+                    end_char,
+                    start_byte: byte_start,
+                    end_byte,
+                    captures,
+                },
+            }
+        };
+
+        if options.reverse {
+            for r in (1..=s_row).rev() {
+                if skip_hidden_folds && self.lines[r - 1].flags.hidden {
+                    continue;
+                }
+                let line = &self.lines[r - 1].text;
+                let limit_byte = if r == s_row {
+                    let col0 = start.col.saturating_sub(1);
+                    line.char_indices()
+                        .nth(col0.saturating_add(n_chars))
+                        .map(|(b, _)| b)
+                        .unwrap_or(line.len())
+                } else {
+                    line.len()
+                };
+                if let Some(bs) = find_in_slice(line, limit_byte, true) {
+                    if r == s_row {
+                        let sc = line[..bs].chars().count();
+                        if sc > start.col.saturating_sub(1) {
+                            continue;
+                        }
+                    }
+                    return Some(make_match(r, line, bs));
+                }
+            }
+        } else {
+            for r in s_row..=self.lines.len() {
+                if skip_hidden_folds && self.lines[r - 1].flags.hidden {
+                    continue;
+                }
+                let line = &self.lines[r - 1].text;
+                let from_byte = if r == s_row {
+                    let col0 = start.col.saturating_sub(1);
+                    line.char_indices()
+                        .nth(col0)
+                        .map(|(b, _)| b)
+                        .unwrap_or(line.len())
+                } else {
+                    0
+                };
+                if let Some(bs) = find_in_slice(line, from_byte, false) {
+                    return Some(make_match(r, line, bs));
+                }
+            }
+        }
+        None
     }
 
     /// Sostituisce la prima occorrenza (o tutte se `replace_all == true`), restituendo il numero di sostituzioni.

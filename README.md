@@ -8,7 +8,7 @@
   <a href="https://matteobaccan.github.io/Aurora/"><img alt="Website" src="https://img.shields.io/badge/website-GitHub%20Pages-008080.svg" /></a>
   <a href="https://github.com/matteobaccan/Aurora/actions/workflows/build.yml"><img alt="Build" src="https://github.com/matteobaccan/Aurora/actions/workflows/build.yml/badge.svg" /></a>
   <a href="https://github.com/matteobaccan/Aurora/blob/main/LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-blue.svg" /></a>
-  <img alt="Version: 0.2.0" src="https://img.shields.io/badge/version-0.2.0-0000FF.svg" />
+  <img alt="Version: 0.3.0" src="https://img.shields.io/badge/version-0.3.0-0000FF.svg" />
   <img alt="Language: Rust 2024" src="https://img.shields.io/badge/rust-2024%20edition-orange.svg" />
   <img alt="Platforms: Windows | macOS | Linux" src="https://img.shields.io/badge/platforms-Windows%20%7C%20macOS%20%7C%20Linux-brightgreen.svg" />
   <img alt="Zero External Dependencies" src="https://img.shields.io/badge/dependencies-0%20external%20crates-blueviolet.svg" />
@@ -26,6 +26,7 @@ It faithfully reproduces Aurora/32's borderless full-screen TUI, exact VGA color
 - **Complete Reconstructed Menus (`MENU.AML`)**: all 22 pulldown menus (`EditMen` & `FmgrMen`) built directly into the binary (with solid black drop shadows) and seamlessly merged with any external `MENU.AML`.
 - **Full AML & `LIB.X` Compatibility**: parses all **147 real compilable `.AML` files** from Aurora/32 v3.3, includes a complete clean-room open-source reconstruction of `LIB.X` (`lib.aml`), and executes real classic macros (`MAIN.AML`, `SIEVE.AML`, `TRIMLINE.AML`).
 - **Zero External Crate Dependencies**: built strictly on the Rust standard library (`std`) plus minimal native OS FFI (`kernel32.dll`/`user32.dll` on Windows, `stty`/`pbcopy`/`wl-copy` on Unix/macOS) for fast, offline-reproducible builds.
+- **Standalone Modern + Classic Power (v0.3.0)**: built-in syntax highlighting for 15 language families (Rust, C/C++, Java/Go/C#, Python, JS/TS, HTML/XML, CSS, JSON, YAML, TOML, SQL, Markdown, Shell/PowerShell/Batch, AML, Diff), all 5 classic Aurora/32 palettes + Monochrome with live preview (`Set -> Color Palette..`), full Find/Replace/Sort dialogs with checkboxes, CP437 Line Drawing Mode (`Ctrl+D`) & 256-char ASCII Chart (`Ctrl+F11`/`Alt+=`), Split Windows, interactive Toolbar (`Ctrl+F8`), mouse drag/resize/scrollbars, integrated `F1` Help browser, synchronized Side-by-Side Diff (`--diff` / `File -> Compare`), File Watcher auto-reload, optional Git integration (`[git:branch]`, status badges, `Git Diff`/`Git Blame`), and fast large-file mode (100k+ lines).
 
 ---
 
@@ -69,6 +70,9 @@ aurora --palette /path/to/COLOR.AML
 # Dump a rendered ANSI TrueColor TUI frame (or plain-text --preview) and exit
 aurora --render README.md
 aurora --preview README.md
+
+# Launch synchronized side-by-side Diff view
+aurora --diff file1.rs file2.rs
 
 # Restore a saved desktop or project file (alias: -p)
 aurora --desk default.dsk

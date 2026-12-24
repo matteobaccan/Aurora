@@ -12,32 +12,37 @@
 //! - Menu bar e menu a tendina reali da `MENU.AML` (`F10`, `Alt+<lettera>`, click mouse) e Popup modal (`PopupList`).
 
 use crate::extras::{
-    DesktopWindowEntry, extract_error_location, load_desktop_file, load_macro_catalog,
-    load_translations, parse_open_spec, save_desktop_file, scan_directory,
+    DesktopWindowEntry, FileStamp, extract_error_location, file_stamp, load_desktop_file,
+    load_macro_catalog, load_translations, parse_open_spec, save_desktop_file, scan_directory,
 };
 use crate::fmgr::{FileManagerState, FmgrEntry, FmgrSort, detect_drives};
+use crate::help::load_help_topics;
+use crate::linedraw::{DrawDir, LineDrawStyle, merge_with_neighbors, opposite};
 use aurora_aml::{AmlValue, AmlVm, HostUi, RuntimeMenuItem};
-use aurora_buffer::MarkType;
-use aurora_core::{Position, Result, TextEncoding, WinId};
+use aurora_buffer::{MarkType, SortOptions, diff_lines};
+use aurora_core::{AuroraPalette, BufId, Position, Result, TextEncoding, WinId};
 use aurora_lib::EMBEDDED_LIB_AML;
 use aurora_regex::SearchOptions;
+use aurora_syntax::SyntaxDef;
 use aurora_tui::{
-    ActiveMenuState, AnsiTerminalBackend, HeadlessBackend, InputEvent, PopupEntry, PopupList,
-    RawTerminal, Rect, TerminalBackend, UiMenu, UiMenuItem, VirtualScreen, WindowKind,
-    WindowManager, WindowRegion, default_menus, get_system_clipboard, render_confirm_dialog,
-    render_popup_list, render_prompt_dialog, set_system_clipboard,
+    ActiveMenuState, AnsiTerminalBackend, AsciiChartDialog, DiffViewState, FormDialog, FormFocus,
+    FormKind, HeadlessBackend, InputEvent, PopupEntry, PopupList, RawTerminal, Rect,
+    TerminalBackend, UiMenu, UiMenuItem, VirtualScreen, WindowKind, WindowManager, WindowRegion,
+    default_menus, get_system_clipboard, render_ascii_chart, render_confirm_dialog,
+    render_diff_view, render_form_dialog, render_popup_list, render_prompt_dialog,
+    set_system_clipboard,
 };
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PromptKind {
     OpenFile,
     SaveAs,
+    CompareWith,
     Search,
     IncrementalSearch,
-    ReplacePattern,
-    ReplaceWith { pattern: String },
     GotoLine,
     ScanFiles,
     RunCommand,
@@ -65,6 +70,8 @@ pub enum PopupAction {
     FindOccurrences,
     ScanResults,
     MacroList,
+    PalettePicker { original: AuroraPalette },
+    HelpTopics,
 }
 
 #[derive(Debug, Clone)]
@@ -77,6 +84,13 @@ pub struct ActivePopup {
 pub enum ConfirmAction {
     CloseActiveWindow,
     QuitAll,
+    ReloadBuffer { buf_id: BufId, path: PathBuf },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MouseDrag {
+    Move { win_id: WinId, grab_dx: i32, grab_dy: i32 },
+    Resize { win_id: WinId },
 }
 
 #[derive(Debug, Clone)]
@@ -359,16 +373,26 @@ pub struct AuroraApp {
     pub prompt: Option<PromptState>,
     pub popup: Option<ActivePopup>,
     pub confirm: Option<ConfirmState>,
+    pub form_dialog: Option<FormDialog>,
+    pub ascii_chart: Option<AsciiChartDialog>,
+    pub diff_view: Option<DiffViewState>,
     pub prompt_history: HashMap<String, Vec<String>>,
+    pub builtin_syntaxes: HashMap<String, SyntaxDef>,
+    pub file_stamps: HashMap<BufId, FileStamp>,
+    pub last_watch_check: Instant,
+    pub line_draw: LineDrawStyle,
+    pub search_opts: SearchOptions,
+    pub search_block_only: bool,
+    pub drag_state: Option<MouseDrag>,
     pub status_hint: String,
     pub should_quit: bool,
     pub start_dir: PathBuf,
     pub last_search: String,
     pub last_replace: String,
-    /// Key Macro recorder (`F7` record/stop, `F8` play).
+    /// Key Macro recorder (`<ctrl r>` record/stop, `<ctrl e>` play).
     pub recording_macro: bool,
     pub recorded_macro: Vec<InputEvent>,
-    /// As-you-type translations loaded from `TRAN.AML` (`Alt+T` toggle).
+    /// As-you-type translations loaded from `TRAN.AML` (`Alt+F4` toggle).
     pub translations: HashMap<String, String>,
     pub translations_enabled: bool,
 }
@@ -412,7 +436,17 @@ impl AuroraApp {
             prompt: None,
             popup: None,
             confirm: None,
+            form_dialog: None,
+            ascii_chart: None,
+            diff_view: None,
             prompt_history: HashMap::new(),
+            builtin_syntaxes: HashMap::new(),
+            file_stamps: HashMap::new(),
+            last_watch_check: Instant::now(),
+            line_draw: LineDrawStyle::Off,
+            search_opts: SearchOptions::from_aml_flags("ix"),
+            search_block_only: false,
+            drag_state: None,
             status_hint: String::new(),
             should_quit: false,
             start_dir: start_dir.to_path_buf(),
@@ -470,9 +504,10 @@ impl AuroraApp {
             .create_window_of_kind(self.desktop_rect(), WindowKind::FileManager);
         let has_bar = self.host.wm.fmgr_menubar.is_some();
         let drives = detect_drives();
+        let fmgr_title = fmgr.display_title();
         if let Some(win) = self.host.wm.get_mut(wid) {
             win.maximized = true;
-            win.title = format!("{}\\*.*", fmgr.dir.display());
+            win.title = fmgr_title;
             win.has_menubar = has_bar;
             win.has_shadow = false;
             win.fmgr_drives = drives;
@@ -511,7 +546,15 @@ impl AuroraApp {
         let cid = self.vm.buffers.create_cursor(bid)?;
         self.vm.buffers.set_current_cursor(cid);
 
-        let syn_obj = if binary_len.is_some() {
+        if let Some(st) = file_stamp(path) {
+            self.file_stamps.insert(bid, st);
+        }
+        let is_large = self
+            .vm
+            .buffers
+            .get(bid)
+            .is_some_and(|b| b.large_file_mode);
+        let syn_obj = if binary_len.is_some() || is_large {
             None
         } else {
             self.resolve_syntax_for_path(path)
@@ -536,7 +579,12 @@ impl AuroraApp {
         }
         self.vm.event_obj = "edit".into();
         self.push_prompt_history("open", &path.to_string_lossy());
-        self.status_hint = "F3:Save F4:Files F10:Menu Ctrl+F:Find Ctrl+G:Repl Alt+Q:Close".into();
+        if is_large {
+            let lc = self.vm.buffers.get(bid).map(|b| b.line_count()).unwrap_or(0);
+            self.set_status(&format!("Large file mode ({lc} lines, syntax paused)"));
+        } else {
+            self.status_hint = "F1:Help F3:Save F4:Files F10:Menu Ctrl+F:Find Ctrl+G:Repl Alt+Q:Close".into();
+        }
         Ok(wid)
     }
 
@@ -554,39 +602,26 @@ impl AuroraApp {
         self.open_edit_file(Path::new("new.txt"))
     }
 
-    /// Determina e carica on-demand l'oggetto `SYN/*.AML` per l'estensione del file (coerente con `SYNTAX.AML`).
+    /// Determina e carica on-demand l'oggetto `SYN/*.AML` per l'estensione del file,
+    /// con fallback automatico ai profili integrati out-of-the-box (`aurora_syntax::builtins`).
     fn resolve_syntax_for_path(&mut self, path: &Path) -> Option<String> {
         let ext = path.extension()?.to_str()?.to_ascii_lowercase();
-        let obj = match ext.as_str() {
-            "c" | "h" | "cpp" | "hpp" | "cxx" | "hxx" | "php" | "src" | "yac" | "lex" | "rs" => "xc",
-            "aml" => "xaml",
-            "dox" => "xdox",
-            "java" | "jsp" => "xjav",
-            "htm" | "html" | "tpl" => "xhtm",
-            "cs" => "xcs",
-            "asm" | "inc" => "xasm",
-            "sql" => "xsql",
-            "pas" => "xpas",
-            "bat" | "cmd" => "xbat",
-            "properties" => "xproperties",
-            "prg" | "ch" => "xprg",
-            _ => return None,
+        let aml_obj = match ext.as_str() {
+            "c" | "h" | "cpp" | "hpp" | "cxx" | "hxx" | "php" | "src" | "yac" | "lex" => Some("xc"),
+            "aml" => Some("xaml"),
+            "dox" => Some("xdox"),
+            "java" | "jsp" => Some("xjav"),
+            "htm" | "html" | "tpl" => Some("xhtm"),
+            "cs" => Some("xcs"),
+            "asm" | "inc" => Some("xasm"),
+            "sql" => Some("xsql"),
+            "pas" => Some("xpas"),
+            "bat" | "cmd" => Some("xbat"),
+            "properties" => Some("xproperties"),
+            "prg" | "ch" => Some("xprg"),
+            _ => None,
         };
-        if self
-            .vm
-            .objects
-            .get(obj)
-            .and_then(|o| o.syntax.as_ref())
-            .is_some()
-        {
-            return Some(obj.to_string());
-        }
-        let syn_path = self.vm.resolve_bootpath(&format!("SYN\\{obj}.AML"));
-        if syn_path.is_file() {
-            let prev = self.vm.current_obj.clone();
-            let _ = self.vm.eval_source("syn_obj", &format!("object {obj}"), &mut self.host);
-            let _ = self.vm.eval_file(&syn_path, &mut self.host);
-            self.vm.current_obj = prev;
+        if let Some(obj) = aml_obj {
             if self
                 .vm
                 .objects
@@ -596,6 +631,31 @@ impl AuroraApp {
             {
                 return Some(obj.to_string());
             }
+            let syn_path = self.vm.resolve_bootpath(&format!("SYN\\{obj}.AML"));
+            if syn_path.is_file() {
+                let prev = self.vm.current_obj.clone();
+                let _ = self.vm.eval_source("syn_obj", &format!("object {obj}"), &mut self.host);
+                let _ = self.vm.eval_file(&syn_path, &mut self.host);
+                self.vm.current_obj = prev;
+                if self
+                    .vm
+                    .objects
+                    .get(obj)
+                    .and_then(|o| o.syntax.as_ref())
+                    .is_some()
+                {
+                    return Some(obj.to_string());
+                }
+            }
+        }
+        // Fallback: built-in standalone syntax highlighting (Rust, C/C++, Python, JS/TS, JSON, YAML, TOML, SQL, MD, Shell, AML, Diff...)
+        let key = format!("builtin:{ext}");
+        if self.builtin_syntaxes.contains_key(&key) {
+            return Some(key);
+        }
+        if let Some(def) = aurora_syntax::builtins::for_extension(&ext) {
+            self.builtin_syntaxes.insert(key.clone(), def);
+            return Some(key);
         }
         None
     }
@@ -717,6 +777,18 @@ impl AuroraApp {
                     && let Some(w) = self.host.wm.get_mut(top) {
                         w.status_msg.clear();
                     }
+                if self.diff_view.is_some() {
+                    self.handle_diff_key(&aml_name, ch);
+                    return;
+                }
+                if self.ascii_chart.is_some() {
+                    self.handle_ascii_chart_key(&aml_name);
+                    return;
+                }
+                if self.form_dialog.is_some() {
+                    self.handle_form_key(&aml_name, ch);
+                    return;
+                }
                 if self.confirm.is_some() {
                     self.handle_confirm_key(&aml_name, ch);
                     return;
@@ -775,14 +847,30 @@ impl AuroraApp {
         };
         match key {
             "<esc>" => {
-                // close popup
+                // Restore original palette if user cancelled PalettePicker
+                if let PopupAction::PalettePicker { original } = pop.action {
+                    self.host.wm.set_palette(original);
+                    self.set_status("Palette change cancelled");
+                }
             }
             "<up>" => {
                 pop.list.move_up();
+                if matches!(pop.action, PopupAction::PalettePicker { .. })
+                    && let Some(entry) = pop.list.selected_entry()
+                    && let Some(pal) = AuroraPalette::by_name(&entry.payload)
+                {
+                    self.host.wm.set_palette(pal);
+                }
                 self.popup = Some(pop);
             }
             "<down>" => {
                 pop.list.move_down();
+                if matches!(pop.action, PopupAction::PalettePicker { .. })
+                    && let Some(entry) = pop.list.selected_entry()
+                    && let Some(pal) = AuroraPalette::by_name(&entry.payload)
+                {
+                    self.host.wm.set_palette(pal);
+                }
                 self.popup = Some(pop);
             }
             "<pgup>" => {
@@ -838,14 +926,41 @@ impl AuroraApp {
                         }
                         PopupAction::MacroList => {
                             let macro_name = entry.payload.split_whitespace().next().unwrap_or(&entry.payload);
-                            let path = self.vm.resolve_bootpath(&format!("MACRO\\{macro_name}.AML"));
-                            if path.is_file() {
-                                match self.vm.eval_file(&path, &mut self.host) {
-                                    Ok(v) => self.set_status(&format!("Ran macro {macro_name}: {v}")),
-                                    Err(e) => self.set_status(&format!("Macro {macro_name} error: {e}")),
-                                }
+                            if macro_name.eq_ignore_ascii_case("Palette") {
+                                self.open_palette_picker();
+                            } else if macro_name.eq_ignore_ascii_case("Ascii")
+                                || macro_name.eq_ignore_ascii_case("Ascii2")
+                            {
+                                self.ascii_chart = Some(AsciiChartDialog::default());
+                            } else if macro_name.eq_ignore_ascii_case("Compare") {
+                                self.open_prompt(PromptKind::CompareWith, "Compare with file:", "", "open");
                             } else {
-                                self.set_status(&format!("Macro {macro_name}.AML not found in bootpath"));
+                                let path = self.vm.resolve_bootpath(&format!("MACRO\\{macro_name}.AML"));
+                                if path.is_file() {
+                                    match self.vm.eval_file(&path, &mut self.host) {
+                                        Ok(v) => self.set_status(&format!("Ran macro {macro_name}: {v}")),
+                                        Err(e) => self.set_status(&format!("Macro {macro_name} error: {e}")),
+                                    }
+                                } else {
+                                    self.set_status(&format!("Macro {macro_name}.AML not found in bootpath"));
+                                }
+                            }
+                        }
+                        PopupAction::PalettePicker { .. } => {
+                            if let Some(pal) = AuroraPalette::by_name(&entry.payload) {
+                                self.host.wm.set_palette(pal.clone());
+                                self.vm.palette = pal;
+                                self.set_status(&format!("Palette applied: {}", entry.label.trim()));
+                            }
+                        }
+                        PopupAction::HelpTopics => {
+                            let topics = load_help_topics(&self.vm.bootpath);
+                            if let Some(topic) = topics.into_iter().find(|t| t.id == entry.payload) {
+                                let _ = self.open_readonly_scratch_window(
+                                    &format!("[Help] {}", topic.title),
+                                    &topic.body,
+                                    None,
+                                );
                             }
                         }
                     }
@@ -919,16 +1034,50 @@ impl AuroraApp {
                         PromptKind::SaveAs => {
                             if !val.is_empty() {
                                 let p = PathBuf::from(&val);
+                                let mut saved_bid = None;
                                 if let Some(b) = self.vm.buffers.current_mut() {
                                     b.name = p.to_string_lossy().to_string();
                                     match b.save_file(&p) {
-                                        Ok(_) => self.set_status(&format!("Saved {}", p.display())),
+                                        Ok(_) => {
+                                            saved_bid = Some(b.id);
+                                            self.set_status(&format!("Saved {}", p.display()));
+                                        }
                                         Err(e) => self.set_status(&format!("Save error: {e}")),
                                     }
                                     if let Some(top) = self.host.wm.top_window()
                                         && let Some(w) = self.host.wm.get_mut(top) {
                                             w.title = p.to_string_lossy().to_string();
                                         }
+                                }
+                                if let Some(bid) = saved_bid
+                                    && let Some(st) = file_stamp(&p)
+                                {
+                                    self.file_stamps.insert(bid, st);
+                                }
+                            }
+                        }
+                        PromptKind::CompareWith => {
+                            if !val.is_empty() {
+                                let right = {
+                                    let p = PathBuf::from(&val);
+                                    if p.is_absolute() { p } else { self.start_dir.join(p) }
+                                };
+                                if let Some(cur) = self.vm.buffers.current().cloned() {
+                                    let left_lines: Vec<&str> =
+                                        cur.lines.iter().map(|l| l.text.as_str()).collect();
+                                    match std::fs::read_to_string(&right) {
+                                        Ok(rt) => {
+                                            let right_lines: Vec<&str> = rt.lines().collect();
+                                            let diff = diff_lines(
+                                                cur.name.clone(),
+                                                &left_lines,
+                                                right.to_string_lossy().to_string(),
+                                                &right_lines,
+                                            );
+                                            self.diff_view = Some(DiffViewState::new(diff));
+                                        }
+                                        Err(e) => self.set_status(&format!("Compare error: {e}")),
+                                    }
                                 }
                             }
                         }
@@ -942,22 +1091,6 @@ impl AuroraApp {
                             if !val.is_empty() {
                                 self.last_search = val;
                             }
-                        }
-                        PromptKind::ReplacePattern => {
-                            if !val.is_empty() {
-                                self.last_search = val.clone();
-                                let def = self.last_replace.clone();
-                                self.open_prompt(
-                                    PromptKind::ReplaceWith { pattern: val },
-                                    "Replace with (all): ",
-                                    &def,
-                                    "replace",
-                                );
-                            }
-                        }
-                        PromptKind::ReplaceWith { pattern } => {
-                            self.last_replace = val.clone();
-                            self.run_replace_all(&pattern, &val);
                         }
                         PromptKind::GotoLine => {
                             if let Ok(line_num) = val.parse::<usize>()
@@ -1163,6 +1296,77 @@ impl AuroraApp {
             self.open_macro_list_popup();
             return;
         }
+        if menu_name == "editHelp" {
+            self.open_help_topics_popup();
+            return;
+        }
+        if label.contains("palette") {
+            self.open_palette_picker();
+            return;
+        }
+        if label.contains("ascii chart") {
+            self.ascii_chart = Some(AsciiChartDialog::default());
+            return;
+        }
+        if menu_name == "LineStyle" {
+            self.line_draw = if label.contains("double horizontal") {
+                LineDrawStyle::DoubleHorz
+            } else if label.contains("double vertical") {
+                LineDrawStyle::DoubleVert
+            } else if label.contains("double") {
+                LineDrawStyle::Double
+            } else if label.contains("eraser") {
+                LineDrawStyle::Eraser
+            } else {
+                LineDrawStyle::Single
+            };
+            self.set_status(&format!("Line Draw: {}", self.line_draw.display_name()));
+            return;
+        }
+        if label.contains("line draw") {
+            self.toggle_line_draw();
+            return;
+        }
+        if label.contains("tool bar") {
+            self.toggle_toolbar();
+            return;
+        }
+        if label.contains("split horz") {
+            self.split_active_window(true);
+            return;
+        }
+        if label.contains("split vert") {
+            self.split_active_window(false);
+            return;
+        }
+        if label.contains("compare marked") {
+            self.fmgr_compare_marked();
+            return;
+        }
+        if label.contains("compare files") {
+            self.open_prompt(PromptKind::CompareWith, "Compare with file:", "", "open");
+            return;
+        }
+        if label.contains("git diff") {
+            self.open_git_diff();
+            return;
+        }
+        if label.contains("git blame") {
+            self.open_git_blame();
+            return;
+        }
+        if label.contains("sort") && menu_name == "editBlock" {
+            self.form_dialog = Some(FormDialog::sort(false, false, false));
+            return;
+        }
+        if label.contains("hex view") {
+            if let Some(b) = self.vm.buffers.current_mut() {
+                b.hex_mode = !b.hex_mode;
+                let on = b.hex_mode;
+                self.set_status(if on { "Hex mode ON" } else { "Hex mode OFF" });
+            }
+            return;
+        }
         if menu_name == "fmgrMark" {
             if let Some(top) = self.host.wm.top_window() {
                 if label.contains("unmark") {
@@ -1250,13 +1454,11 @@ impl AuroraApp {
             return;
         }
         if label.contains("replace") {
-            let q = self.last_search.clone();
-            self.open_prompt(PromptKind::ReplacePattern, "Replace pattern: ", &q, "search");
+            self.open_replace_dialog();
             return;
         }
         if label.contains("find..") {
-            let q = self.last_search.clone();
-            self.open_prompt(PromptKind::Search, "Find (Aurora regex/text): ", &q, "search");
+            self.open_find_dialog();
             return;
         }
         if label.contains("go to line") || label.contains("goto line") {
@@ -1349,6 +1551,26 @@ impl AuroraApp {
             }
             "<f10>" | "<esc>" => {
                 self.open_menubar(0);
+                return;
+            }
+            "<f1>" => {
+                self.open_help_topics_popup();
+                return;
+            }
+            "<ctrl f8>" => {
+                self.toggle_toolbar();
+                return;
+            }
+            "<alt v>" => {
+                self.split_active_window(false);
+                return;
+            }
+            "<alt =>" | "<ctrl f11>" => {
+                self.ascii_chart = Some(AsciiChartDialog::default());
+                return;
+            }
+            "<ctrl d>" => {
+                self.toggle_line_draw();
                 return;
             }
             "<f4>" => {
@@ -1835,7 +2057,7 @@ impl AuroraApp {
                 std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf()),
             );
             if fm.refresh().is_ok() {
-                let title = format!("{}\\*.*", fm.dir.display());
+                let title = fm.display_title();
                 if let Some(bid) = self.host.wm.get(wid).and_then(|w| w.buf_id)
                     && let Some(buf) = self.vm.buffers.get_mut(bid) {
                         fm.populate_buffer(buf);
@@ -1865,22 +2087,30 @@ impl AuroraApp {
 
         match key {
             "<up>" => {
-                if let Some(c) = self.vm.buffers.cursor_mut(cid) {
+                if self.line_draw != LineDrawStyle::Off {
+                    self.draw_line_step(bid, cid, DrawDir::Up);
+                } else if let Some(c) = self.vm.buffers.cursor_mut(cid) {
                     c.move_rel(-1, 0, max_row);
                 }
             }
             "<down>" => {
-                if let Some(c) = self.vm.buffers.cursor_mut(cid) {
+                if self.line_draw != LineDrawStyle::Off {
+                    self.draw_line_step(bid, cid, DrawDir::Down);
+                } else if let Some(c) = self.vm.buffers.cursor_mut(cid) {
                     c.move_rel(1, 0, max_row);
                 }
             }
             "<left>" => {
-                if let Some(c) = self.vm.buffers.cursor_mut(cid) {
+                if self.line_draw != LineDrawStyle::Off {
+                    self.draw_line_step(bid, cid, DrawDir::Left);
+                } else if let Some(c) = self.vm.buffers.cursor_mut(cid) {
                     c.move_rel(0, -1, max_row);
                 }
             }
             "<right>" => {
-                if let Some(c) = self.vm.buffers.cursor_mut(cid) {
+                if self.line_draw != LineDrawStyle::Off {
+                    self.draw_line_step(bid, cid, DrawDir::Right);
+                } else if let Some(c) = self.vm.buffers.cursor_mut(cid) {
                     c.move_rel(0, 1, max_row);
                 }
             }
@@ -2168,20 +2398,18 @@ impl AuroraApp {
                 self.paste_from_clipboard(bid, cid, pos);
             }
             "<f5>" | "<ctrl f>" => {
-                let q = self.last_search.clone();
-                self.open_prompt(PromptKind::Search, "Find: ", &q, "search");
+                self.open_find_dialog();
             }
             "<ctrl l>" => {
                 let q = self.last_search.clone();
                 if q.is_empty() {
-                    self.open_prompt(PromptKind::Search, "Find: ", "", "search");
+                    self.open_find_dialog();
                 } else {
                     self.run_search(&q);
                 }
             }
             "<ctrl g>" => {
-                let q = self.last_search.clone();
-                self.open_prompt(PromptKind::ReplacePattern, "Replace pattern: ", &q, "search");
+                self.open_replace_dialog();
             }
             "<ctrl i>" => {
                 self.open_prompt(PromptKind::IncrementalSearch, "I-Search: ", "", "search");
@@ -2643,6 +2871,51 @@ impl AuroraApp {
     }
 
     fn handle_mouse(&mut self, event: &str, x: i32, y: i32) {
+        if self.diff_view.is_some() {
+            if event == "<wheelup>" {
+                self.handle_diff_key("<up>", None);
+            } else if event == "<wheeldown>" {
+                self.handle_diff_key("<down>", None);
+            }
+            return;
+        }
+        if event == "<lrelease>" {
+            self.drag_state = None;
+            return;
+        }
+        if event == "<lmouse>" || event == "<mmouse>" {
+            if let Some(drag) = self.drag_state {
+                let desk = self.desktop_rect();
+                match drag {
+                    MouseDrag::Move { win_id, grab_dx, grab_dy } => {
+                        if let Some(w) = self.host.wm.get_mut(win_id)
+                            && !w.maximized
+                        {
+                            let ww = w.rect.width();
+                            let wh = w.rect.height();
+                            let nx1 = (x - grab_dx).clamp(desk.x1, (desk.x2 - ww + 1).max(desk.x1));
+                            let ny1 = (y - grab_dy).clamp(desk.y1, (desk.y2 - wh + 1).max(desk.y1));
+                            w.rect = Rect {
+                                x1: nx1,
+                                y1: ny1,
+                                x2: nx1 + ww - 1,
+                                y2: ny1 + wh - 1,
+                            };
+                        }
+                    }
+                    MouseDrag::Resize { win_id } => {
+                        if let Some(w) = self.host.wm.get_mut(win_id)
+                            && !w.maximized
+                        {
+                            w.rect.x2 = x.clamp(w.rect.x1 + 18, desk.x2);
+                            w.rect.y2 = y.clamp(w.rect.y1 + 6, desk.y2);
+                            w.resize_video_surface();
+                        }
+                    }
+                }
+            }
+            return;
+        }
         if event == "<wheelup>" {
             self.handle_normal_key("<up>", None);
             return;
@@ -2662,16 +2935,86 @@ impl AuroraApp {
                 return;
             }
             if let Some(win) = self.host.wm.get(wid).cloned() {
+                // Start MDI Move / Resize drag on restored windows
+                if !win.maximized && event == "<lbutton>" {
+                    if reg == WindowRegion::TitleBar {
+                        self.drag_state = Some(MouseDrag::Move {
+                            win_id: wid,
+                            grab_dx: x - win.rect.x1,
+                            grab_dy: y - win.rect.y1,
+                        });
+                        return;
+                    }
+                    if reg == WindowRegion::CornerBottomRight {
+                        self.drag_state = Some(MouseDrag::Resize { win_id: wid });
+                        return;
+                    }
+                }
+                // Interactive vertical scrollbar click
+                if reg == WindowRegion::ScrollVert {
+                    let top_y = win.rect.y1 + 1;
+                    let bot_y = win.rect.y2 - 1;
+                    let span = (bot_y - top_y).max(1);
+                    let total = win
+                        .buf_id
+                        .and_then(|b| self.vm.buffers.get(b))
+                        .map(|b| b.line_count())
+                        .unwrap_or(1);
+                    let target_row = if y <= top_y {
+                        win.view_top.saturating_sub(1).max(1)
+                    } else if y >= bot_y {
+                        (win.view_top + 1).min(total)
+                    } else {
+                        let frac = ((y - top_y) as usize).min(span as usize);
+                        (1 + (frac * total.saturating_sub(1)) / (span as usize)).clamp(1, total)
+                    };
+                    if let Some(w) = self.host.wm.get_mut(wid) {
+                        w.view_top = target_row;
+                    }
+                    if let Some(cid) = win.cursor_id
+                        && let Some(c) = self.vm.buffers.cursor_mut(cid)
+                    {
+                        c.move_to(target_row, c.pos.col);
+                    }
+                    return;
+                }
+                // Interactive horizontal scrollbar click
+                if reg == WindowRegion::ScrollHorz {
+                    let left_x = win.rect.x1 + 1;
+                    let right_x = win.rect.x2 - 1;
+                    let target_col = if x <= left_x {
+                        win.view_left.saturating_sub(4).max(1)
+                    } else if x >= right_x {
+                        win.view_left + 4
+                    } else {
+                        1 + ((x - left_x) as usize) * 2
+                    };
+                    if let Some(w) = self.host.wm.get_mut(wid) {
+                        w.view_left = target_col;
+                    }
+                    return;
+                }
                 // Click sulla riga menubar (y == rect.y1 + 1): apre esattamente la voce cliccata!
                 if win.has_menubar && y == win.rect.y1 + 1 {
                     let bar_idx = self.host.wm.menubar_item_at(&win, x).unwrap_or(0);
                     self.open_menubar(bar_idx);
                     return;
                 }
-                // Click sulla barra drive del File Manager (`<♦>  <C>  <D> ...`, y == rect.y1 + 2)
+                // Click sulla Toolbar interattiva (`Window -> Tool Bar` / `Ctrl+F8`)
+                if let Some(ty) = win.toolbar_y()
+                    && y == ty
+                    && let Some(action) = self.host.wm.toolbar_action_at(&win, x)
+                {
+                    self.run_toolbar_action(action);
+                    return;
+                }
+                // Click sulla barra drive del File Manager (`<♦>  <C>  <D> ...`)
                 if win.kind == WindowKind::FileManager
                     && !win.fmgr_drives.is_empty()
-                    && y == win.rect.y1 + 1 + if win.has_menubar { 1 } else { 0 }
+                    && y == win.rect.y1
+                        + 1
+                        + if win.has_menubar { 1 } else { 0 }
+                        + if win.has_toolbar { 1 } else { 0 }
                     && let Some(drv) = self.host.wm.drive_at(&win, x) {
                         if drv.is_empty() {
                             if let Some(cur_dir) = self.fmgr_windows.get(&wid).map(|f| f.dir.clone()) {
@@ -2711,15 +3054,24 @@ impl AuroraApp {
 
     fn save_current_buffer(&mut self) {
         self.sync_active_cursor();
+        let mut saved = None;
         if let Some(b) = self.vm.buffers.current_mut() {
             if b.readonly {
                 return;
             }
             let p = PathBuf::from(&b.name);
             match b.save_file(&p) {
-                Ok(_) => self.set_status(&format!("Saved {}", p.display())),
+                Ok(_) => {
+                    saved = Some((b.id, p.clone()));
+                    self.set_status(&format!("Saved {}", p.display()));
+                }
                 Err(e) => self.set_status(&format!("Save failed: {e}")),
             }
+        }
+        if let Some((bid, p)) = saved
+            && let Some(st) = file_stamp(&p)
+        {
+            self.file_stamps.insert(bid, st);
         }
     }
 
@@ -2772,39 +3124,22 @@ impl AuroraApp {
         }
     }
 
-    fn run_replace_all(&mut self, pattern: &str, replacement: &str) {
-        self.sync_active_cursor();
-        let Some(top) = self.host.wm.top_window() else { return };
-        let Some(cid) = self.host.wm.get(top).and_then(|w| w.cursor_id) else { return };
-        let opt = SearchOptions::from_aml_flags("ix");
-        match self
-            .vm
-            .buffers
-            .current_mut()
-            .map(|b| b.replace(pattern, replacement, Position::new(1, 1), opt, None, true))
-            .transpose()
-        {
-            Ok(Some((count, last_pos))) => {
-                if let Some(p) = last_pos
-                    && let Some(c) = self.vm.buffers.cursor_mut(cid) {
-                        c.move_to(p.row, p.col);
-                    }
-                self.set_status(&format!("Replaced {count} occurrence(s)"));
-                self.ensure_cursor_visible();
-            }
-            Ok(None) => self.set_status("No active buffer"),
-            Err(e) => self.set_status(&format!("Replace error: {e}")),
-        }
-    }
-
     fn save_all_modified_buffers(&mut self) {
         let ids: Vec<aurora_core::BufId> = self.vm.buffers.buf_ids().to_vec();
         for bid in ids {
+            let mut saved_path = None;
             if let Some(b) = self.vm.buffers.get_mut(bid)
                 && b.changed && !b.readonly {
                     let p = PathBuf::from(&b.name);
-                    let _ = b.save_file(&p);
+                    if b.save_file(&p).is_ok() {
+                        saved_path = Some(p);
+                    }
                 }
+            if let Some(p) = saved_path
+                && let Some(st) = file_stamp(&p)
+            {
+                self.file_stamps.insert(bid, st);
+            }
         }
     }
 
@@ -2890,7 +3225,7 @@ impl AuroraApp {
         if let Some(btn) = choice {
             match btn {
                 0 => {
-                    // Yes -> save & proceed
+                    // Yes -> save / reload & proceed
                     match action {
                         ConfirmAction::CloseActiveWindow => {
                             self.save_current_buffer();
@@ -2900,17 +3235,41 @@ impl AuroraApp {
                             self.save_all_modified_buffers();
                             self.should_quit = true;
                         }
+                        ConfirmAction::ReloadBuffer { buf_id, path } => {
+                            if let Some(b) = self.vm.buffers.get_mut(buf_id) {
+                                match b.reload_from_disk(&path, TextEncoding::Cp437) {
+                                    Ok(_) => {
+                                        if let Some(st) = file_stamp(&path) {
+                                            self.file_stamps.insert(buf_id, st);
+                                        }
+                                        self.set_status(&format!("Reloaded {}", path.display()));
+                                    }
+                                    Err(e) => self.set_status(&format!("Reload failed: {e}")),
+                                }
+                            }
+                        }
                     }
                 }
                 1 => {
-                    // No -> discard & proceed
+                    // No -> discard / ignore & proceed
                     match action {
                         ConfirmAction::CloseActiveWindow => self.close_active_window(),
                         ConfirmAction::QuitAll => self.should_quit = true,
+                        ConfirmAction::ReloadBuffer { buf_id, path } => {
+                            if let Some(st) = file_stamp(&path) {
+                                self.file_stamps.insert(buf_id, st);
+                            }
+                            self.set_status("Kept in-memory buffer");
+                        }
                     }
                 }
                 _ => {
-                    // Cancel -> stay in editor
+                    // Cancel -> stay in editor (also update stamp so we don't re-prompt immediately)
+                    if let ConfirmAction::ReloadBuffer { buf_id, path } = action
+                        && let Some(st) = file_stamp(&path)
+                    {
+                        self.file_stamps.insert(buf_id, st);
+                    }
                 }
             }
         }
@@ -2977,18 +3336,41 @@ impl AuroraApp {
     /// - Popup modal (`macro.png`)
     /// - Floating centered Prompt Dialog Box (`alt+e.png`, `open binary.png`).
     pub fn render(&mut self) {
-        // Sincronizza flag modalità `T A U` / `REC` sulla finestra Edit attiva
-        if let Some(top) = self.host.wm.top_window()
-            && let Some(w) = self.host.wm.get_mut(top)
+        if let Some(dv) = &mut self.diff_view {
+            render_diff_view(&mut self.host.screen, dv, &self.host.wm.palette);
+            return;
+        }
+
+        // Sincronizza flag modalità `T A U` / `REC` / `L1` / `LG` sulla finestra Edit attiva
+        if let Some(top) = self.host.wm.top_window() {
+            let is_large = self
+                .host
+                .wm
+                .get(top)
+                .and_then(|w| w.buf_id)
+                .and_then(|bid| self.vm.buffers.get(bid))
+                .is_some_and(|b| b.large_file_mode);
+            if let Some(w) = self.host.wm.get_mut(top)
                 && w.kind == WindowKind::Edit {
                     let t_flag = if self.translations_enabled { "T " } else { "  " };
                     let rec = if self.recording_macro { "R " } else { "" };
-                    w.mode_flags = format!("{rec}{t_flag}A U");
+                    let ld = self
+                        .line_draw
+                        .flag_label()
+                        .map(|s| format!("{s} "))
+                        .unwrap_or_default();
+                    let lg = if is_large { "LG " } else { "" };
+                    w.mode_flags = format!("{lg}{ld}{rec}{t_flag}A U");
                 }
+        }
 
         let vm = &self.vm;
+        let builtins = &self.builtin_syntaxes;
         self.host.wm.render(&mut self.host.screen, &vm.buffers, &|name| {
-            vm.objects.get(name).and_then(|o| o.syntax.as_ref())
+            vm.objects
+                .get(name)
+                .and_then(|o| o.syntax.as_ref())
+                .or_else(|| builtins.get(name))
         });
 
         if let Some(pop) = &mut self.popup {
@@ -3008,6 +3390,14 @@ impl AuroraApp {
                 &pr.input,
                 &self.host.wm.palette,
             );
+        }
+
+        if let Some(form) = &self.form_dialog {
+            render_form_dialog(&mut self.host.screen, form, &self.host.wm.palette);
+        }
+
+        if let Some(chart) = &self.ascii_chart {
+            render_ascii_chart(&mut self.host.screen, chart, &self.host.wm.palette);
         }
 
         if let Some(cf) = &self.confirm {
@@ -3086,13 +3476,666 @@ impl AuroraApp {
                 break Ok(());
             }
             match raw.read_event() {
-                Ok(ev) => self.handle_event(ev),
+                Ok(ev) => {
+                    self.handle_event(ev);
+                    if self.last_watch_check.elapsed() >= Duration::from_secs(1) {
+                        self.last_watch_check = Instant::now();
+                        self.check_external_file_changes();
+                    }
+                }
                 Err(e) => break Err(e),
             }
         };
 
         let _ = backend.leave();
         loop_res
+    }
+
+    // -----------------------------------------------------------------------
+    // v0.3.0 Interactive Features: Palettes, Form Dialogs, Line Draw, ASCII
+    // Chart, Split Windows, Toolbar, F1 Help, Side-by-Side Diff, Watcher, Git
+    // -----------------------------------------------------------------------
+
+    pub fn open_palette_picker(&mut self) {
+        let original = self.host.wm.palette.clone();
+        let entries: Vec<PopupEntry> = AuroraPalette::builtin_themes()
+            .iter()
+            .map(|&(id, label, desc)| PopupEntry {
+                label: format!("{label:<22} {desc}"),
+                payload: id.to_string(),
+            })
+            .collect();
+        self.popup = Some(ActivePopup {
+            action: PopupAction::PalettePicker { original },
+            list: PopupList::new(
+                "Color Palette (Live Preview)",
+                entries,
+                "Up/Down=Preview  Enter=Apply  Esc=Cancel",
+            ),
+        });
+    }
+
+    pub fn open_help_topics_popup(&mut self) {
+        let topics = load_help_topics(&self.vm.bootpath);
+        let entries: Vec<PopupEntry> = topics
+            .into_iter()
+            .map(|t| PopupEntry {
+                label: t.title,
+                payload: t.id,
+            })
+            .collect();
+        self.popup = Some(ActivePopup {
+            action: PopupAction::HelpTopics,
+            list: PopupList::new(
+                "Aurora-RS Help (F1)",
+                entries,
+                "Enter=Read Topic  Esc=Close",
+            ),
+        });
+    }
+
+    pub fn open_readonly_scratch_window(
+        &mut self,
+        title: &str,
+        content: &str,
+        syntax_ext: Option<&str>,
+    ) -> Result<WinId> {
+        let bid = self.vm.buffers.create_buf(title.to_string());
+        if let Some(b) = self.vm.buffers.get_mut(bid) {
+            b.lines.clear();
+            for line in content.lines() {
+                b.lines.push(aurora_buffer::Line::new(line));
+            }
+            if b.lines.is_empty() {
+                b.lines.push(aurora_buffer::Line::new(""));
+            }
+            b.readonly = true;
+            b.changed = false;
+        }
+        let cid = self.vm.buffers.create_cursor(bid)?;
+        self.vm.buffers.set_current_cursor(cid);
+        let syn_obj = syntax_ext.and_then(|ext| {
+            let key = format!("builtin:{ext}");
+            if !self.builtin_syntaxes.contains_key(&key)
+                && let Some(def) = aurora_syntax::builtins::for_extension(ext)
+            {
+                self.builtin_syntaxes.insert(key.clone(), def);
+            }
+            self.builtin_syntaxes.contains_key(&key).then_some(key)
+        });
+        let wid = self
+            .host
+            .wm
+            .create_window_of_kind(self.desktop_rect(), WindowKind::Edit);
+        if let Some(win) = self.host.wm.get_mut(wid) {
+            win.maximized = true;
+            win.title = title.to_string();
+            win.has_menubar = false;
+            win.has_shadow = false;
+            win.buf_id = Some(bid);
+            win.cursor_id = Some(cid);
+            win.syntax_obj = syn_obj;
+            win.view_top = 1;
+            win.view_left = 1;
+        }
+        self.vm.event_obj = "edit".into();
+        Ok(wid)
+    }
+
+    pub fn toggle_line_draw(&mut self) {
+        self.line_draw = if self.line_draw == LineDrawStyle::Off {
+            LineDrawStyle::Single
+        } else {
+            LineDrawStyle::Off
+        };
+        self.set_status(&format!("Line Draw: {}", self.line_draw.display_name()));
+    }
+
+    pub fn toggle_toolbar(&mut self) {
+        if let Some(top) = self.host.wm.top_window()
+            && let Some(w) = self.host.wm.get_mut(top)
+        {
+            w.has_toolbar = !w.has_toolbar;
+            let on = w.has_toolbar;
+            w.resize_video_surface();
+            self.set_status(if on { "Tool Bar ON" } else { "Tool Bar OFF" });
+        }
+    }
+
+    fn run_toolbar_action(&mut self, action: &str) {
+        match action {
+            "new" => {
+                let _ = self.open_new_edit();
+            }
+            "open" => self.open_prompt(PromptKind::OpenFile, "[file/ibcenz] Open:", "", "open"),
+            "save" => self.save_current_buffer(),
+            "find" => self.open_find_dialog(),
+            "replace" => self.open_replace_dialog(),
+            "undo" => self.handle_edit_key("<ctrl u>", None),
+            "redo" => self.handle_edit_key("<ctrl y>", None),
+            "copy" => self.handle_edit_key("<grey+>", None),
+            "paste" => self.handle_edit_key("<grey*>", None),
+            "split_v" => self.split_active_window(false),
+            "diff" => self.open_prompt(PromptKind::CompareWith, "Compare with file:", "", "open"),
+            "palette" => self.open_palette_picker(),
+            "help" => self.open_help_topics_popup(),
+            _ => {}
+        }
+    }
+
+    /// Splits the active window horizontally or vertically.
+    /// If only one window is open, clones a second synchronized Edit view on the same buffer!
+    pub fn split_active_window(&mut self, horizontal: bool) {
+        if self.host.wm.window_count() == 1
+            && let Some(top) = self.host.wm.top_window()
+            && let Some(orig) = self.host.wm.get(top).cloned()
+            && orig.kind == WindowKind::Edit
+            && let Some(bid) = orig.buf_id
+            && let Ok(new_cid) = self.vm.buffers.create_cursor(bid)
+        {
+            let new_wid = self
+                .host
+                .wm
+                .create_window_of_kind(self.desktop_rect(), WindowKind::Edit);
+            if let Some(nw) = self.host.wm.get_mut(new_wid) {
+                nw.title = orig.title;
+                nw.buf_id = Some(bid);
+                nw.cursor_id = Some(new_cid);
+                nw.syntax_obj = orig.syntax_obj;
+                nw.view_top = orig.view_top;
+                nw.view_left = orig.view_left;
+            }
+        }
+        let desk = self.desktop_rect();
+        self.host.wm.tile(desk, horizontal);
+        self.sync_active_cursor();
+        self.set_status(if horizontal {
+            "Split Horizontal"
+        } else {
+            "Split Vertical"
+        });
+    }
+
+    pub fn open_find_dialog(&mut self) {
+        self.form_dialog = Some(FormDialog::find(
+            &self.last_search,
+            self.search_opts.ignore_case,
+            self.search_opts.regexp,
+            self.search_opts.whole_word,
+            self.search_opts.reverse,
+            self.search_block_only,
+        ));
+    }
+
+    pub fn open_replace_dialog(&mut self) {
+        self.form_dialog = Some(FormDialog::replace(
+            &self.last_search,
+            &self.last_replace,
+            self.search_opts.ignore_case,
+            self.search_opts.regexp,
+            self.search_opts.whole_word,
+            self.search_block_only,
+            true,
+        ));
+    }
+
+    fn handle_form_key(&mut self, key: &str, ch: Option<char>) {
+        let Some(mut form) = self.form_dialog.take() else {
+            return;
+        };
+        match key {
+            "<esc>" => {
+                // Cancel
+            }
+            "<tab>" | "<down>" => {
+                form.focus_next();
+                self.form_dialog = Some(form);
+            }
+            "<shift tab>" | "<up>" => {
+                form.focus_prev();
+                self.form_dialog = Some(form);
+            }
+            "<enter>" => match form.focus {
+                FormFocus::CancelButton => {}
+                FormFocus::Field(0) if form.fields.len() > 1 => {
+                    form.focus = FormFocus::Field(1);
+                    self.form_dialog = Some(form);
+                }
+                _ => {
+                    self.submit_form_dialog(form);
+                }
+            },
+            "<backspace>" => {
+                if let FormFocus::Field(i) = form.focus
+                    && let Some(f) = form.fields.get_mut(i)
+                {
+                    f.value.pop();
+                }
+                self.form_dialog = Some(form);
+            }
+            _ => {
+                if let Some(c) = ch {
+                    match form.focus {
+                        FormFocus::Field(i) => {
+                            if let Some(f) = form.fields.get_mut(i) {
+                                f.value.push(c);
+                            }
+                        }
+                        FormFocus::Check(_) if c == ' ' => {
+                            form.toggle_focused_check();
+                        }
+                        _ => {
+                            let low = c.to_ascii_lowercase();
+                            for chk in &mut form.checks {
+                                if chk.hotkey == low {
+                                    chk.checked = !chk.checked;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }
+                self.form_dialog = Some(form);
+            }
+        }
+    }
+
+    fn submit_form_dialog(&mut self, form: FormDialog) {
+        match form.kind {
+            FormKind::Find => {
+                let needle = form.fields.first().map(|f| f.value.clone()).unwrap_or_default();
+                if needle.is_empty() {
+                    return;
+                }
+                self.search_opts.ignore_case = form.checks.first().is_some_and(|c| c.checked);
+                self.search_opts.regexp = form.checks.get(1).is_some_and(|c| c.checked);
+                self.search_opts.whole_word = form.checks.get(2).is_some_and(|c| c.checked);
+                self.search_opts.reverse = form.checks.get(3).is_some_and(|c| c.checked);
+                self.search_block_only = form.checks.get(4).is_some_and(|c| c.checked);
+                self.last_search = needle.clone();
+                self.run_search_with_opts(&needle, self.search_opts);
+            }
+            FormKind::Replace => {
+                let needle = form.fields.first().map(|f| f.value.clone()).unwrap_or_default();
+                let repl = form.fields.get(1).map(|f| f.value.clone()).unwrap_or_default();
+                if needle.is_empty() {
+                    return;
+                }
+                self.search_opts.ignore_case = form.checks.first().is_some_and(|c| c.checked);
+                self.search_opts.regexp = form.checks.get(1).is_some_and(|c| c.checked);
+                self.search_opts.whole_word = form.checks.get(2).is_some_and(|c| c.checked);
+                self.search_block_only = form.checks.get(3).is_some_and(|c| c.checked);
+                let replace_all = form.checks.get(4).is_none_or(|c| c.checked);
+                self.last_search = needle.clone();
+                self.last_replace = repl.clone();
+                self.run_replace_with_opts(&needle, &repl, self.search_opts, replace_all);
+            }
+            FormKind::Sort => {
+                let sort_opts = SortOptions {
+                    ignore_case: form.checks.first().is_some_and(|c| c.checked),
+                    descending: form.checks.get(1).is_some_and(|c| c.checked),
+                    numeric: form.checks.get(2).is_some_and(|c| c.checked),
+                };
+                self.sync_active_cursor();
+                if let Some(m) = self
+                    .vm
+                    .buffers
+                    .current_mark_id()
+                    .and_then(|id| self.vm.buffers.mark(id))
+                    .cloned()
+                {
+                    if let Some(b) = self.vm.buffers.get_mut(m.buf_id) {
+                        b.sort_block(&m, sort_opts);
+                    }
+                    self.set_status("Sorted marked block");
+                } else if let Some(b) = self.vm.buffers.current_mut() {
+                    let full_mark = aurora_buffer::Mark::new(
+                        aurora_core::MarkId::new(0),
+                        b.id,
+                        MarkType::Line,
+                        Position::new(1, 1),
+                    );
+                    let mut m = full_mark;
+                    m.end = Position::new(b.line_count().max(1), 1);
+                    b.sort_block(&m, sort_opts);
+                    self.set_status("Sorted entire buffer");
+                }
+            }
+        }
+    }
+
+    fn run_search_with_opts(&mut self, query: &str, opt: SearchOptions) {
+        self.sync_active_cursor();
+        let Some(top) = self.host.wm.top_window() else { return };
+        let Some(cid) = self.host.wm.get(top).and_then(|w| w.cursor_id) else { return };
+        let pos = self.vm.buffers.cursor(cid).map(|c| c.pos).unwrap_or(Position::new(1, 1));
+        let start = if opt.reverse {
+            Position::new(pos.row, pos.col.saturating_sub(1).max(1))
+        } else {
+            Position::new(pos.row, pos.col + 1)
+        };
+        let mark_bound = if self.search_block_only {
+            self.vm
+                .buffers
+                .current_mark_id()
+                .and_then(|id| self.vm.buffers.mark(id))
+                .cloned()
+        } else {
+            None
+        };
+        if let Ok(Some(m)) = self
+            .vm
+            .buffers
+            .current()
+            .map(|b| b.find(query, start, opt, mark_bound.as_ref(), false))
+            .transpose()
+            .map(|o| o.flatten())
+        {
+            if let Some(c) = self.vm.buffers.cursor_mut(cid) {
+                c.move_to(m.row, m.col);
+            }
+            self.set_status(&format!("Found at {}:{}", m.row, m.col));
+            self.ensure_cursor_visible();
+        } else {
+            self.set_status(&format!("Not found: {query}"));
+        }
+    }
+
+    fn run_replace_with_opts(
+        &mut self,
+        pattern: &str,
+        replacement: &str,
+        opt: SearchOptions,
+        replace_all: bool,
+    ) {
+        self.sync_active_cursor();
+        let Some(top) = self.host.wm.top_window() else { return };
+        let Some(cid) = self.host.wm.get(top).and_then(|w| w.cursor_id) else { return };
+        let start = if replace_all {
+            Position::new(1, 1)
+        } else {
+            self.vm.buffers.cursor(cid).map(|c| c.pos).unwrap_or(Position::new(1, 1))
+        };
+        let mark_bound = if self.search_block_only {
+            self.vm
+                .buffers
+                .current_mark_id()
+                .and_then(|id| self.vm.buffers.mark(id))
+                .cloned()
+        } else {
+            None
+        };
+        match self
+            .vm
+            .buffers
+            .current_mut()
+            .map(|b| b.replace(pattern, replacement, start, opt, mark_bound.as_ref(), replace_all))
+            .transpose()
+        {
+            Ok(Some((count, last_pos))) => {
+                if let Some(p) = last_pos
+                    && let Some(c) = self.vm.buffers.cursor_mut(cid)
+                {
+                    c.move_to(p.row, p.col);
+                }
+                self.set_status(&format!("Replaced {count} occurrence(s)"));
+                self.ensure_cursor_visible();
+            }
+            Ok(None) => self.set_status("No active buffer"),
+            Err(e) => self.set_status(&format!("Replace error: {e}")),
+        }
+    }
+
+    fn handle_ascii_chart_key(&mut self, key: &str) {
+        let Some(mut chart) = self.ascii_chart.take() else {
+            return;
+        };
+        match key {
+            "<esc>" => {}
+            "<up>" => {
+                chart.move_delta(-1, 0);
+                self.ascii_chart = Some(chart);
+            }
+            "<down>" => {
+                chart.move_delta(1, 0);
+                self.ascii_chart = Some(chart);
+            }
+            "<left>" => {
+                chart.move_delta(0, -1);
+                self.ascii_chart = Some(chart);
+            }
+            "<right>" => {
+                chart.move_delta(0, 1);
+                self.ascii_chart = Some(chart);
+            }
+            "<enter>" => {
+                let ch = chart.selected_char();
+                self.sync_active_cursor();
+                if let Some(top) = self.host.wm.top_window()
+                    && let Some(win) = self.host.wm.get(top)
+                    && win.kind == WindowKind::Edit
+                    && let (Some(bid), Some(cid)) = (win.buf_id, win.cursor_id)
+                {
+                    let pos = self.vm.buffers.cursor(cid).map(|c| c.pos).unwrap_or(Position::new(1, 1));
+                    let s = ch.to_string();
+                    if let Some(b) = self.vm.buffers.get_mut(bid) {
+                        b.insert_text(pos.row, pos.col, &s);
+                    }
+                    if let Some(c) = self.vm.buffers.cursor_mut(cid) {
+                        c.move_to(pos.row, pos.col + 1);
+                    }
+                    self.set_status(&format!("Inserted CP437 0x{:02X} ('{}')", chart.selected, ch));
+                }
+            }
+            _ => {
+                self.ascii_chart = Some(chart);
+            }
+        }
+    }
+
+    fn draw_line_step(&mut self, bid: BufId, cid: aurora_core::CursId, dir: DrawDir) {
+        let pos = self.vm.buffers.cursor(cid).map(|c| c.pos).unwrap_or(Position::new(1, 1));
+        let (nr, nc) = match dir {
+            DrawDir::Up => (pos.row.saturating_sub(1).max(1), pos.col),
+            DrawDir::Down => (pos.row + 1, pos.col),
+            DrawDir::Left => (pos.row, pos.col.saturating_sub(1).max(1)),
+            DrawDir::Right => (pos.row, pos.col + 1),
+        };
+        let style = self.line_draw;
+        if let Some(b) = self.vm.buffers.get_mut(bid) {
+            while b.line_count() < nr {
+                b.add_line("");
+            }
+            let char_at = |buf: &aurora_buffer::Buffer, r: usize, c: usize| -> char {
+                if r == 0 || c == 0 || r > buf.line_count() {
+                    return ' ';
+                }
+                buf.line(r)
+                    .and_then(|l| l.text.chars().nth(c - 1))
+                    .unwrap_or(' ')
+            };
+            let out_glyph = merge_with_neighbors(
+                char_at(b, pos.row.saturating_sub(1), pos.col),
+                char_at(b, pos.row, pos.col + 1),
+                char_at(b, pos.row + 1, pos.col),
+                char_at(b, pos.row, pos.col.saturating_sub(1)),
+                dir,
+                style,
+            );
+            b.undo.begin_group();
+            b.overlay_text(pos.row, pos.col, &out_glyph.to_string());
+            let in_glyph = merge_with_neighbors(
+                char_at(b, nr.saturating_sub(1), nc),
+                char_at(b, nr, nc + 1),
+                char_at(b, nr + 1, nc),
+                char_at(b, nr, nc.saturating_sub(1)),
+                opposite(dir),
+                style,
+            );
+            b.overlay_text(nr, nc, &in_glyph.to_string());
+            b.undo.end_group();
+        }
+        if let Some(c) = self.vm.buffers.cursor_mut(cid) {
+            c.move_to(nr, nc);
+        }
+    }
+
+    pub fn open_diff_files(&mut self, left_path: &Path, right_path: &Path) -> Result<()> {
+        let lt = std::fs::read_to_string(left_path)
+            .map_err(|e| aurora_core::AuroraError::Io(e.to_string()))?;
+        let rt = std::fs::read_to_string(right_path)
+            .map_err(|e| aurora_core::AuroraError::Io(e.to_string()))?;
+        let ll: Vec<&str> = lt.lines().collect();
+        let rl: Vec<&str> = rt.lines().collect();
+        let diff = diff_lines(
+            left_path.to_string_lossy().to_string(),
+            &ll,
+            right_path.to_string_lossy().to_string(),
+            &rl,
+        );
+        self.diff_view = Some(DiffViewState::new(diff));
+        Ok(())
+    }
+
+    fn fmgr_compare_marked(&mut self) {
+        let Some(top) = self.host.wm.top_window() else { return };
+        let files: Vec<PathBuf> = self
+            .fmgr_windows
+            .get(&top)
+            .map(|fm| {
+                fm.entries
+                    .iter()
+                    .filter(|e| e.marked && !e.is_dir)
+                    .map(|e| e.path.clone())
+                    .collect()
+            })
+            .unwrap_or_default();
+        if files.len() >= 2 {
+            if let Err(e) = self.open_diff_files(&files[0], &files[1]) {
+                self.set_status(&format!("Compare error: {e}"));
+            }
+        } else {
+            self.set_status("Mark 2 files in File Manager (Space) to compare");
+        }
+    }
+
+    fn handle_diff_key(&mut self, key: &str, ch: Option<char>) {
+        let Some(mut dv) = self.diff_view.take() else {
+            return;
+        };
+        let max_idx = dv.diff.rows.len().saturating_sub(1);
+        let page = (self.host.screen.height as usize).saturating_sub(3).max(1);
+        match (key, ch.map(|c| c.to_ascii_lowercase())) {
+            ("<esc>", _) | (_, Some('q')) => {
+                // Close diff view
+                return;
+            }
+            ("<up>", _) => dv.cursor_row = dv.cursor_row.saturating_sub(1),
+            ("<down>", _) => dv.cursor_row = (dv.cursor_row + 1).min(max_idx),
+            ("<pgup>", _) => dv.cursor_row = dv.cursor_row.saturating_sub(page),
+            ("<pgdn>", _) => dv.cursor_row = (dv.cursor_row + page).min(max_idx),
+            ("<home>", _) => dv.cursor_row = 0,
+            ("<end>", _) => dv.cursor_row = max_idx,
+            ("<left>", _) => dv.scroll_left = dv.scroll_left.saturating_sub(4),
+            ("<right>", _) => dv.scroll_left += 4,
+            ("<f8>", _) | (_, Some('n')) => {
+                if let Some(next) = dv.diff.next_hunk(dv.cursor_row) {
+                    dv.cursor_row = next;
+                }
+            }
+            ("<f7>", _) | (_, Some('p')) => {
+                if let Some(prev) = dv.diff.prev_hunk(dv.cursor_row) {
+                    dv.cursor_row = prev;
+                }
+            }
+            _ => {}
+        }
+        self.diff_view = Some(dv);
+    }
+
+    pub fn open_git_diff(&mut self) {
+        self.sync_active_cursor();
+        let Some(cur_path) = self.vm.buffers.current().map(|b| PathBuf::from(&b.name)) else {
+            return;
+        };
+        match crate::git::git_diff_file(&cur_path) {
+            Ok(out) => {
+                let fname = cur_path
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("file");
+                let _ = self.open_readonly_scratch_window(
+                    &format!("[Git Diff] {fname}"),
+                    &out,
+                    Some("diff"),
+                );
+            }
+            Err(e) => self.set_status(&format!("Git diff error: {e}")),
+        }
+    }
+
+    pub fn open_git_blame(&mut self) {
+        self.sync_active_cursor();
+        let Some(cur_path) = self.vm.buffers.current().map(|b| PathBuf::from(&b.name)) else {
+            return;
+        };
+        match crate::git::git_blame_file(&cur_path) {
+            Ok(out) => {
+                let fname = cur_path
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("file");
+                let _ = self.open_readonly_scratch_window(
+                    &format!("[Git Blame] {fname}"),
+                    &out,
+                    None,
+                );
+            }
+            Err(e) => self.set_status(&format!("Git blame error: {e}")),
+        }
+    }
+
+    /// Checks open on-disk Edit buffers for external changes and opens a reload confirmation dialog.
+    pub fn check_external_file_changes(&mut self) -> bool {
+        if self.confirm.is_some() || self.prompt.is_some() || self.form_dialog.is_some() {
+            return false;
+        }
+        let ids: Vec<BufId> = self.file_stamps.keys().copied().collect();
+        for bid in ids {
+            let Some(old_stamp) = self.file_stamps.get(&bid).copied() else {
+                continue;
+            };
+            let Some(buf) = self.vm.buffers.get(bid) else {
+                self.file_stamps.remove(&bid);
+                continue;
+            };
+            if buf.readonly {
+                continue;
+            }
+            let path = PathBuf::from(&buf.name);
+            if let Some(new_stamp) = file_stamp(&path)
+                && new_stamp != old_stamp
+            {
+                let fname = path
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or(&buf.name)
+                    .to_string();
+                let warn = if buf.changed {
+                    format!("{fname} changed on disk (unsaved edits!). Reload?")
+                } else {
+                    format!("{fname} changed on disk. Reload?")
+                };
+                self.confirm = Some(ConfirmState {
+                    action: ConfirmAction::ReloadBuffer { buf_id: bid, path },
+                    title: "File Changed".into(),
+                    message: warn,
+                    selected_btn: 0,
+                });
+                return true;
+            }
+        }
+        false
     }
 }
 

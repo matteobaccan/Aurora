@@ -425,3 +425,639 @@ fn draw_dialog_button(
         screen.set_cell(x + dx, y + 1, '▀', shadow_attr);
     }
 }
+
+// ===========================================================================
+// Interactive Aurora/32 Form Dialogs (Find, Find & Replace, Sort Options)
+// ===========================================================================
+
+/// Text input field inside a `FormDialog`.
+#[derive(Debug, Clone)]
+pub struct FormField {
+    pub label: String,
+    pub value: String,
+}
+
+/// Boolean checkbox option inside a `FormDialog`.
+#[derive(Debug, Clone)]
+pub struct FormCheck {
+    pub label: String,
+    pub checked: bool,
+    pub hotkey: char,
+}
+
+/// Which widget inside a `FormDialog` currently holds focus.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FormFocus {
+    Field(usize),
+    Check(usize),
+    OkButton,
+    CancelButton,
+}
+
+/// Kind of built-in Aurora form dialog.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FormKind {
+    Find,
+    Replace,
+    Sort,
+}
+
+/// Interactive Aurora/32 form dialog with text inputs, checkboxes, and shadowed Ok/Cancel buttons.
+#[derive(Debug, Clone)]
+pub struct FormDialog {
+    pub kind: FormKind,
+    pub title: String,
+    pub fields: Vec<FormField>,
+    pub checks: Vec<FormCheck>,
+    pub focus: FormFocus,
+}
+
+impl FormDialog {
+    pub fn find(
+        needle: &str,
+        ignore_case: bool,
+        regexp: bool,
+        whole_word: bool,
+        reverse: bool,
+        block_only: bool,
+    ) -> Self {
+        Self {
+            kind: FormKind::Find,
+            title: "Find".into(),
+            fields: vec![FormField {
+                label: "Find:".into(),
+                value: needle.into(),
+            }],
+            checks: vec![
+                FormCheck { label: "Ignore case".into(), checked: ignore_case, hotkey: 'i' },
+                FormCheck { label: "Regular expr".into(), checked: regexp, hotkey: 'x' },
+                FormCheck { label: "Whole words".into(), checked: whole_word, hotkey: 'w' },
+                FormCheck { label: "Reverse".into(), checked: reverse, hotkey: 'r' },
+                FormCheck { label: "Marked block".into(), checked: block_only, hotkey: 'b' },
+            ],
+            focus: FormFocus::Field(0),
+        }
+    }
+
+    pub fn replace(
+        needle: &str,
+        replacement: &str,
+        ignore_case: bool,
+        regexp: bool,
+        whole_word: bool,
+        block_only: bool,
+        replace_all: bool,
+    ) -> Self {
+        Self {
+            kind: FormKind::Replace,
+            title: "Find and Replace".into(),
+            fields: vec![
+                FormField {
+                    label: "Find:".into(),
+                    value: needle.into(),
+                },
+                FormField {
+                    label: "Replace:".into(),
+                    value: replacement.into(),
+                },
+            ],
+            checks: vec![
+                FormCheck { label: "Ignore case".into(), checked: ignore_case, hotkey: 'i' },
+                FormCheck { label: "Regular expr".into(), checked: regexp, hotkey: 'x' },
+                FormCheck { label: "Whole words".into(), checked: whole_word, hotkey: 'w' },
+                FormCheck { label: "Marked block".into(), checked: block_only, hotkey: 'b' },
+                FormCheck { label: "Replace all".into(), checked: replace_all, hotkey: 'a' },
+            ],
+            focus: FormFocus::Field(0),
+        }
+    }
+
+    pub fn sort(ignore_case: bool, descending: bool, numeric: bool) -> Self {
+        Self {
+            kind: FormKind::Sort,
+            title: "Sort Block Options".into(),
+            fields: vec![],
+            checks: vec![
+                FormCheck { label: "Ignore case".into(), checked: ignore_case, hotkey: 'i' },
+                FormCheck { label: "Descending order".into(), checked: descending, hotkey: 'd' },
+                FormCheck { label: "Numeric compare".into(), checked: numeric, hotkey: 'n' },
+            ],
+            focus: FormFocus::Check(0),
+        }
+    }
+
+    /// Cycles focus forward (Tab / Down).
+    pub fn focus_next(&mut self) {
+        self.focus = match self.focus {
+            FormFocus::Field(i) => {
+                if i + 1 < self.fields.len() {
+                    FormFocus::Field(i + 1)
+                } else if !self.checks.is_empty() {
+                    FormFocus::Check(0)
+                } else {
+                    FormFocus::OkButton
+                }
+            }
+            FormFocus::Check(i) => {
+                if i + 1 < self.checks.len() {
+                    FormFocus::Check(i + 1)
+                } else {
+                    FormFocus::OkButton
+                }
+            }
+            FormFocus::OkButton => FormFocus::CancelButton,
+            FormFocus::CancelButton => {
+                if !self.fields.is_empty() {
+                    FormFocus::Field(0)
+                } else if !self.checks.is_empty() {
+                    FormFocus::Check(0)
+                } else {
+                    FormFocus::OkButton
+                }
+            }
+        };
+    }
+
+    /// Cycles focus backward (Shift+Tab / Up).
+    pub fn focus_prev(&mut self) {
+        self.focus = match self.focus {
+            FormFocus::Field(0) => FormFocus::CancelButton,
+            FormFocus::Field(i) => FormFocus::Field(i - 1),
+            FormFocus::Check(0) => {
+                if !self.fields.is_empty() {
+                    FormFocus::Field(self.fields.len() - 1)
+                } else {
+                    FormFocus::CancelButton
+                }
+            }
+            FormFocus::Check(i) => FormFocus::Check(i - 1),
+            FormFocus::OkButton => {
+                if !self.checks.is_empty() {
+                    FormFocus::Check(self.checks.len() - 1)
+                } else if !self.fields.is_empty() {
+                    FormFocus::Field(self.fields.len() - 1)
+                } else {
+                    FormFocus::CancelButton
+                }
+            }
+            FormFocus::CancelButton => FormFocus::OkButton,
+        };
+    }
+
+    pub fn toggle_focused_check(&mut self) {
+        if let FormFocus::Check(i) = self.focus
+            && let Some(c) = self.checks.get_mut(i)
+        {
+            c.checked = !c.checked;
+        }
+    }
+}
+
+/// Renders a centered Aurora/32 `FormDialog` (Find / Find & Replace / Sort Options).
+pub fn render_form_dialog(
+    screen: &mut VirtualScreen,
+    form: &FormDialog,
+    palette: &AuroraPalette,
+) {
+    let sw = screen.width as i32;
+    let sh = screen.height as i32;
+    if sw < 36 || sh < 10 {
+        return;
+    }
+
+    let box_w = 56.min(sw - 4);
+    let field_rows = (form.fields.len() as i32) * 2;
+    let check_rows = form.checks.len().div_ceil(2) as i32;
+    let box_h = (4 + field_rows + check_rows + 3).min(sh - 2);
+    let x1 = (sw - box_w) / 2;
+    let y1 = (sh - box_h) / 2;
+    let x2 = x1 + box_w - 1;
+    let y2 = y1 + box_h - 1;
+
+    let bg_attr = palette.get(palette_slot::DIALOG_BG);
+    let border_attr = palette.get(palette_slot::DIALOG_BORDER);
+    let active_lbl = palette.get(palette_slot::DIALOG_ACTIVE_FIELD);
+    let field_attr = palette.get(palette_slot::FIELD);
+    let sel_chk_attr = palette.get(palette_slot::EDIT_MENU_HILITE);
+    let btn_norm = palette.get(palette_slot::BUTTON);
+    let btn_act = palette.get(palette_slot::BUTTON_ACTIVE);
+    let btn_hk = ColorAttr::from_fg_bg(4, btn_norm.bg());
+    let btn_act_hk = ColorAttr::from_fg_bg(14, btn_act.bg());
+    let shadow_attr = ColorAttr::from_fg_bg(0, 0);
+    let btn_shadow = ColorAttr::from_fg_bg(0, bg_attr.bg());
+    let b = BorderStyle::SINGLE;
+
+    // Drop shadow
+    for y in (y1 + 1)..=(y2 + 1) {
+        screen.set_cell(x2 + 1, y, ' ', shadow_attr);
+        screen.set_cell(x2 + 2, y, ' ', shadow_attr);
+    }
+    for x in (x1 + 2)..=(x2 + 2) {
+        screen.set_cell(x, y2 + 1, ' ', shadow_attr);
+    }
+
+    // Fill background + border
+    for y in y1..=y2 {
+        for x in x1..=x2 {
+            screen.set_cell(x, y, ' ', bg_attr);
+        }
+    }
+    screen.set_cell(x1, y1, b.tl, border_attr);
+    screen.set_cell(x2, y1, b.tr, border_attr);
+    screen.set_cell(x1, y2, b.bl, border_attr);
+    screen.set_cell(x2, y2, b.br, border_attr);
+    for x in (x1 + 1)..x2 {
+        screen.set_cell(x, y1, b.top, border_attr);
+        screen.set_cell(x, y2, b.bot, border_attr);
+    }
+    for y in (y1 + 1)..y2 {
+        screen.set_cell(x1, y, b.left, border_attr);
+        screen.set_cell(x2, y, b.right, border_attr);
+    }
+
+    // Title
+    screen.set_cell(x1 + 1, y1, '─', ColorAttr::from_fg_bg(14, bg_attr.bg()));
+    let title_str = format!(" {} ", form.title);
+    let tx = x1 + ((box_w - title_str.chars().count() as i32) / 2).max(2);
+    screen.write_str(tx, y1, &title_str, border_attr);
+
+    let mut cur_y = y1 + 2;
+    let mut cursor_xy = None;
+
+    // Text fields
+    let field_x = x1 + 12;
+    let field_w = (x2 - 2 - field_x).max(10);
+    for (idx, field) in form.fields.iter().enumerate() {
+        let focused = form.focus == FormFocus::Field(idx);
+        let lbl_attr = if focused { active_lbl } else { bg_attr };
+        screen.write_str(x1 + 2, cur_y, &field.label, lbl_attr);
+        for dx in 0..field_w {
+            screen.set_cell(field_x + dx, cur_y, ' ', field_attr);
+        }
+        let chars: Vec<char> = field.value.chars().collect();
+        let max_vis = field_w as usize;
+        let start = chars.len().saturating_sub(max_vis.saturating_sub(1));
+        for (i, &ch) in chars[start..].iter().enumerate() {
+            if (i as i32) < field_w {
+                screen.set_cell(field_x + i as i32, cur_y, ch, field_attr);
+            }
+        }
+        if focused {
+            let cx = field_x + ((chars.len() - start) as i32).min(field_w - 1);
+            screen.set_cell(cx, cur_y, ' ', ColorAttr::from_fg_bg(0, 14));
+            cursor_xy = Some((cx as u16, cur_y as u16));
+        }
+        cur_y += 2;
+    }
+
+    // Checkboxes (2 columns)
+    let col_w = (box_w - 4) / 2;
+    for (idx, chk) in form.checks.iter().enumerate() {
+        let row = (idx / 2) as i32;
+        let col = (idx % 2) as i32;
+        let cx = x1 + 2 + col * col_w;
+        let cy = cur_y + row;
+        if cy < y2 - 2 {
+            let focused = form.focus == FormFocus::Check(idx);
+            let attr = if focused { sel_chk_attr } else { bg_attr };
+            let mark = if chk.checked { 'x' } else { ' ' };
+            let txt = format!("[{mark}] {}", chk.label);
+            let clipped: String = txt.chars().take((col_w - 1).max(4) as usize).collect();
+            screen.write_str(cx, cy, &clipped, attr);
+        }
+    }
+
+    // Buttons at y2 - 2
+    let btn_y = y2 - 2;
+    let ok_x = x1 + (box_w / 2) - 11;
+    let can_x = x1 + (box_w / 2) + 2;
+    let ok_sel = form.focus == FormFocus::OkButton || matches!(form.focus, FormFocus::Field(_));
+    let can_sel = form.focus == FormFocus::CancelButton;
+    draw_dialog_button(
+        screen,
+        ok_x,
+        btn_y,
+        9,
+        "Ok",
+        0,
+        if ok_sel { btn_act } else { btn_norm },
+        if ok_sel { btn_act_hk } else { btn_hk },
+        btn_shadow,
+    );
+    draw_dialog_button(
+        screen,
+        can_x,
+        btn_y,
+        10,
+        "Cancel",
+        0,
+        if can_sel { btn_act } else { btn_norm },
+        if can_sel { btn_act_hk } else { btn_hk },
+        btn_shadow,
+    );
+    screen.cursor_pos = cursor_xy;
+}
+
+// ===========================================================================
+// Interactive 256-Character CP437 / ASCII Chart (`Ctrl+F11`)
+// ===========================================================================
+
+/// Interactive 16×16 CP437 / ASCII character picker dialog.
+#[derive(Debug, Clone)]
+pub struct AsciiChartDialog {
+    pub selected: u8,
+}
+
+impl Default for AsciiChartDialog {
+    fn default() -> Self {
+        Self { selected: 0xDA } // '┌' default highlight
+    }
+}
+
+impl AsciiChartDialog {
+    pub fn move_delta(&mut self, dr: i32, dc: i32) {
+        let r = (self.selected as i32 / 16 + dr).rem_euclid(16);
+        let c = (self.selected as i32 % 16 + dc).rem_euclid(16);
+        self.selected = (r * 16 + c) as u8;
+    }
+
+    pub fn selected_char(&self) -> char {
+        aurora_core::cp437_to_char(self.selected)
+    }
+}
+
+/// Renders the centered 16×16 CP437 / ASCII Chart dialog.
+pub fn render_ascii_chart(
+    screen: &mut VirtualScreen,
+    chart: &AsciiChartDialog,
+    palette: &AuroraPalette,
+) {
+    let sw = screen.width as i32;
+    let sh = screen.height as i32;
+    if sw < 42 || sh < 22 {
+        return;
+    }
+    let box_w = 56.min(sw - 2);
+    let box_h = 21.min(sh - 2);
+    let x1 = (sw - box_w) / 2;
+    let y1 = (sh - box_h) / 2;
+    let x2 = x1 + box_w - 1;
+    let y2 = y1 + box_h - 1;
+
+    let bg_attr = palette.get(palette_slot::DIALOG_BG);
+    let border_attr = palette.get(palette_slot::DIALOG_BORDER);
+    let sel_attr = palette.get(palette_slot::EDIT_MENU_HILITE);
+    let info_attr = palette.get(palette_slot::FIELD);
+    let hdr_attr = ColorAttr::from_fg_bg(4, bg_attr.bg());
+    let shadow_attr = ColorAttr::from_fg_bg(0, 0);
+    let b = BorderStyle::SINGLE;
+
+    for y in (y1 + 1)..=(y2 + 1) {
+        screen.set_cell(x2 + 1, y, ' ', shadow_attr);
+        screen.set_cell(x2 + 2, y, ' ', shadow_attr);
+    }
+    for x in (x1 + 2)..=(x2 + 2) {
+        screen.set_cell(x, y2 + 1, ' ', shadow_attr);
+    }
+    for y in y1..=y2 {
+        for x in x1..=x2 {
+            screen.set_cell(x, y, ' ', bg_attr);
+        }
+    }
+    screen.set_cell(x1, y1, b.tl, border_attr);
+    screen.set_cell(x2, y1, b.tr, border_attr);
+    screen.set_cell(x1, y2, b.bl, border_attr);
+    screen.set_cell(x2, y2, b.br, border_attr);
+    for x in (x1 + 1)..x2 {
+        screen.set_cell(x, y1, b.top, border_attr);
+        screen.set_cell(x, y2, b.bot, border_attr);
+    }
+    for y in (y1 + 1)..y2 {
+        screen.set_cell(x1, y, b.left, border_attr);
+        screen.set_cell(x2, y, b.right, border_attr);
+    }
+    let title = " ASCII / CP437 Chart ";
+    let tx = x1 + (box_w - title.len() as i32) / 2;
+    screen.write_str(tx, y1, title, border_attr);
+
+    // Column hex headers 0..F
+    screen.write_str(x1 + 5, y1 + 1, " 0  1  2  3  4  5  6  7  8  9  A  B  C  D  E  F", hdr_attr);
+
+    for row in 0..16i32 {
+        let cy = y1 + 2 + row;
+        if cy >= y2 - 1 {
+            break;
+        }
+        screen.write_str(x1 + 2, cy, &format!("{:X}0", row), hdr_attr);
+        for col in 0..16i32 {
+            let code = (row * 16 + col) as u8;
+            let ch = aurora_core::cp437_to_char(code);
+            let glyph = if ch.is_control() { '·' } else { ch };
+            let cx = x1 + 5 + col * 3;
+            let attr = if code == chart.selected { sel_attr } else { bg_attr };
+            screen.set_cell(cx, cy, ' ', attr);
+            screen.set_cell(cx + 1, cy, glyph, attr);
+            screen.set_cell(cx + 2, cy, ' ', attr);
+        }
+    }
+
+    // Bottom info bar inside dialog
+    let ch = chart.selected_char();
+    let glyph = if ch.is_control() { '·' } else { ch };
+    let info = format!(
+        " Dec:{:3}  Hex:0x{:02X}  Char:'{}'  |  Enter=Insert  Esc=Close",
+        chart.selected, chart.selected, glyph
+    );
+    let inner_w = (box_w - 2) as usize;
+    for dx in 0..inner_w {
+        screen.set_cell(x1 + 1 + dx as i32, y2 - 1, ' ', info_attr);
+    }
+    let clipped: String = info.chars().take(inner_w).collect();
+    screen.write_str(x1 + 1, y2 - 1, &clipped, info_attr);
+    screen.cursor_pos = None;
+}
+
+// ===========================================================================
+// Side-by-Side Diff Viewer (`File -> Compare` / `aurora --diff`)
+// ===========================================================================
+
+/// Interactive synchronized side-by-side diff viewer state.
+#[derive(Debug, Clone)]
+pub struct DiffViewState {
+    pub diff: aurora_buffer::DiffResult,
+    pub scroll_top: usize,
+    pub scroll_left: usize,
+    pub cursor_row: usize,
+}
+
+impl DiffViewState {
+    pub fn new(diff: aurora_buffer::DiffResult) -> Self {
+        let first_hunk = diff.next_hunk(0).unwrap_or(0);
+        Self {
+            diff,
+            scroll_top: first_hunk.saturating_sub(3),
+            scroll_left: 0,
+            cursor_row: first_hunk,
+        }
+    }
+
+    pub fn ensure_visible(&mut self, vis_rows: usize) {
+        let vr = vis_rows.max(1);
+        if self.cursor_row < self.scroll_top {
+            self.scroll_top = self.cursor_row;
+        } else if self.cursor_row >= self.scroll_top + vr {
+            self.scroll_top = self.cursor_row + 1 - vr;
+        }
+    }
+}
+
+/// Renders a full-screen borderless Aurora VGA side-by-side diff view.
+pub fn render_diff_view(
+    screen: &mut VirtualScreen,
+    state: &mut DiffViewState,
+    palette: &AuroraPalette,
+) {
+    let w = screen.width as i32;
+    let h = screen.height as i32;
+    if w < 20 || h < 5 {
+        return;
+    }
+
+    let title_attr = palette.get(palette_slot::EDIT_TITLE);
+    let sub_attr = palette.get(palette_slot::EDIT_MENU);
+    let eq_attr = palette.get(palette_slot::EDIT_TEXT);
+    let cur_attr = palette.get(palette_slot::EDIT_CURSOR_LINE);
+    let add_attr = ColorAttr::from_fg_bg(15, 2); // white on green
+    let rem_attr = ColorAttr::from_fg_bg(15, 4); // white on red
+    let mod_attr = ColorAttr::from_fg_bg(14, 3); // yellow on cyan
+    let div_attr = ColorAttr::from_fg_bg(11, eq_attr.bg());
+    let lnum_attr = ColorAttr::from_fg_bg(7, eq_attr.bg());
+
+    // Row 0: Title (left) + summary counters (right-aligned so always visible!)
+    for x in 0..w {
+        screen.set_cell(x, 0, ' ', title_attr);
+    }
+    let short_name = |s: &str| -> String {
+        std::path::Path::new(s)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or(s)
+            .to_string()
+    };
+    let right_stat = format!(
+        " +{} -{} ~{}  Row {}/{} ",
+        state.diff.added,
+        state.diff.removed,
+        state.diff.modified,
+        (state.cursor_row + 1).min(state.diff.rows.len().max(1)),
+        state.diff.rows.len(),
+    );
+    let r_len = right_stat.chars().count() as i32;
+    let left_budget = (w - r_len).max(1) as usize;
+    let left_title: String = format!(
+        "─ Compare: {} <> {}",
+        short_name(&state.diff.left_title),
+        short_name(&state.diff.right_title),
+    )
+    .chars()
+    .take(left_budget)
+    .collect();
+    screen.write_str(0, 0, &left_title, title_attr);
+    screen.write_str((w - r_len).max(0), 0, &right_stat, title_attr);
+
+    // Row 1: Pane headers + navigation hints
+    let mid_x = w / 2;
+    for x in 0..w {
+        screen.set_cell(x, 1, ' ', sub_attr);
+    }
+    let left_hdr: String = format!(" LEFT: {}", state.diff.left_title)
+        .chars()
+        .take(mid_x as usize)
+        .collect();
+    let right_hdr: String = format!(
+        " RIGHT: {}   [n/p=Diff  Arrows=Scroll  Esc=Close]",
+        state.diff.right_title
+    )
+    .chars()
+    .take((w - mid_x - 1).max(0) as usize)
+    .collect();
+    screen.write_str(0, 1, &left_hdr, sub_attr);
+    screen.set_cell(mid_x, 1, '│', sub_attr);
+    screen.write_str(mid_x + 1, 1, &right_hdr, sub_attr);
+
+    let vis_rows = (h - 2).max(1) as usize;
+    state.ensure_visible(vis_rows);
+
+    let pane_w = (mid_x - 6).max(1) as usize;
+    let right_pane_w = (w - mid_x - 7).max(1) as usize;
+
+    for row_off in 0..vis_rows {
+        let y = 2 + row_off as i32;
+        let idx = state.scroll_top + row_off;
+        if let Some(drow) = state.diff.rows.get(idx) {
+            let is_cur = idx == state.cursor_row;
+            let (l_attr, r_attr) = match drow.kind {
+                aurora_buffer::DiffRowKind::Equal => {
+                    let a = if is_cur { cur_attr } else { eq_attr };
+                    (a, a)
+                }
+                aurora_buffer::DiffRowKind::Added => (eq_attr, add_attr),
+                aurora_buffer::DiffRowKind::Removed => (rem_attr, eq_attr),
+                aurora_buffer::DiffRowKind::Modified => (mod_attr, mod_attr),
+            };
+            let marker = if is_cur { '►' } else { '│' };
+
+            // Left pane
+            for x in 0..mid_x {
+                screen.set_cell(x, y, ' ', l_attr);
+            }
+            let lnum = drow
+                .left_line
+                .map(|n| format!("{n:>4} "))
+                .unwrap_or_else(|| "     ".into());
+            screen.write_str(0, y, &lnum, if is_cur { cur_attr } else { lnum_attr });
+            let ltxt: String = drow
+                .left_text
+                .chars()
+                .skip(state.scroll_left)
+                .take(pane_w)
+                .collect();
+            screen.write_str(5, y, &ltxt, l_attr);
+
+            // Divider
+            screen.set_cell(
+                mid_x,
+                y,
+                marker,
+                if is_cur {
+                    ColorAttr::from_fg_bg(14, div_attr.bg())
+                } else {
+                    div_attr
+                },
+            );
+
+            // Right pane
+            for x in (mid_x + 1)..w {
+                screen.set_cell(x, y, ' ', r_attr);
+            }
+            let rnum = drow
+                .right_line
+                .map(|n| format!("{n:>4} "))
+                .unwrap_or_else(|| "     ".into());
+            screen.write_str(mid_x + 1, y, &rnum, if is_cur { cur_attr } else { lnum_attr });
+            let rtxt: String = drow
+                .right_text
+                .chars()
+                .skip(state.scroll_left)
+                .take(right_pane_w)
+                .collect();
+            screen.write_str(mid_x + 6, y, &rtxt, r_attr);
+        } else {
+            for x in 0..w {
+                screen.set_cell(x, y, ' ', eq_attr);
+            }
+            screen.set_cell(mid_x, y, '│', div_attr);
+        }
+    }
+    screen.cursor_pos = None;
+}

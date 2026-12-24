@@ -13,6 +13,9 @@
 mod app;
 mod extras;
 mod fmgr;
+mod git;
+mod help;
+mod linedraw;
 
 use app::{AuroraApp, TuiHost};
 #[cfg(test)]
@@ -46,6 +49,7 @@ fn main() {
     let mut parse_dir: Option<PathBuf> = None;
     let mut palette_file: Option<PathBuf> = None;
     let mut desk_file: Option<PathBuf> = None;
+    let mut diff_pair: Option<(PathBuf, PathBuf)> = None;
     let mut files: Vec<PathBuf> = Vec::new();
     let mut render_preview = false;
     let mut render_ansi = false;
@@ -84,6 +88,10 @@ fn main() {
             "--desk" | "-p" if i + 1 < args.len() => {
                 desk_file = Some(PathBuf::from(&args[i + 1]));
                 i += 2;
+            }
+            "--diff" if i + 2 < args.len() => {
+                diff_pair = Some((PathBuf::from(&args[i + 1]), PathBuf::from(&args[i + 2])));
+                i += 3;
             }
             "--preview" => {
                 render_preview = true;
@@ -199,6 +207,13 @@ fn main() {
 
     if let Some(df) = desk_file {
         let _ = app.load_desktop(&df);
+    }
+
+    if let Some((left, right)) = diff_pair
+        && let Err(e) = app.open_diff_files(&left, &right)
+    {
+        eprintln!("Diff error: {e}");
+        std::process::exit(1);
     }
 
     if render_preview {
@@ -344,6 +359,7 @@ fn print_usage() {
     println!("  aurora <file[:line]> [...]    Open one or more files in MDI Edit windows");
     println!("  --aml-dir, --bootpath <dir>   Load MAIN.AML, MENU.AML, COLOR.AML, SYNTAX.AML from <dir>");
     println!("  --desk, -p <file.dsk|prj>     Restore windows from a desktop or project file");
+    println!("  --diff <file1> <file2>        Launch synchronized side-by-side Diff view");
     println!();
     println!("Utility / batch flags:");
     println!("  --run, -x <script.aml>        Compile and execute an AML script");
@@ -742,5 +758,177 @@ mod tests {
         );
         let io_res = vm.eval_source("test_io.aml", &io_code, &mut host).unwrap();
         assert_eq!(io_res.to_aml_string(), "line one|2");
+    }
+
+    #[test]
+    fn v030_all_ten_new_features_end_to_end() {
+        let tmp = std::env::temp_dir().join("aurora_rs_v030_e2e_test");
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+        let file_rs = tmp.join("sample.rs");
+        let file_v2 = tmp.join("sample_v2.rs");
+        std::fs::write(
+            &file_rs,
+            "fn hello() {\n    let x = 42;\n    println!(\"hi\");\n}\n",
+        )
+        .unwrap();
+        std::fs::write(
+            &file_v2,
+            "fn hello() {\n    let x = 99;\n    println!(\"hi\");\n    // added\n}\n",
+        )
+        .unwrap();
+
+        let mut app = AuroraApp::boot(&tmp, &tmp, std::slice::from_ref(&file_rs), 100, 28).unwrap();
+        app.host.use_os_clipboard = false;
+
+        // 1. Built-in standalone syntax highlighting (without external SYN/*.AML!)
+        let top = app.host.wm.top_window().unwrap();
+        assert_eq!(
+            app.host.wm.get(top).unwrap().syntax_obj.as_deref(),
+            Some("builtin:rs")
+        );
+        assert!(aurora_syntax::builtins::for_extension("py").is_some());
+        assert!(aurora_syntax::builtins::for_extension("json").is_some());
+        assert!(aurora_syntax::builtins::for_extension("sql").is_some());
+        assert!(aurora_syntax::builtins::for_extension("yaml").is_some());
+
+        // 2. Live Palette Picker (6 built-in classic themes + live preview & Esc restore)
+        let orig_pal = app.host.wm.palette.clone();
+        assert_eq!(aurora_core::AuroraPalette::builtin_themes().len(), 6);
+        app.open_palette_picker();
+        app.handle_event(key("<down>")); // preview Fluorescent
+        assert_ne!(app.host.wm.palette, orig_pal);
+        app.handle_event(key("<esc>")); // cancel restores original
+        assert_eq!(app.host.wm.palette, orig_pal);
+        app.open_palette_picker();
+        app.handle_event(key("<down>"));
+        app.handle_event(key("<enter>")); // apply Fluorescent
+        assert_eq!(app.host.wm.palette, aurora_core::AuroraPalette::fluorescent());
+        // Switch back to default for readability checks
+        app.host.wm.set_palette(orig_pal);
+
+        // 3. Complete Find/Replace/Sort Form Dialogs with checkboxes
+        app.handle_event(key("<ctrl f>"));
+        assert!(app.form_dialog.is_some());
+        app.render();
+        let snap_find = app.host.screen.snapshot_text();
+        assert!(snap_find.iter().any(|l| l.contains("Find") && l.contains("─")));
+        assert!(snap_find.iter().any(|l| l.contains("Ignore case") && l.contains("Regular expr")));
+        for c in "42".chars() {
+            app.handle_event(ch_key(c));
+        }
+        app.handle_event(key("<enter>"));
+        assert!(app.form_dialog.is_none());
+        let cid = app.vm.buffers.current_cursor_id().unwrap();
+        assert_eq!(app.vm.buffers.cursor(cid).unwrap().pos.row, 2);
+
+        // 4. Line Drawing Mode (<ctrl d>) + ASCII/CP437 Chart (<ctrl f11>)
+        app.handle_event(key("<ctrl pgup>"));
+        app.handle_event(key("<ctrl d>"));
+        assert_eq!(app.line_draw, crate::linedraw::LineDrawStyle::Single);
+        app.handle_event(key("<right>"));
+        app.handle_event(key("<down>"));
+        app.handle_event(key("<ctrl d>")); // turn off
+        assert_eq!(app.line_draw, crate::linedraw::LineDrawStyle::Off);
+        // Cell (1,2) turned a corner right->down into '┐'!
+        let row1 = app.vm.buffers.current().unwrap().get_text(1, 1, None);
+        assert!(row1.starts_with("─┐"), "Expected CP437 corner '─┐', got: {row1}");
+        // ASCII / CP437 Chart (<ctrl f11>) inserts selected glyph '┌' (0xDA)
+        app.handle_event(key("<ctrl f11>"));
+        assert!(app.ascii_chart.is_some());
+        app.render();
+        let snap_chart = app.host.screen.snapshot_text();
+        assert!(snap_chart.iter().any(|l| l.contains("ASCII / CP437 Chart")));
+        app.handle_event(key("<enter>"));
+        assert!(app.ascii_chart.is_none());
+        let row2 = app.vm.buffers.current().unwrap().get_text(2, 1, None);
+        assert!(row2.contains('┌'), "Expected inserted '┌' from CP437 chart, got: {row2}");
+
+        // 5. Split Window + Interactive Toolbar + Mouse drag/resize + Scrollbar
+        app.handle_event(key("<ctrl f8>")); // Toolbar ON
+        let top_w = app.host.wm.top_window().unwrap();
+        assert!(app.host.wm.get(top_w).unwrap().has_toolbar);
+        app.render();
+        let snap_tb = app.host.screen.snapshot_text();
+        assert!(snap_tb.iter().any(|l| l.contains("[New]") && l.contains("[Diff]")));
+        app.split_active_window(false); // Split Vertical -> 2 side-by-side windows on same buffer!
+        assert_eq!(app.host.wm.window_count(), 2);
+        // Resize & Move restored window via mouse events (CornerBottomRight resize + TitleBar drag)
+        let w2 = app.host.wm.top_window().unwrap();
+        let r0 = app.host.wm.get(w2).unwrap().rect;
+        app.handle_event(aurora_tui::InputEvent::Mouse {
+            aml_name: "<lbutton>".into(),
+            x: r0.x2 as u16,
+            y: r0.y2 as u16,
+        });
+        app.handle_event(aurora_tui::InputEvent::Mouse {
+            aml_name: "<lmouse>".into(),
+            x: (r0.x2 - 4) as u16,
+            y: (r0.y2 - 5) as u16,
+        });
+        app.handle_event(aurora_tui::InputEvent::Mouse {
+            aml_name: "<lrelease>".into(),
+            x: (r0.x2 - 4) as u16,
+            y: (r0.y2 - 5) as u16,
+        });
+        let r_before = app.host.wm.get(w2).unwrap().rect;
+        assert_eq!(r_before.y2, r0.y2 - 5);
+        app.handle_event(aurora_tui::InputEvent::Mouse {
+            aml_name: "<lbutton>".into(),
+            x: (r_before.x1 + 5) as u16,
+            y: r_before.y1 as u16,
+        });
+        app.handle_event(aurora_tui::InputEvent::Mouse {
+            aml_name: "<lmouse>".into(),
+            x: (r_before.x1 + 7) as u16,
+            y: (r_before.y1 + 2) as u16,
+        });
+        app.handle_event(aurora_tui::InputEvent::Mouse {
+            aml_name: "<lrelease>".into(),
+            x: (r_before.x1 + 7) as u16,
+            y: (r_before.y1 + 2) as u16,
+        });
+        let r_after = app.host.wm.get(w2).unwrap().rect;
+        assert_eq!(r_after.y1, r_before.y1 + 2);
+
+        // 6. Integrated F1 Help browser
+        app.handle_event(key("<f1>"));
+        assert!(app.popup.is_some());
+        app.handle_event(key("<enter>")); // opens [Help] Quick Reference window
+        let help_top = app.host.wm.top_window().unwrap();
+        assert!(app.host.wm.get(help_top).unwrap().title.contains("[Help]"));
+
+        // 7. Side-by-Side Diff View (`open_diff_files` + `n` next hunk + `Esc`)
+        app.open_diff_files(&file_rs, &file_v2).unwrap();
+        assert!(app.diff_view.is_some());
+        app.render();
+        let snap_diff = app.host.screen.snapshot_text();
+        assert!(snap_diff[0].contains("Compare:") && snap_diff[0].contains("+1") && snap_diff[0].contains("~1"));
+        app.handle_event(ch_key('n'));
+        app.handle_event(key("<esc>"));
+        assert!(app.diff_view.is_none());
+
+        // 8. File Watcher Auto-Reload
+        // Modify `file_rs` externally on disk with different size -> triggers reload confirmation!
+        std::fs::write(&file_rs, "// externally updated content on disk!\n").unwrap();
+        assert!(app.check_external_file_changes());
+        assert!(app.confirm.is_some());
+        app.render();
+        let snap_reload = app.host.screen.snapshot_text();
+        assert!(snap_reload.iter().any(|l| l.contains("changed on disk")));
+        app.handle_event(ch_key('y')); // Confirm reload
+        assert!(app.confirm.is_none());
+        let bid_rs = app.host.wm.get(top).unwrap().buf_id.unwrap();
+        assert_eq!(
+            app.vm.buffers.get(bid_rs).unwrap().get_text(1, 1, None),
+            "// externally updated content on disk!"
+        );
+
+        // 9. Lightweight Git integration (queries current repo if inside git tree)
+        if let Some(gs) = crate::git::query_dir_status(Path::new(".")) {
+            assert!(!gs.branch.is_empty());
+        }
+
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }

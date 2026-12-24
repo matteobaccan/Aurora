@@ -61,5 +61,17 @@ Legend: `[ ]` To do · `[~]` In progress · `[x]` Completed and tested
 - [x] Macro List dialog (`Ctrl+F12`) loading `MACRO\MACLIST.DAT` with 62 built-in entries and direct `.AML` execution (`M8`)
 - [x] Desktop, prompt history, and project (`default.dsk` / `default.prj`) save/restore (`M7`, `M8`)
 - [x] Interactive Key Macro recorder & playback (`F7` record/stop, `F8` play) + `assignkey`/`playkey` (`M7`, `M8`)
-- [x] As-you-type translations (`TRAN.AML`, `Alt+T` toggle) (`M8`)
-- [x] OS shell execution and captured-output buffers (`Alt+R`, `system`, `runcap`) (`M8`)
+- [x] As-you-type translations (`TRAN.AML`, `Alt+F4` toggle) (`M8`)
+- [x] OS shell execution and captured-output buffers (`Alt+F8`, `system`, `runcap`) (`M8`)
+
+## 8. v0.3.0 Standalone & Modern Enhancements
+- [x] Built-in out-of-the-box syntax highlighting for 15 language families (`aurora-syntax/src/builtins.rs`: Rust, C/C++, Java/Go/C#, Python, JS/TS, HTML/XML, CSS, JSON, YAML, TOML, SQL, Markdown, Shell/PowerShell/Batch, AML, Diff)
+- [x] All 5 classic Aurora/32 palettes (`BLUGREEN`, `FLUORESC`, `GREENCH`, `REDBLUE`, `WIMBLEDN`) + `Monochrome` with live preview switcher (`Set -> Color Palette..`)
+- [x] Full interactive Aurora form dialogs (`FormDialog`) with checkboxes for **Find** (`Ctrl+F`), **Find & Replace** (`Ctrl+G`), and **Sort Block** (`Block -> Sort`)
+- [x] Neighbor-aware CP437 **Line Drawing Mode** (`Ctrl+D` / `Set -> Line Style`) and 16×16 **ASCII/CP437 Chart** (`Ctrl+F11` / `Alt+=`)
+- [x] **Split Window** (`Window -> Split Horz/Vert`), interactive **Toolbar** (`Ctrl+F8`), clickable **Scrollbars**, and mouse **MDI drag & resize**
+- [x] Integrated **`F1` Help** multi-topic browser (built-in manual + `DOC/*.DOX` auto-loader)
+- [x] Synchronized **Side-by-Side Diff** engine and full-screen VGA viewer (`aurora --diff a b`, `File -> Compare Files..`, File Manager `Compare Marked Files`)
+- [x] **File Watcher & Auto-Reload** confirmation dialog for externally modified files
+- [x] Optional zero-dependency **Git Integration** (`[git:<branch>]`, File Manager status badges `[M]`/`[A]`/`[?]`/`[D]`, `File -> Git Diff`, `File -> Git Blame`)
+- [x] **Large-File Fast Path** (100k+ lines / 10 MB+): zero-copy UTF-8 load, `large_file_mode` (`LG`), and byte-level `fast_find_literal` search

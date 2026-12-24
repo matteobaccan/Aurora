@@ -6,13 +6,18 @@
 
 pub mod buffer;
 pub mod cursor;
+pub mod diff;
 pub mod line;
 pub mod mark;
 pub mod undo;
 
 pub use aurora_core::{BookId, BufId, CursId, LineEnding, MarkId, Position, Result, TextEncoding};
-pub use buffer::{Buffer, BufferMatch, CaseMode, JustifyMode, SortOptions, detab_string, entab_string};
+pub use buffer::{
+    Buffer, BufferMatch, CaseMode, JustifyMode, LARGE_FILE_BYTES, LARGE_FILE_LINES, SortOptions,
+    detab_string, entab_string,
+};
 pub use cursor::{Bookmark, Cursor};
+pub use diff::{DiffResult, DiffRow, DiffRowKind, diff_lines};
 pub use line::{Line, LineFlags};
 pub use mark::{Mark, MarkType};
 pub use undo::{UndoGroup, UndoOp, UndoStack};
@@ -585,5 +590,59 @@ mod tests {
         mgr.get_mut(b1).unwrap().delete_block(&mch);
         assert_eq!(mgr.get(b1).unwrap().line_count(), 2);
         assert_eq!(mgr.get(b1).unwrap().get_text(2, 1, None), "=-=-");
+    }
+
+    #[test]
+    fn side_by_side_diff_and_hunk_navigation() {
+        let left = vec!["alpha", "beta", "gamma", "delta", "epsilon"];
+        let right = vec!["alpha", "BETA_MOD", "gamma", "extra_line", "delta", "epsilon"];
+        let d = diff_lines("a.txt", &left, "b.txt", &right);
+        assert_eq!(d.equal, 4);
+        assert_eq!(d.modified, 1);
+        assert_eq!(d.added, 1);
+        assert_eq!(d.removed, 0);
+        assert_eq!(d.diff_count(), 2);
+        let h1 = d.next_hunk(0).unwrap();
+        assert_eq!(d.rows[h1].kind, DiffRowKind::Modified);
+        let h2 = d.next_hunk(h1).unwrap();
+        assert_eq!(d.rows[h2].kind, DiffRowKind::Added);
+        assert_eq!(d.prev_hunk(h2), Some(h1));
+    }
+
+    #[test]
+    fn large_file_mode_fast_load_and_literal_search() {
+        // Generate 110,000 lines (> LARGE_FILE_LINES) and verify fast load + literal search
+        let mut raw = String::with_capacity(3_000_000);
+        for i in 1..=110_000usize {
+            if i == 98_765 {
+                raw.push_str("log_entry: CRITICAL_NEEDLE_98765 happened\n");
+            } else {
+                raw.push_str("log_entry: normal operational message line\n");
+            }
+        }
+        let buf = Buffer::load_bytes(
+            BufId::new(1),
+            "huge.log",
+            raw.as_bytes(),
+            None,
+            TextEncoding::Utf8,
+        );
+        assert!(buf.large_file_mode);
+        assert_eq!(buf.line_count(), 110_000);
+
+        let opt_ci = aurora_regex::SearchOptions::from_aml_flags("i");
+        let hit = buf
+            .find("critical_needle_98765", Position::new(1, 1), opt_ci, None, false)
+            .unwrap()
+            .expect("must find needle in 110k-line buffer");
+        assert_eq!(hit.row, 98_765);
+        assert_eq!(hit.col, 12);
+
+        let opt_rev = aurora_regex::SearchOptions::from_aml_flags("r");
+        let hit_rev = buf
+            .find("CRITICAL_NEEDLE_98765", Position::new(110_000, 1), opt_rev, None, false)
+            .unwrap()
+            .expect("must find needle in reverse");
+        assert_eq!(hit_rev.row, 98_765);
     }
 }

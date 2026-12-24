@@ -62,6 +62,7 @@ pub struct FileManagerState {
     pub entries: Vec<FmgrEntry>,
     pub sort: FmgrSort,
     pub filter: Option<String>,
+    pub git: Option<crate::git::GitDirStatus>,
 }
 
 impl FileManagerState {
@@ -72,9 +73,24 @@ impl FileManagerState {
             entries: Vec::new(),
             sort,
             filter: None,
+            git: None,
         };
         st.refresh()?;
         Ok(st)
+    }
+
+    /// Formats the File Manager Row 0 title bar (including `[git:<branch>]` inside a Git repo).
+    pub fn display_title(&self) -> String {
+        let base = format!(
+            "{}\\{}",
+            self.dir.display(),
+            self.filter.as_deref().unwrap_or("*.*")
+        );
+        if let Some(g) = &self.git {
+            format!("{base}  [git:{}]", g.branch)
+        } else {
+            base
+        }
     }
 
     pub fn refresh(&mut self) -> Result<()> {
@@ -159,6 +175,7 @@ impl FileManagerState {
         self.entries.clear();
         self.entries.extend(dirs);
         self.entries.extend(files);
+        self.git = crate::git::query_dir_status(&self.dir);
         Ok(())
     }
 
@@ -293,14 +310,27 @@ impl FileManagerState {
                 if e.readonly { 'R' } else { '─' },
             );
             let mark_prefix = if e.marked { "*" } else { "" };
+            let git_badge = if !e.is_parent {
+                self.git.as_ref().and_then(|g| {
+                    let key = if cfg!(windows) {
+                        e.name.to_ascii_lowercase()
+                    } else {
+                        e.name.clone()
+                    };
+                    g.badges.get(&key).map(|b| format!("  [{b}]"))
+                })
+            } else {
+                None
+            };
+            let g_sfx = git_badge.as_deref().unwrap_or("");
             let line_text = if e.is_dir {
                 format!(
-                    "{date_str} {time_str} {attr_str} {:>10} {mark_prefix}{}\\",
+                    "{date_str} {time_str} {attr_str} {:>10} {mark_prefix}{}\\{g_sfx}",
                     "", e.name
                 )
             } else {
                 format!(
-                    "{date_str} {time_str} {attr_str} {:>10} {mark_prefix}{}",
+                    "{date_str} {time_str} {attr_str} {:>10} {mark_prefix}{}{g_sfx}",
                     format_size(e.size),
                     e.name
                 )

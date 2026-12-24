@@ -1,6 +1,6 @@
 # Aurora-RS User Guide
 
-Complete reference for using **Aurora-RS v0.2.0** ([https://github.com/matteobaccan/Aurora](https://github.com/matteobaccan/Aurora)), the cross-platform Rust rewrite of **The Aurora Editor/32 v3.3**.
+Complete reference for using **Aurora-RS v0.3.0** ([https://github.com/matteobaccan/Aurora](https://github.com/matteobaccan/Aurora)), the cross-platform Rust rewrite of **The Aurora Editor/32 v3.3**.
 
 ---
 
@@ -21,6 +21,7 @@ aurora [OPTIONS] [PATH...]
 | `aurora <file>/b<N>` | Opens `<file>` in **Fixed-Record Binary Edit mode** (e.g. `README.md/b16` for 16 bytes/row with CP437 glyphs). |
 | `aurora --aml-dir <dir> [path]` | Loads `MAIN.AML`, `MENU.AML`, `COLOR.AML`, `SYNTAX.AML`, and `TRAN.AML` from `<dir>` (alias: `--bootpath`). |
 | `aurora --desk <file.dsk\|prj>` | Restores open windows and cursor positions from a desktop/project file (alias: `-p`). |
+| `aurora --diff <file1> <file2>` | Launches the synchronized side-by-side Diff view (`n`/`p` jump hunks, `Esc` closes). |
 
 ### Non-Interactive / Utility Flags
 

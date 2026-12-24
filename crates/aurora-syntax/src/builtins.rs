@@ -1,0 +1,325 @@
+// Copyright (c) 2026 Matteo Baccan
+// https://github.com/matteobaccan/Aurora
+// SPDX-License-Identifier: MIT
+
+//! Built-in out-of-the-box syntax highlighting profiles for modern and classic languages.
+//!
+//! Used automatically by Aurora-RS whenever external `SYN/*.AML` files are not loaded or
+//! do not cover the opened file's extension.
+
+use crate::{SyntaxColors, SyntaxDef, SyntaxOptions};
+use aurora_core::ColorAttr;
+
+fn default_vga_colors() -> SyntaxColors {
+    SyntaxColors {
+        keyword: ColorAttr::from_fg_bg(11, 1),        // brightcyan on blue
+        symbol1: ColorAttr::from_fg_bg(14, 1),        // yellow on blue
+        symbol2: ColorAttr::from_fg_bg(11, 1),        // brightcyan on blue
+        string: ColorAttr::from_fg_bg(10, 1),         // brightgreen on blue
+        numeric: ColorAttr::from_fg_bg(13, 1),        // brightmagenta on blue
+        eol_comment1: ColorAttr::from_fg_bg(7, 1),    // silver gray on blue
+        eol_comment2: ColorAttr::from_fg_bg(7, 1),    // silver gray on blue
+        block_comment1: ColorAttr::from_fg_bg(7, 1),  // silver gray on blue
+        block_comment2: ColorAttr::from_fg_bg(7, 1),  // silver gray on blue
+    }
+}
+
+fn base_def(name: &str, ignore_case: bool) -> SyntaxDef {
+    let mut def = SyntaxDef::new(name);
+    def.options = SyntaxOptions {
+        show_in_block: true,
+        show_on_cursor_line: false,
+        show_in_closed_folds: false,
+        foreground_only: true,
+        ignore_case,
+        highlight_numbers: true,
+    };
+    def.colors = default_vga_colors();
+    def
+}
+
+/// Returns a built-in `SyntaxDef` for the given file extension (with or without leading `.`).
+pub fn for_extension(ext: &str) -> Option<SyntaxDef> {
+    let e = ext.trim().trim_start_matches('.').to_ascii_lowercase();
+    match e.as_str() {
+        "rs" => Some(rust_syntax()),
+        "c" | "h" | "cpp" | "hpp" | "cc" | "cxx" | "hh" => Some(c_cpp_syntax()),
+        "java" | "kt" | "cs" | "go" => Some(java_like_syntax()),
+        "py" | "pyw" => Some(python_syntax()),
+        "js" | "jsx" | "mjs" | "cjs" | "ts" | "tsx" => Some(js_ts_syntax()),
+        "html" | "htm" | "xml" | "svg" => Some(html_xml_syntax()),
+        "css" | "scss" | "less" => Some(css_syntax()),
+        "json" | "jsonc" => Some(json_syntax()),
+        "yml" | "yaml" => Some(yaml_syntax()),
+        "toml" | "ini" | "cfg" | "conf" => Some(toml_ini_syntax()),
+        "sql" => Some(sql_syntax()),
+        "md" | "markdown" | "dox" => Some(markdown_syntax()),
+        "sh" | "bash" | "zsh" | "ps1" | "bat" | "cmd" => Some(shell_syntax()),
+        "aml" => Some(aml_syntax()),
+        "diff" | "patch" => Some(diff_syntax()),
+        _ => None,
+    }
+}
+
+/// Returns the list of built-in language names.
+pub fn supported_languages() -> &'static [&'static str] {
+    &[
+        "Rust",
+        "C/C++",
+        "Java/Go/C#",
+        "Python",
+        "JavaScript/TypeScript",
+        "HTML/XML",
+        "CSS/SCSS",
+        "JSON",
+        "YAML",
+        "TOML/INI",
+        "SQL",
+        "Markdown",
+        "Shell/PowerShell/Batch",
+        "AML",
+        "Diff/Patch",
+    ]
+}
+
+fn rust_syntax() -> SyntaxDef {
+    let mut s = base_def("Rust", false);
+    s.symbol_set_1 = "(){}[]+-*/%=!<>&|^~?:;.,#@".into();
+    s.string_chars = "\"".into();
+    s.escape_char = Some('\\');
+    s.eol_comment_1 = "//".into();
+    s.block_comment_1_start = "/*".into();
+    s.block_comment_1_end = "*/".into();
+    s.add_keywords([
+        "as", "async", "await", "break", "const", "continue", "crate", "dyn", "else", "enum",
+        "extern", "false", "fn", "for", "if", "impl", "in", "let", "loop", "match", "mod",
+        "move", "mut", "pub", "ref", "return", "self", "Self", "static", "struct", "super",
+        "trait", "true", "type", "unsafe", "use", "where", "while", "bool", "char", "str",
+        "u8", "u16", "u32", "u64", "u128", "usize", "i8", "i16", "i32", "i64", "i128", "isize",
+        "f32", "f64", "Option", "Some", "None", "Result", "Ok", "Err", "Vec", "String", "Box",
+    ]);
+    s
+}
+
+fn c_cpp_syntax() -> SyntaxDef {
+    let mut s = base_def("C/C++", false);
+    s.symbol_set_1 = "(){}[]+-*/%=!<>&|^~?:;.,#".into();
+    s.string_chars = "\"'".into();
+    s.escape_char = Some('\\');
+    s.eol_comment_1 = "//".into();
+    s.block_comment_1_start = "/*".into();
+    s.block_comment_1_end = "*/".into();
+    s.add_keywords([
+        "auto", "break", "case", "char", "class", "const", "constexpr", "continue", "default",
+        "delete", "do", "double", "else", "enum", "extern", "false", "float", "for", "goto",
+        "if", "inline", "int", "long", "namespace", "new", "nullptr", "operator", "private",
+        "protected", "public", "return", "short", "signed", "sizeof", "static", "struct",
+        "switch", "template", "this", "throw", "true", "try", "typedef", "typename", "union",
+        "unsigned", "using", "virtual", "void", "volatile", "while", "include", "define",
+        "ifdef", "ifndef", "endif", "pragma", "NULL", "size_t", "uint8_t", "uint32_t", "int32_t",
+    ]);
+    s
+}
+
+fn java_like_syntax() -> SyntaxDef {
+    let mut s = base_def("Java/Go/C#", false);
+    s.symbol_set_1 = "(){}[]+-*/%=!<>&|^~?:;.,@".into();
+    s.string_chars = "\"'".into();
+    s.escape_char = Some('\\');
+    s.eol_comment_1 = "//".into();
+    s.block_comment_1_start = "/*".into();
+    s.block_comment_1_end = "*/".into();
+    s.add_keywords([
+        "abstract", "boolean", "break", "byte", "case", "catch", "chan", "char", "class",
+        "const", "continue", "default", "defer", "do", "double", "else", "enum", "extends",
+        "false", "final", "finally", "float", "for", "func", "go", "if", "implements",
+        "import", "int", "interface", "long", "map", "namespace", "new", "nil", "null",
+        "override", "package", "private", "protected", "public", "range", "return", "select",
+        "short", "static", "string", "struct", "super", "switch", "this", "throw", "throws",
+        "true", "try", "type", "using", "var", "void", "while", "String", "Object",
+    ]);
+    s
+}
+
+fn python_syntax() -> SyntaxDef {
+    let mut s = base_def("Python", false);
+    s.symbol_set_1 = "(){}[]+-*/%=!<>&|^~:,@.".into();
+    s.string_chars = "\"'".into();
+    s.escape_char = Some('\\');
+    s.eol_comment_1 = "#".into();
+    s.block_comment_1_start = "\"\"\"".into();
+    s.block_comment_1_end = "\"\"\"".into();
+    s.add_keywords([
+        "False", "None", "True", "and", "as", "assert", "async", "await", "break", "class",
+        "continue", "def", "del", "elif", "else", "except", "finally", "for", "from", "global",
+        "if", "import", "in", "is", "lambda", "match", "nonlocal", "not", "or", "pass",
+        "raise", "return", "try", "while", "with", "yield", "self", "print", "len", "range",
+        "dict", "list", "set", "tuple", "str", "int", "float", "bool",
+    ]);
+    s
+}
+
+fn js_ts_syntax() -> SyntaxDef {
+    let mut s = base_def("JavaScript/TypeScript", false);
+    s.symbol_set_1 = "(){}[]+-*/%=!<>&|^~?:;.,".into();
+    s.string_chars = "\"'`".into();
+    s.escape_char = Some('\\');
+    s.eol_comment_1 = "//".into();
+    s.block_comment_1_start = "/*".into();
+    s.block_comment_1_end = "*/".into();
+    s.add_keywords([
+        "any", "as", "async", "await", "boolean", "break", "case", "catch", "class", "const",
+        "continue", "debugger", "default", "delete", "do", "else", "enum", "export", "extends",
+        "false", "finally", "for", "from", "function", "if", "implements", "import", "in",
+        "instanceof", "interface", "let", "new", "null", "number", "of", "private",
+        "protected", "public", "readonly", "return", "static", "string", "super", "switch",
+        "this", "throw", "true", "try", "type", "typeof", "undefined", "var", "void", "while",
+        "yield", "console", "window", "document", "Promise", "Array", "Object",
+    ]);
+    s
+}
+
+fn html_xml_syntax() -> SyntaxDef {
+    let mut s = base_def("HTML/XML", true);
+    s.symbol_set_1 = "<>/=?!".into();
+    s.string_chars = "\"'".into();
+    s.block_comment_1_start = "<!--".into();
+    s.block_comment_1_end = "-->".into();
+    s.add_keywords([
+        "html", "head", "body", "title", "meta", "link", "style", "script", "div", "span",
+        "p", "a", "img", "ul", "ol", "li", "table", "thead", "tbody", "tr", "th", "td",
+        "header", "footer", "main", "section", "nav", "article", "h1", "h2", "h3", "h4",
+        "pre", "code", "form", "input", "button", "label", "svg", "path", "class", "id",
+        "href", "src", "alt", "rel", "type", "content", "name", "charset", "lang", "doctype",
+    ]);
+    s
+}
+
+fn css_syntax() -> SyntaxDef {
+    let mut s = base_def("CSS/SCSS", true);
+    s.symbol_set_1 = "{}()[]:;.,#+-*/%>~".into();
+    s.string_chars = "\"'".into();
+    s.eol_comment_1 = "//".into();
+    s.block_comment_1_start = "/*".into();
+    s.block_comment_1_end = "*/".into();
+    s.add_keywords([
+        "display", "position", "flex", "grid", "color", "background", "border", "margin",
+        "padding", "width", "height", "font", "text", "align", "justify", "overflow",
+        "opacity", "transform", "transition", "z-index", "box-shadow", "border-radius",
+        "media", "import", "keyframes", "root", "hover", "focus", "important", "none",
+        "block", "inline", "relative", "absolute", "fixed", "sticky", "auto", "solid",
+    ]);
+    s
+}
+
+fn json_syntax() -> SyntaxDef {
+    let mut s = base_def("JSON", false);
+    s.symbol_set_1 = "{}[]:,".into();
+    s.string_chars = "\"".into();
+    s.escape_char = Some('\\');
+    s.eol_comment_1 = "//".into();
+    s.add_keywords(["true", "false", "null"]);
+    s
+}
+
+fn yaml_syntax() -> SyntaxDef {
+    let mut s = base_def("YAML", true);
+    s.symbol_set_1 = ":[]{}|-".into();
+    s.string_chars = "\"'".into();
+    s.escape_char = Some('\\');
+    s.eol_comment_1 = "#".into();
+    s.add_keywords([
+        "true", "false", "null", "yes", "no", "on", "off", "name", "jobs", "steps", "uses",
+        "run", "with", "env", "if", "needs", "runs-on", "permissions", "strategy", "matrix",
+    ]);
+    s
+}
+
+fn toml_ini_syntax() -> SyntaxDef {
+    let mut s = base_def("TOML/INI", false);
+    s.symbol_set_1 = "[]{}.,=".into();
+    s.string_chars = "\"'".into();
+    s.escape_char = Some('\\');
+    s.eol_comment_1 = "#".into();
+    s.eol_comment_2 = ";".into();
+    s.add_keywords(["true", "false"]);
+    s
+}
+
+fn sql_syntax() -> SyntaxDef {
+    let mut s = base_def("SQL", true);
+    s.symbol_set_1 = "(),.;=<>!+-*/".into();
+    s.string_chars = "'".into();
+    s.eol_comment_1 = "--".into();
+    s.block_comment_1_start = "/*".into();
+    s.block_comment_1_end = "*/".into();
+    s.add_keywords([
+        "select", "from", "where", "insert", "into", "values", "update", "set", "delete",
+        "create", "table", "index", "view", "drop", "alter", "add", "join", "inner", "left",
+        "right", "outer", "on", "as", "and", "or", "not", "in", "is", "null", "like", "order",
+        "by", "group", "having", "limit", "offset", "distinct", "union", "all", "case", "when",
+        "then", "else", "end", "primary", "key", "foreign", "references", "count", "sum",
+        "avg", "min", "max", "begin", "commit", "rollback",
+    ]);
+    s
+}
+
+fn markdown_syntax() -> SyntaxDef {
+    let mut s = base_def("Markdown", true);
+    s.symbol_set_1 = "#*`_[]()>-|".into();
+    s.string_chars = "`".into();
+    s.eol_comment_1 = "> ".into();
+    s.block_comment_1_start = "<!--".into();
+    s.block_comment_1_end = "-->".into();
+    s.options.highlight_numbers = false;
+    s
+}
+
+fn shell_syntax() -> SyntaxDef {
+    let mut s = base_def("Shell/PowerShell/Batch", true);
+    s.symbol_set_1 = "(){}[]+-*/%=!<>&|$;:,".into();
+    s.string_chars = "\"'".into();
+    s.escape_char = Some('\\');
+    s.eol_comment_1 = "#".into();
+    s.eol_comment_2 = "::".into();
+    s.add_keywords([
+        "if", "then", "else", "elif", "fi", "for", "foreach", "in", "do", "done", "while",
+        "case", "esac", "function", "return", "exit", "export", "local", "echo", "set",
+        "unset", "shift", "true", "false", "param", "try", "catch", "finally", "throw",
+        "switch", "break", "continue", "rem", "call", "goto", "errorlevel",
+    ]);
+    s
+}
+
+fn aml_syntax() -> SyntaxDef {
+    let mut s = base_def("AML", true);
+    s.symbol_set_1 = "(){}[]+-*/%=!<>&|^~?:;.,".into();
+    s.string_chars = "\"'".into();
+    s.escape_char = Some('\\');
+    s.eol_comment_1 = "//".into();
+    s.block_comment_1_start = "/*".into();
+    s.block_comment_1_end = "*/".into();
+    s.add_keywords([
+        "object", "function", "event", "key", "variable", "constant", "var", "if", "then",
+        "elseif", "else", "end", "while", "loop", "repeat", "until", "case", "when",
+        "otherwise", "return", "break", "continue", "include", "forward", "private",
+        "public", "pass", "passprev", "ref", "and", "or", "not", "in", "mod", "shl", "shr",
+        "menu", "menubar", "item", "databuf", "syntax", "keyword", "library", "color", "on",
+        "true", "false", "ON", "OFF",
+    ]);
+    s
+}
+
+fn diff_syntax() -> SyntaxDef {
+    let mut s = base_def("Diff/Patch", false);
+    s.options.highlight_numbers = false;
+    s.eol_comment_1 = "+".into();
+    s.eol_comment_1_col = 1;
+    s.eol_comment_2 = "-".into();
+    s.eol_comment_2_col = 1;
+    s.colors.eol_comment1 = ColorAttr::from_fg_bg(10, 1); // brightgreen for + lines
+    s.colors.eol_comment2 = ColorAttr::from_fg_bg(12, 1); // brightred for - lines
+    s.colors.keyword = ColorAttr::from_fg_bg(14, 1);
+    s.add_keywords(["diff", "index", "@@"]);
+    s
+}

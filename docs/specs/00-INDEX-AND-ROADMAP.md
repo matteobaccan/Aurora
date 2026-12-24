@@ -18,6 +18,10 @@
 | 05 | [05-BUFFER-EDITING-REGEX.md](./05-BUFFER-EDITING-REGEX.md) | Text engine: buffers, cursors, bookmarks, marks, blocks, undo/redo, folding, encoding/hex, full RegExp dialect |
 | 06 | [06-TUI-WINDOWS-EVENTS.md](./06-TUI-WINDOWS-EVENTS.md) | Virtual screen, MDI windows, menus/menubars, syntax highlighting engine, event queue, and `crossterm` ↔ AML keycodes |
 | 07 | [07-FEATURES-CHECKLIST.md](./07-FEATURES-CHECKLIST.md) | Complete traceability matrix of all Aurora/32 features (from `FEATURES.DOC` and `USER.DOX`) |
+| 08 | [08-PARITY-GAP-ANALYSIS.md](./08-PARITY-GAP-ANALYSIS.md) | Exhaustive P0–P3 parity gap audit comparing Aurora/32 v3.3 (`D:\a\`) vs `aurora-rs v0.3.0` |
+| 09 | [09-EDITOR-SETTINGS-FOLD-HEX-PRINT-SPEC.md](./09-EDITOR-SETTINGS-FOLD-HEX-PRINT-SPEC.md) | Spec for P0 fixes, per-window settings, Word Wrap/Tabs/Backup, 2-key chords, Folding, Bookmarks, Multi-Clipboard, Split Hex & Print (**M10–M11**) |
+| 10 | [10-FMGR-PROMPT-WINDOWS-SESSION-SPEC.md](./10-FMGR-PROMPT-WINDOWS-SESSION-SPEC.md) | Spec for full Prompt editor, complete File Manager, Pan/Minimize/HScroll/Ruler/Synch, Session (`Default.prj`), Macro List CRUD & CLI (**M12**) |
+| 11 | [11-AML-VM-LIBX-EVENTS-PARITY-SPEC.md](./11-AML-VM-LIBX-EVENTS-PARITY-SPEC.md) | Spec for AML parser/VM fixes, 33 missing built-ins, 21 semantic fixes, interactive AML Dialog bridge (`LIB.X`), and full Event Loop (**M13**) |
 
 ---
 
@@ -91,5 +95,24 @@ Each milestone produces **compilable, tested, and independently verifiable** sof
 - **Goal**: Run the entire `D:\a` suite directly: `MAIN.AML`, `EXT.AML`, `KBD.AML`, `MENU.AML`, `MOUSE.AML`, `CONFIG.AML`, `COLOR.AML`, `SYNTAX.AML`, `TRAN.AML`, all `CFG/*.AML`, all `MACRO/*.AML`, `STYLE/*.AML`, `PALETTE/*.AML`.
 - **Acceptance criteria**: End-to-end tests covering file opening, multi-file search/replace (`SCAN`/`SCAN3`), folding, hex mode, file manager, `TRAN.AML` macros, desktop save/restore, and `default.prj`.
 
-### Milestone M9 — Polish, Performance, Packaging, and Optional Modernizations *(completed in v0.2.0)*
-- **Goal**: Authentic borderless Aurora/32 graphics & VGA RGB palette, single-binary zero-dependency packaging for Windows / Linux / macOS, full CLI alignment (`--aml-dir`, `--run`/`-x`, `--eval`/`-c`, `--boot`, `--parse`, `--parse-dir`, `--palette`, `--render`/`--preview`, `--desk`, `file:line`, `file/bN`), `KBD.AML` + `a.asm` keybindings, two-press marking, unsaved-changes confirmation dialog, floating 7-row `Alt+E` Prompt with history, and Macro List dialog.
+### Milestone M9 — Polish, Performance, Packaging, and Optional Modernizations *(completed in v0.2.0–v0.3.0)*
+- **Goal**: Authentic borderless Aurora/32 graphics & VGA RGB palette, single-binary zero-dependency packaging for Windows / Linux / macOS, full CLI alignment, built-in standalone syntax highlighting (15 languages), 6 live palettes, Find/Replace/Sort dialogs, CP437 Line Draw & ASCII Chart, Split/Toolbar/Mouse MDI, F1 Help, Side-by-Side Diff, File Watcher, Git integration, and Large-File fast path.
+
+### Milestone M10 — P0 Fixes, Exact Menu Routing, Syntax Parity & Core Editor Settings *(specified in [09](./09-EDITOR-SETTINGS-FOLD-HEX-PRINT-SPEC.md))*
+- Fix binary `/bN` save data loss, exact `(menu_name, item)` routing table (eliminating `editFold`/`editBlock`/`editMacro`/`fmgr` collisions), `<lbuttonup>` mouse release, undoable `Swap Lines`, `.AML`-before-`.X` resolution, and all 6 syntax engine bugs (`scan_back_lines`, EOL-vs-block precedence, `'f'` alt-fg, `'c'`/`'d'`, `numeric_symbol`, `onsyntax`).
+- Implement per-window `WindowSettings` (`CONFIG.AML` `DefaultSet`), AutoIndent, Word Wrap & Live Word Wrap (`<ctrl w>`), Fixed/Variable/Smart Tabs (`<shift tab>`), Backup + `SaveOpt` + `AutoSave`, Match Character, two-key prefix chords (`<ctrl k>`, `<ctrl o>`, `<ctrl q>`), and missing `editEdit`/`editMark`/`editBlock`/`editFile`/`editSearch` commands.
+
+### Milestone M11 — Complete Folding, Bookmarks, Multi-Clipboard, Split Hex & Print *(specified in [09](./09-EDITOR-SETTINGS-FOLD-HEX-PRINT-SPEC.md))*
+- Full 16-command undoable folding with `(N)` counts, open-fold markers, `FoldSign` persistence, and fold-aware cursor/search.
+- Quick/Cycle/Named Bookmarks (`<ctrl 2>`, `<ctrl 6>`, `Booklist`) and Named Multi-Clipboard (Append, Paste Over, Clear, MarkType preservation, OS clipboard decoupled, `Clipview`).
+- True window-level Split Hex View + interactive Hex Nibble Entry (`Tab`) and Page-Formatted Print & Export Engine.
+
+### Milestone M12 — Prompt Editor, Full File Manager, Advanced MDI & Session Persistence *(specified in [10](./10-FMGR-PROMPT-WINDOWS-SESSION-SPEC.md))*
+- Full editable Prompt line (cursor, `<tab>` filename completion, popup history, 4 prompt styles, `/ibcenzlhrvp` options, full mouse support in all menus and dialogs).
+- Complete File Manager (multi-file Move, recursive dir Copy/Move, Replace conflict dialog, Run/Print/Remove/Stats/Touch/Win32 Attributes, File Lists, Directory Tree, `Default Order`, `FmgrOpt`, status bar totals, multi-char incremental hotkey).
+- Virtual Desktop Panning (`<ctrl f6>`), Window Minimize, Keyboard Move/Size (`<ctrl f5>`), 4-edge mouse resize, rendered Horizontal Scrollbar, restored window status line, Ruler, Synchronized Scrolling, Copy Window, `MENU.AML` bar 2 Toolbar, `Default.prj`/`SavePosition` session persistence, Macro List CRUD, Key Macros, International formatting, Context-Sensitive Help (`Shift+F1`/`F2`), and classic CLI flags.
+
+### Milestone M13 — Full AML VM, Built-Ins, Interactive `LIB.X` Dialogs & Event Loop *(specified in [11](./11-AML-VM-LIBX-EVENTS-PARITY-SPEC.md))*
+- Parser/VM fixes (34 zero-arg built-ins, `this`/`obj[expr]`, arrays by-ref, `ref` writeback for built-ins, `public`/`private`, `#if` inside `case`, `databuf` append).
+- Implement all 33 missing official built-ins and fix all 21 semantically mismatched built-ins.
+- Wire interactive AML dialog builder (`dialog`/`field`/`button`/`groupbox`/`listbox`/`showdialog`/`getdialog`/`msgbox`/`askbox`/`popup`) into TUI + full event dispatch (8 `<...>` events, 16 `on*` hooks, 13 mouse events, timers/queue, `hiliteword`, `KBD.AML` & `STYLE/*.AML` emulation profiles), enabling all 62 classic `MACRO/*.AML` and `CFG/*.AML` to run natively.
