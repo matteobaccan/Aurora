@@ -4,6 +4,7 @@
 
 //! Stack Undo/Redo multi-livello con grouping programmabile (`undobegin`/`undoend`/`undocursor`).
 
+use crate::line::LineFlags;
 use aurora_core::Position;
 
 /// Singola operazione atomica reversibile sul buffer.
@@ -29,6 +30,11 @@ pub enum UndoOp {
     CursorPos {
         before: Position,
         after: Position,
+    },
+    /// Snapshot dei flag fold per rendere undoable tutte le operazioni di folding (`USER.DOX` L1946).
+    FoldSnapshot {
+        before: Vec<LineFlags>,
+        after: Vec<LineFlags>,
     },
 }
 

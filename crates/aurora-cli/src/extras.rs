@@ -8,10 +8,12 @@
 //! - Desktop & Project (`default.dsk` / `default.prj`) persistence
 //! - `file:line` argument parser and `gotoerror` parser.
 
+use aurora_core::{EditorConfig, Position, WindowSettings};
 use aurora_regex::{SearchOptions, search_str};
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 /// A single match found by multi-file `scan_directory`.
 #[derive(Debug, Clone)]
@@ -143,6 +145,7 @@ fn extract_quoted(s: &str) -> Option<String> {
 }
 
 /// Entry persisted in a desktop/project file (`default.dsk` / `default.prj`).
+#[allow(dead_code)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DesktopWindowEntry {
     pub path: PathBuf,
@@ -151,6 +154,7 @@ pub struct DesktopWindowEntry {
 }
 
 /// Saves open editor windows and cursor positions to a `.dsk`/`.prj` file.
+#[allow(dead_code)]
 pub fn save_desktop_file(path: &Path, entries: &[DesktopWindowEntry]) -> std::io::Result<()> {
     let mut out = String::from("# Aurora-RS Desktop/Project State\n");
     for e in entries {
@@ -160,6 +164,7 @@ pub fn save_desktop_file(path: &Path, entries: &[DesktopWindowEntry]) -> std::io
 }
 
 /// Loads desktop/project entries from a `.dsk`/`.prj` file.
+#[allow(dead_code)]
 pub fn load_desktop_file(path: &Path) -> Vec<DesktopWindowEntry> {
     let Ok(content) = fs::read_to_string(path) else {
         return Vec::new();
@@ -249,26 +254,452 @@ pub fn extract_error_location(line: &str, base_dir: &Path) -> Option<(PathBuf, u
     None
 }
 
+/// Full parsed Aurora Open prompt specification (`/ibcenzlhrvp`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpenSpec {
+    pub path: PathBuf,
+    pub line: Option<usize>,
+    pub binary_len: Option<usize>,
+    /// `/i` — insert file at cursor in current buffer
+    pub insert_into_current: bool,
+    /// `/c` — open in current window (replace buffer)
+    pub reuse_window: bool,
+    /// `/z` — open maximized
+    pub maximize: bool,
+    /// `/n` — create new even if exists
+    pub force_new: bool,
+    /// `/h` — open with Hex View enabled
+    pub hex_view: bool,
+    /// `/v` — view-only (read-only)
+    pub view_only: bool,
+    /// `/e` — open as edit window even if directory/wildcard
+    pub force_edit: bool,
+    /// `/r` — reload if already open
+    pub reload: bool,
+    /// `/p` — load as project/desktop file
+    pub project_file: bool,
+}
+
+/// Parses an Aurora Open prompt specification supporting classic flags
+/// (`path/b16`, `path/ibcenzlhrvp`, `path/l42`, `path:42`).
+pub fn parse_open_spec_full(spec: &str, default_bin_len: usize) -> OpenSpec {
+    let mut out = OpenSpec {
+        path: PathBuf::new(),
+        line: None,
+        binary_len: None,
+        insert_into_current: false,
+        reuse_window: false,
+        maximize: false,
+        force_new: false,
+        hex_view: false,
+        view_only: false,
+        force_edit: false,
+        reload: false,
+        project_file: false,
+    };
+    let trimmed = spec.trim();
+    let mut path_str = trimmed;
+
+    // Look for trailing `/options` segment (only treat as Aurora flags if the segment
+    // after the last `/` does not contain path separators and matches option letters/digits,
+    // and the full string is not an existing path on Unix/Windows).
+    if let Some(idx) = trimmed.rfind('/') {
+        let candidate = &trimmed[idx + 1..];
+        let before = trimmed[..idx].trim();
+        let is_flag_tail = !candidate.is_empty()
+            && !before.is_empty()
+            && !Path::new(trimmed).exists()
+            && parse_open_flags(candidate, default_bin_len, &mut out);
+        if is_flag_tail {
+            path_str = before;
+        }
+    }
+
+    let (p, line_opt) = parse_file_line_spec(path_str);
+    out.path = p;
+    if out.line.is_none() {
+        out.line = line_opt;
+    }
+    out
+}
+
+fn parse_open_flags(tail: &str, default_bin_len: usize, out: &mut OpenSpec) -> bool {
+    let mut tmp = out.clone();
+    let bytes = tail.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        let ch = (bytes[i] as char).to_ascii_lowercase();
+        i += 1;
+        match ch {
+            'b' => {
+                let start = i;
+                while i < bytes.len() && bytes[i].is_ascii_digit() {
+                    i += 1;
+                }
+                let n = if i > start {
+                    tail[start..i].parse::<usize>().ok().filter(|&v| v > 0)
+                } else {
+                    None
+                };
+                tmp.binary_len = Some(n.unwrap_or(default_bin_len.max(1)));
+            }
+            'l' => {
+                let start = i;
+                while i < bytes.len() && bytes[i].is_ascii_digit() {
+                    i += 1;
+                }
+                if i > start
+                    && let Ok(row) = tail[start..i].parse::<usize>()
+                {
+                    tmp.line = Some(row.max(1));
+                }
+            }
+            'i' => tmp.insert_into_current = true,
+            'c' => tmp.reuse_window = true,
+            'z' => tmp.maximize = true,
+            'n' => tmp.force_new = true,
+            'h' => tmp.hex_view = true,
+            'v' => tmp.view_only = true,
+            'e' => tmp.force_edit = true,
+            'r' => tmp.reload = true,
+            'p' => tmp.project_file = true,
+            _ => return false,
+        }
+    }
+    *out = tmp;
+    true
+}
+
 /// Parses an Aurora Open prompt specification supporting:
 /// - Classic binary record length suffix: `M:\CorsoHTML\README.md/b16` (`open binary.png`!)
 /// - Line jump suffix: `src/main.rs:42`
 ///
 /// Returns `(path, line_opt, binary_len_opt)`.
+#[allow(dead_code)]
 pub fn parse_open_spec(spec: &str) -> (PathBuf, Option<usize>, Option<usize>) {
-    let trimmed = spec.trim();
-    // Check `/b<N>` or `/b` suffix (case-insensitive)
-    if let Some(idx) = trimmed.rfind('/') {
-        let tail = &trimmed[idx + 1..];
-        let low = tail.to_ascii_lowercase();
-        if let Some(rest) = low.strip_prefix('b')
-            && (rest.is_empty() || rest.chars().all(|c| c.is_ascii_digit())) {
-                let blen = rest.parse::<usize>().ok().filter(|&n| n > 0).unwrap_or(16);
-                let path_part = trimmed[..idx].trim();
-                return (PathBuf::from(path_part), None, Some(blen));
-            }
+    let full = parse_open_spec_full(spec, 16);
+    (full.path, full.line, full.binary_len)
+}
+
+/// Completes a partial file/directory path in Prompts (`<tab>` key).
+/// Returns `(completed_string, candidate_names)`.
+pub fn complete_path(input: &str, base_dir: &Path) -> (String, Vec<String>) {
+    let trimmed = input.trim();
+    let sep = if trimmed.contains('\\') || cfg!(windows) {
+        '\\'
+    } else {
+        '/'
+    };
+    let (dir_prefix, file_prefix) = match trimmed.rfind(['\\', '/']) {
+        Some(idx) => (&trimmed[..=idx], &trimmed[idx + 1..]),
+        None => ("", trimmed),
+    };
+
+    let search_dir = if dir_prefix.is_empty() {
+        base_dir.to_path_buf()
+    } else {
+        let p = PathBuf::from(dir_prefix);
+        if p.is_absolute() {
+            p
+        } else {
+            base_dir.join(p)
+        }
+    };
+
+    let Ok(rd) = fs::read_dir(&search_dir) else {
+        return (input.to_string(), Vec::new());
+    };
+
+    let pref_low = file_prefix.to_ascii_lowercase();
+    let mut matches: Vec<(String, bool)> = Vec::new();
+    for entry in rd.flatten() {
+        let name = entry.file_name().to_string_lossy().to_string();
+        if name.to_ascii_lowercase().starts_with(&pref_low) {
+            let is_dir = entry.file_type().map(|t| t.is_dir()).unwrap_or(false);
+            matches.push((name, is_dir));
+        }
     }
-    let (p, line_opt) = parse_file_line_spec(trimmed);
-    (p, line_opt, None)
+    matches.sort_by_key(|a| a.0.to_ascii_lowercase());
+
+    if matches.is_empty() {
+        return (input.to_string(), Vec::new());
+    }
+
+    let candidates: Vec<String> = matches
+        .iter()
+        .map(|(n, d)| if *d { format!("{n}{sep}") } else { n.clone() })
+        .collect();
+
+    if matches.len() == 1 {
+        let (ref name, is_dir) = matches[0];
+        let mut completed = format!("{dir_prefix}{name}");
+        if is_dir {
+            completed.push(sep);
+        }
+        return (completed, candidates);
+    }
+
+    // Longest common prefix (case-preserving from first match)
+    let first_chars: Vec<char> = matches[0].0.chars().collect();
+    let mut lcp_len = first_chars.len();
+    for (m, _) in &matches[1..] {
+        let mc: Vec<char> = m.chars().collect();
+        let mut k = 0;
+        while k < lcp_len && k < mc.len() && first_chars[k].eq_ignore_ascii_case(&mc[k]) {
+            k += 1;
+        }
+        lcp_len = k;
+    }
+    let lcp: String = first_chars[..lcp_len].iter().collect();
+    (format!("{dir_prefix}{lcp}"), candidates)
+}
+
+/// Saves the Macro List catalog back to `<bootpath>/MACRO/MACLIST.DAT`.
+pub fn save_macro_catalog(bootpath: &Path, entries: &[(String, String)]) -> std::io::Result<()> {
+    let dir = bootpath.join("MACRO");
+    let _ = fs::create_dir_all(&dir);
+    let mut out = String::new();
+    for (name, desc) in entries {
+        if desc.is_empty() {
+            out.push_str(&format!("{name}\n"));
+        } else {
+            out.push_str(&format!("{name:<14}  {desc}\n"));
+        }
+    }
+    fs::write(dir.join("MACLIST.DAT"), out)
+}
+
+/// Persisted state of one open window inside `Default.prj` / session files.
+#[derive(Debug, Clone)]
+pub struct SessionWindow {
+    pub is_fmgr: bool,
+    pub path: PathBuf,
+    pub row: usize,
+    pub col: usize,
+    pub view_top: usize,
+    pub view_left: usize,
+    pub rect: (i32, i32, i32, i32),
+    pub maximized: bool,
+    pub minimized: bool,
+    pub settings: WindowSettings,
+}
+
+/// Complete Aurora-RS Project / Session state (`Default.prj`).
+#[derive(Debug, Clone, Default)]
+pub struct SessionState {
+    pub windows: Vec<SessionWindow>,
+    pub histories: HashMap<String, Vec<String>>,
+    pub saved_positions: HashMap<PathBuf, Position>,
+}
+
+/// Saves full multi-window + history + per-file cursor positions to a `.prj` / `.dsk` file.
+pub fn save_session_file(path: &Path, state: &SessionState) -> std::io::Result<()> {
+    let mut out = String::from("# Aurora-RS Project/Session State v2\n");
+    for w in &state.windows {
+        let kind = if w.is_fmgr { "fmgr" } else { "edit" };
+        let flags = format!(
+            "{}{}{}{}{}{}{}{}{}{}{}{}{}",
+            if w.settings.autoindent { 'A' } else { '-' },
+            if w.settings.backup { 'B' } else { '-' },
+            if w.settings.draw_mode { 'D' } else { '-' },
+            if w.settings.hex_view { 'H' } else { '-' },
+            if w.settings.insert_mode { 'I' } else { '-' },
+            if w.settings.live_word_wrap { 'L' } else { '-' },
+            if w.settings.match_char { 'M' } else { '-' },
+            if w.settings.smart_tabs { 'S' } else { '-' },
+            if w.settings.translate { 'T' } else { '-' },
+            if w.settings.undo_enabled { 'U' } else { '-' },
+            if w.settings.variable_tabs { 'V' } else { '-' },
+            if w.settings.word_wrap { 'W' } else { '-' },
+            if w.settings.syntax_highlight { 'X' } else { '-' },
+        );
+        out.push_str(&format!(
+            "win={kind} | path={} | row={} | col={} | vt={} | vl={} | rect={},{},{},{} | max={} | min={} | flags={flags} | ruler={}\n",
+            w.path.display(),
+            w.row,
+            w.col,
+            w.view_top,
+            w.view_left,
+            w.rect.0,
+            w.rect.1,
+            w.rect.2,
+            w.rect.3,
+            if w.maximized { 1 } else { 0 },
+            if w.minimized { 1 } else { 0 },
+            if w.settings.show_ruler { 1 } else { 0 },
+        ));
+    }
+    for (k, items) in &state.histories {
+        for item in items.iter().take(40) {
+            let clean = item.replace(['\r', '\n'], " ");
+            out.push_str(&format!("hist={k}={clean}\n"));
+        }
+    }
+    for (p, pos) in &state.saved_positions {
+        out.push_str(&format!("pos={} | row={} | col={}\n", p.display(), pos.row, pos.col));
+    }
+    fs::write(path, out)
+}
+
+/// Loads full `SessionState` from a `.prj` / `.dsk` file (also backward-compatible with v1 `file=...`).
+pub fn load_session_file(path: &Path) -> SessionState {
+    let mut state = SessionState::default();
+    let Ok(content) = fs::read_to_string(path) else {
+        return state;
+    };
+    for raw in content.lines() {
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with('#') || line.starts_with(';') {
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix("win=") {
+            let mut w = SessionWindow {
+                is_fmgr: false,
+                path: PathBuf::new(),
+                row: 1,
+                col: 1,
+                view_top: 1,
+                view_left: 1,
+                rect: (0, 0, 79, 23),
+                maximized: true,
+                minimized: false,
+                settings: WindowSettings::default(),
+            };
+            let mut parts = rest.split(" | ");
+            if let Some(k) = parts.next() {
+                w.is_fmgr = k.trim().eq_ignore_ascii_case("fmgr");
+            }
+            for p in parts {
+                let p = p.trim();
+                if let Some(v) = p.strip_prefix("path=") {
+                    w.path = PathBuf::from(v);
+                } else if let Some(v) = p.strip_prefix("row=") {
+                    w.row = v.parse().unwrap_or(1).max(1);
+                } else if let Some(v) = p.strip_prefix("col=") {
+                    w.col = v.parse().unwrap_or(1).max(1);
+                } else if let Some(v) = p.strip_prefix("vt=") {
+                    w.view_top = v.parse().unwrap_or(1).max(1);
+                } else if let Some(v) = p.strip_prefix("vl=") {
+                    w.view_left = v.parse().unwrap_or(1).max(1);
+                } else if let Some(v) = p.strip_prefix("rect=") {
+                    let nums: Vec<i32> = v.split(',').filter_map(|n| n.parse().ok()).collect();
+                    if nums.len() == 4 {
+                        w.rect = (nums[0], nums[1], nums[2], nums[3]);
+                    }
+                } else if let Some(v) = p.strip_prefix("max=") {
+                    w.maximized = v == "1";
+                } else if let Some(v) = p.strip_prefix("min=") {
+                    w.minimized = v == "1";
+                } else if let Some(v) = p.strip_prefix("flags=") {
+                    w.settings = WindowSettings::from_default_set(v);
+                } else if let Some(v) = p.strip_prefix("ruler=") {
+                    w.settings.show_ruler = v == "1";
+                }
+            }
+            if !w.path.as_os_str().is_empty() {
+                state.windows.push(w);
+            }
+        } else if let Some(rest) = line.strip_prefix("hist=") {
+            if let Some((k, v)) = rest.split_once('=') {
+                state
+                    .histories
+                    .entry(k.to_string())
+                    .or_default()
+                    .push(v.to_string());
+            }
+        } else if let Some(rest) = line.strip_prefix("pos=") {
+            let mut parts = rest.split(" | ");
+            let fpath = parts.next().unwrap_or("").trim();
+            let mut row = 1usize;
+            let mut col = 1usize;
+            for p in parts {
+                if let Some(r) = p.trim().strip_prefix("row=") {
+                    row = r.parse().unwrap_or(1).max(1);
+                } else if let Some(c) = p.trim().strip_prefix("col=") {
+                    col = c.parse().unwrap_or(1).max(1);
+                }
+            }
+            if !fpath.is_empty() {
+                state
+                    .saved_positions
+                    .insert(PathBuf::from(fpath), Position::new(row, col));
+            }
+        } else if let Some(rest) = line.strip_prefix("file=") {
+            // Backward compatibility with v1 desktop files
+            let mut parts = rest.split(" | ");
+            let fpath = parts.next().unwrap_or("").trim();
+            let mut row = 1usize;
+            let mut col = 1usize;
+            for p in parts {
+                if let Some(r) = p.trim().strip_prefix("row=") {
+                    row = r.parse().unwrap_or(1).max(1);
+                } else if let Some(c) = p.trim().strip_prefix("col=") {
+                    col = c.parse().unwrap_or(1).max(1);
+                }
+            }
+            if !fpath.is_empty() {
+                state.windows.push(SessionWindow {
+                    is_fmgr: false,
+                    path: PathBuf::from(fpath),
+                    row,
+                    col,
+                    view_top: 1,
+                    view_left: 1,
+                    rect: (0, 0, 79, 23),
+                    maximized: true,
+                    minimized: false,
+                    settings: WindowSettings::default(),
+                });
+            }
+        }
+    }
+    state
+}
+
+/// Formats the current UTC date & time according to `EditorConfig` (`DateOpt`, `DateSep`, `TimeOpt`, `TimeSep`)
+/// for `<ctrl k><t>` Date/Time Stamp (zero external dependencies).
+pub fn format_datetime_stamp(cfg: &EditorConfig) -> String {
+    let secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let days = (secs / 86_400) as i64;
+    let sod = secs % 86_400;
+    let hh = (sod / 3600) as u32;
+    let mm = ((sod % 3600) / 60) as u32;
+    let ss = (sod % 60) as u32;
+
+    // Howard Hinnant civil_from_days algorithm (exact proleptic Gregorian calendar)
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u32;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = y + if month <= 2 { 1 } else { 0 };
+
+    let ds = cfg.date_sep;
+    let ts = cfg.time_sep;
+    let date_s = match cfg.date_opt.as_str() {
+        "dmy" => format!("{day:02}{ds}{month:02}{ds}{year:04}"),
+        "ymd" => format!("{year:04}{ds}{month:02}{ds}{day:02}"),
+        _ => format!("{month:02}{ds}{day:02}{ds}{year:04}"),
+    };
+    let time_s = if cfg.time_opt == "12" {
+        let (h12, ampm) = match hh {
+            0 => (12, "am"),
+            1..=11 => (hh, "am"),
+            12 => (12, "pm"),
+            _ => (hh - 12, "pm"),
+        };
+        format!("{h12:2}{ts}{mm:02}{ampm}")
+    } else {
+        format!("{hh:02}{ts}{mm:02}{ts}{ss:02}")
+    };
+    format!("{date_s} {time_s}")
 }
 
 /// Loads the Aurora Macro List (`MACRO\MACLIST.DAT`, shown in `macro.png`) with built-in fallback.

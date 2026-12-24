@@ -250,6 +250,7 @@ pub fn map_win32_key(vk: u16, unicode_char: u16, ctrl: bool, alt: bool, shift: b
     let special = match vk {
         0x08 => Some("backspace"),
         0x09 => Some("tab"),
+        0x0C => Some("center"), // VK_CLEAR (numpad 5 -> `adjustrow`)
         0x0D => Some("enter"),
         0x1B => Some("esc"),
         0x21 => Some("pgup"),
@@ -260,6 +261,7 @@ pub fn map_win32_key(vk: u16, unicode_char: u16, ctrl: bool, alt: bool, shift: b
         0x26 => Some("up"),
         0x27 => Some("right"),
         0x28 => Some("down"),
+        0x2C => Some("prtsc"), // VK_SNAPSHOT
         0x2D => Some("ins"),
         0x2E => Some("del"),
         0x6A => Some("grey*"), // VK_MULTIPLY (a.asm line 5306 -> Paste)

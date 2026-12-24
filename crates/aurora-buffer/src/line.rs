@@ -121,6 +121,30 @@ impl Line {
         }
     }
 
+    /// Synchronizes `raw_bytes` from `text` via the CP437 256-byte bijection whenever `raw_bytes` is active.
+    /// Fixes P0 binary save data-loss where edits to `/b<N>` buffers were discarded on save.
+    pub fn sync_raw_bytes(&mut self) {
+        if self.raw_bytes.is_some() {
+            self.raw_bytes = Some(aurora_core::encode_cp437(&self.text));
+        }
+    }
+
+    /// Sets a single raw byte at 0-based column `col_0` (used by Split Hex Nibble Entry),
+    /// keeping `raw_bytes` and `text` in 1-to-1 sync.
+    pub fn set_raw_byte(&mut self, col_0: usize, byte: u8) {
+        let mut bytes = self
+            .raw_bytes
+            .take()
+            .unwrap_or_else(|| aurora_core::encode_cp437(&self.text));
+        if col_0 >= bytes.len() {
+            bytes.resize(col_0 + 1, b' ');
+        }
+        bytes[col_0] = byte;
+        self.text = aurora_core::decode_cp437(&bytes);
+        self.raw_bytes = Some(bytes);
+        self.flags.modified = true;
+    }
+
     /// Inserisce `s` alla colonna 1-based (espandendo virtual space con spazi se oltre fine riga).
     pub fn insert_text(&mut self, col_1: usize, s: &str) {
         let target_char = col_1.saturating_sub(1);
@@ -134,6 +158,7 @@ impl Line {
             let byte_idx = char_to_byte_idx(&self.text, target_char);
             self.text.insert_str(byte_idx, s);
         }
+        self.sync_raw_bytes();
         self.flags.modified = true;
     }
 
@@ -150,6 +175,7 @@ impl Line {
         let end_char = (target_char + s_len).min(cur_chars);
         let end_b = char_to_byte_idx(&self.text, end_char);
         self.text.replace_range(start_b..end_b, s);
+        self.sync_raw_bytes();
         self.flags.modified = true;
     }
 
@@ -168,6 +194,7 @@ impl Line {
         let end_b = char_to_byte_idx(&self.text, end_char);
         let removed = self.text[start_b..end_b].to_string();
         self.text.replace_range(start_b..end_b, "");
+        self.sync_raw_bytes();
         self.flags.modified = true;
         removed
     }
@@ -181,6 +208,7 @@ impl Line {
         }
         let byte_idx = char_to_byte_idx(&self.text, split_char);
         let right = self.text.split_off(byte_idx);
+        self.sync_raw_bytes();
         self.flags.modified = true;
         right
     }

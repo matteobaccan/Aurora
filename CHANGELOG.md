@@ -4,6 +4,29 @@ All notable changes to **Aurora-RS** ([https://github.com/matteobaccan/Aurora](h
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.0] - 2026-12-24
+
+### Fixed (P0 Data-Integrity & Parity Fixes — Milestone M10)
+- **Binary `/b<N>` Save Data Loss**: `Line::sync_raw_bytes()` now keeps `raw_bytes` synchronized on every insert, overlay, delete, and split operation so edits made in fixed-record binary mode persist accurately on disk.
+- **Exact Collision-Free 20-Menu Router (`aurora-cli/src/menu_router.rs`)**: replaced substring matching with an exact `(menu_name, normalized_label)` dispatch table covering every item across all 20 pulldown menus (eliminating collisions such as `editFold -> Close All Folds`, `editBlock -> Save..`, `editFile -> List..`, and `editWindow -> List..`), and preserved Aurora-RS extended menu entries when external `MENU.AML` overrides built-in menus.
+- **Syntax Highlighting Parity (`aurora-syntax`)**: fixed EOL-before-block comment precedence (`XDOX.AML`), word-boundary & case-insensitive matching for alphabetic EOL comments (`rem`/`REM`), `numeric_symbol` independent of `'n'`, `'f'` alternate-foreground fallback, `'c'`/`'d'` cursor/closed-fold flags, `scan_back_lines` multiline comment state reconstruction above `view_top`, and `onsyntax` VM dispatch (unlocking all 26 `SYN/*.AML` files).
+- **Mouse Drag Release & Undoable `Swap Lines`**: mouse drag release now handles both `<lrelease>` and `<lbuttonup>`; `Swap Lines` (`Alt+5`) and `Join Line` (`Alt+J`) are now fully atomic and undoable.
+- **AML Source-First Resolution & 0-Arg UI Built-ins**: `loadobject`/`runmacro` prefer `.AML` source over 1998 binary `.X` bytecode, and `Expr::Ident` dispatches 0-arg UI built-ins (`createwindow`, `getvidleft`, `getvidtop`, `getcurrwin`, etc.) cleanly to `HostUi`.
+
+### Added (Milestones M10–M13 — Full Aurora/32 v3.3 Parity)
+- **Per-Window Settings & `CONFIG.AML` Engine (`aurora-core/src/settings.rs`)**: full `WindowSettings` (all 13 `DefaultSet`/`editSet` flags + live Row 0 flags), `EditorConfig` hydrated from `CONFIG.AML`, AutoIndent on Enter/Split/Insert Line, Word Wrap & Live Word Wrap (`Ctrl+W`), Fixed/Variable/Smart Tabs (`Shift+Tab`, `Ctrl+K X`), `.bak` Backup + `SaveOpt` (`t/e/x/z`) + AutoSave, Match Character (`M`), two-key prefix chords (`<ctrl k>`, `<ctrl o>`, `<ctrl q>`), and missing `KBD.AML` commands (`Alt+1/2/3/6/F1/I/N/Y/Z`, `Ctrl+T/[/\/M/B/Del/Ins`, relative `+/-N` Go to Line).
+- **Complete 16-Command Undoable Folding**: all 16 `editFold` actions + 8 keys (`Alt+8/9/\/G/F/[/]/0/7`), closed fold `(N)` hidden-line badge, open fold top/bottom highlights, fold-aware cursor navigation, `FoldSign` save persistence, `Export without Folds..`, and `[ ] Skip folds` search option.
+- **Bookmarks, Named Multi-Clipboard, Split Hex View & Print Engine**:
+  - Quick Bookmark (`Ctrl+2`), cross-window Cycle Bookmarks (`Ctrl+6`), Place/Go to Bookmark, and `Booklist` popup.
+  - Named Multi-Clipboards preserving `MarkType` (`Line`/`Column`/`Stream`), Copy/Cut Append (`Ctrl+Grey+/-`), Paste Over (`Ctrl+Grey*`), Clear (`Ctrl+Grey/`), Windows Clipboard copy/paste (`Ctrl+K Grey+/*`), and `Clipview`.
+  - Window-level Split Hex View (`Alt+H` / `Set -> Hex View`: `text │ XX XX ...` with cross-highlight, `Tab` pane focus toggle, and live `0-9A-F` nibble byte editing).
+  - Zero-dependency paginated Print Engine (`aurora-buffer/src/print.rs`: `Ctrl+P`, `Alt+P`, Formfeed, Header/Footer, `Printer Settings..` form with `h/f/p/l/s/e` flags, margins, spacing, and copies).
+- **Full Editable Prompt, Complete File Manager, Advanced MDI & Session Persistence**:
+  - Free Prompt cursor (`Left/Right/Home/End/Ins/Del/F6/Alt+F6`), `<tab>` filename completion, `<pgup>`/`<pgdn>`/`▲` History Popup, clipboard & ASCII chart insertion inside prompts, 4 `PromptStyle` modes (`d/c/1/2`), full `/ibcenzlhrvp` open flags, and mouse clicks in all pulldown menus and modal dialogs.
+  - Complete File Manager: `Shift+M` Move, recursive directory Copy/Move with 4-button Replace/All/Skip/Cancel conflict dialog, `Shift+R` Run, `Shift+P` Print, `Shift+L` Remove Line, `Statistics..`, `Shift+T` Touch, `Shift+A` real Win32 Attributes dialog, File Lists (Open/Replace/Edit/Save), Directory `Tree..`, `Default Order` (`Alt+O`), Row 0 totals (`status_right`), multi-char incremental hotkey, `<tab>` drive bar focus, `Ctrl+Click`/`Shift+Click` marking, and `ConfirmDialog` for Delete.
+  - Virtual Desktop Pan (`Ctrl+F6`), Window Minimize, Keyboard Move/Size (`Ctrl+F5` + `Alt+Ins/Del/Home/End`), 4-edge/4-corner mouse resize, rendered Horizontal Scrollbar (`◄ ░ █ ░ ►`), Column Ruler, Synchronized Scrolling (`Synch`), Copy Window, full `Default.prj` + `SavePosition` session persistence, Macro List CRUD (`Ins`/`Del`/`Ctrl+C`/`F1` + trailing args like `Tabs e`), Key Macro management, Context-Sensitive Help (`Shift+F1`/`F2`), and classic CLI flags (`-e`, `-r`, `-k`, `-m`).
+- **AML VM & `LIB.X` Parity**: `databuf` append, `this` keyword, 33 UI/window/scroll/video/print built-ins, 21 semantic fixes (`sub`, `delline`, `writetext`, `tabblock`, `foldblock`, `usemark` slots, `getcursbuf`, `setting` 3rd arg, dynamic `HILITEWD` keywords), lifecycle events (`onentry`/`onexit`/`onopen`/`onclose`/`onsave`/`onfocus`/`onkillfocus`/`onfound`/`<destroy>`), and live timer/queue polling — verified with 47/47 tests including real 1998 macros (`SIEVE`, `TRIMLINE`, `COUNTWRD`, `COUNTCHR`, `DELBLANK`, `DELDUP`, `RULER`, `LONGLINE`).
+
 ## [0.3.0] - 2026-12-24
 
 ### Added

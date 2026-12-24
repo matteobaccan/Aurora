@@ -242,7 +242,34 @@ impl SyntaxDef {
                     });
                 }
                 LineLexState::Normal => {
-                    // 1. Commenti multi-linea
+                    // 1. EOL Comments 1 & 2 checked BEFORE block comments (exact a.asm:34525-34565;
+                    // fixes XDOX.AML `\xff\xff` headings vs `\xff...\xff` block comments!)
+                    if !self.eol_comment_1.is_empty()
+                        && (self.eol_comment_1_col == 0 || self.eol_comment_1_col == i + 1)
+                        && self.matches_eol_comment(&chars, i, &self.eol_comment_1)
+                    {
+                        spans.push(HighlightSpan {
+                            start_char: i,
+                            end_char: len,
+                            kind: TokenHighlight::EolComment1,
+                            color: self.resolve_color(self.colors.eol_comment1, default_attr),
+                        });
+                        break;
+                    }
+                    if !self.eol_comment_2.is_empty()
+                        && (self.eol_comment_2_col == 0 || self.eol_comment_2_col == i + 1)
+                        && self.matches_eol_comment(&chars, i, &self.eol_comment_2)
+                    {
+                        spans.push(HighlightSpan {
+                            start_char: i,
+                            end_char: len,
+                            kind: TokenHighlight::EolComment2,
+                            color: self.resolve_color(self.colors.eol_comment2, default_attr),
+                        });
+                        break;
+                    }
+
+                    // 2. Multi-line block comments 1 & 2
                     if !self.block_comment_1_start.is_empty()
                         && starts_with_str(&chars[i..], &self.block_comment_1_start)
                     {
@@ -288,32 +315,6 @@ impl SyntaxDef {
                             color: self.resolve_color(self.colors.block_comment2, default_attr),
                         });
                         continue;
-                    }
-
-                    // 2. Commenti EOL 1 e 2
-                    if !self.eol_comment_1.is_empty()
-                        && (self.eol_comment_1_col == 0 || self.eol_comment_1_col == i + 1)
-                        && starts_with_str(&chars[i..], &self.eol_comment_1)
-                    {
-                        spans.push(HighlightSpan {
-                            start_char: i,
-                            end_char: len,
-                            kind: TokenHighlight::EolComment1,
-                            color: self.resolve_color(self.colors.eol_comment1, default_attr),
-                        });
-                        break;
-                    }
-                    if !self.eol_comment_2.is_empty()
-                        && (self.eol_comment_2_col == 0 || self.eol_comment_2_col == i + 1)
-                        && starts_with_str(&chars[i..], &self.eol_comment_2)
-                    {
-                        spans.push(HighlightSpan {
-                            start_char: i,
-                            end_char: len,
-                            kind: TokenHighlight::EolComment2,
-                            color: self.resolve_color(self.colors.eol_comment2, default_attr),
-                        });
-                        break;
                     }
 
                     let ch = chars[i];
@@ -371,10 +372,9 @@ impl SyntaxDef {
                         continue;
                     }
 
-                    // 6. Numeri
-                    if self.options.highlight_numbers
-                        && (ch.is_ascii_digit()
-                            || (!self.numeric_symbol.is_empty() && self.numeric_symbol.contains(ch)))
+                    // 6. Numeri (`numeric_symbol` applies independently of `'n'`, exact a.asm:34704!)
+                    if (self.options.highlight_numbers && ch.is_ascii_digit())
+                        || (!self.numeric_symbol.is_empty() && self.numeric_symbol.contains(ch))
                     {
                         let start = i;
                         i += 1;
@@ -420,6 +420,67 @@ impl SyntaxDef {
         (spans, state)
     }
 
+    /// Fast lexer state transition for `scan_back_lines` (avoids span allocation when scanning above viewport).
+    pub fn advance_lex_state(&self, line: &str, state: LineLexState) -> LineLexState {
+        let (_, next) = self.highlight_line(line, state, ColorAttr::default());
+        next
+    }
+
+    /// Adds or updates a dynamic keyword (`hiliteword` / `set word attr sobj`).
+    pub fn set_dynamic_keyword(&mut self, word: &str, color: Option<ColorAttr>) {
+        let key = if self.options.ignore_case {
+            word.to_ascii_lowercase()
+        } else {
+            word.to_string()
+        };
+        self.keywords.insert(key, color);
+    }
+
+    /// Removes a dynamic keyword (`destroyvar word sobj`).
+    pub fn remove_dynamic_keyword(&mut self, word: &str) {
+        let key = if self.options.ignore_case {
+            word.to_ascii_lowercase()
+        } else {
+            word.to_string()
+        };
+        self.keywords.remove(&key);
+    }
+
+    /// Returns true if `word` is currently registered as a keyword.
+    pub fn has_keyword(&self, word: &str) -> bool {
+        let key = if self.options.ignore_case {
+            word.to_ascii_lowercase()
+        } else {
+            word.to_string()
+        };
+        self.keywords.contains_key(&key)
+    }
+
+    fn matches_eol_comment(&self, chars: &[char], i: usize, pat: &str) -> bool {
+        let pat_chars: Vec<char> = pat.chars().collect();
+        if pat_chars.is_empty() || i + pat_chars.len() > chars.len() {
+            return false;
+        }
+        let is_word = pat_chars[0].is_ascii_alphabetic();
+        if is_word {
+            // Require word boundaries so `remember` doesn't trigger `rem` comment!
+            if i > 0 && !self.is_delimiter(chars[i - 1]) {
+                return false;
+            }
+            let after = i + pat_chars.len();
+            if after < chars.len() && !self.is_delimiter(chars[after]) {
+                return false;
+            }
+            if self.options.ignore_case {
+                return chars[i..after]
+                    .iter()
+                    .zip(pat_chars.iter())
+                    .all(|(a, b)| a.eq_ignore_ascii_case(b));
+            }
+        }
+        &chars[i..i + pat_chars.len()] == pat_chars.as_slice()
+    }
+
     fn is_delimiter(&self, ch: char) -> bool {
         ch == ' '
             || ch == '\t'
@@ -428,9 +489,16 @@ impl SyntaxDef {
             || self.string_chars.contains(ch)
     }
 
+    /// Exact Aurora/32 `'f'` (`foreground_only`) color resolution (`FUNCTION.DOX` L8073-8080):
+    /// when `token_color.fg() == default_attr.fg()`, falls back to `token_color.bg()` as alternate foreground!
     fn resolve_color(&self, token_color: ColorAttr, default_attr: ColorAttr) -> ColorAttr {
         if self.options.foreground_only {
-            ColorAttr::from_fg_bg(token_color.fg(), default_attr.bg())
+            let fg = if token_color.fg() == default_attr.fg() {
+                token_color.bg()
+            } else {
+                token_color.fg()
+            };
+            ColorAttr::from_fg_bg(fg, default_attr.bg())
         } else {
             token_color
         }

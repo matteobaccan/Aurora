@@ -201,43 +201,87 @@ pub fn render_popup_list(screen: &mut VirtualScreen, popup: &mut PopupList, pale
     }
 }
 
-/// Renders the classic centered floating Aurora Prompt Dialog Box (`alt+e.png` and `open binary.png`):
-/// - Gray `#C0C0C0` box with white single-line border, centered ` Prompt ` title, solid black shadow
-/// - White label on gray (e.g. `[file/ibcenz] Open:`)
-/// - Deep blue input field (`white on blue`) with yellow block cursor + green ` ▲ ` history tab
-/// - Shadowed green `  Ok  ` and `Cancel` buttons with dark-red hotkey letters on the right.
-pub fn render_prompt_dialog(
+/// Renders the floating Prompt dialog with explicit cursor index & Aurora/32 `PromptStyle`
+/// (`'d'` = 7-row centered dialog, `'c'` = command-line Row 1 bar, `'1'` = 1-line box, `'2'` = 2-line box).
+#[allow(clippy::too_many_arguments)]
+pub fn render_prompt_dialog_styled(
     screen: &mut VirtualScreen,
     title: &str,
     label: &str,
     input: &str,
+    cursor_idx: usize,
+    style: char,
     palette: &AuroraPalette,
 ) {
     let sw = screen.width as i32;
     let sh = screen.height as i32;
+    if sw < 24 || sh < 4 {
+        return;
+    }
+
+    if style == 'c' || style == '1' || style == '2' {
+        let field_attr = palette.get(palette_slot::FIELD);
+        let bar_attr = palette.get(palette_slot::DIALOG_BG);
+        let hist_attr = palette.get(palette_slot::FIELD_HIST_TAB);
+        let y = if style == 'c' { 1.min(sh - 1) } else { (sh / 2).max(1) };
+        let label_s = format!(" {label} ");
+        let lw = label_s.chars().count() as i32;
+        if style == '2' && y + 1 < sh {
+            for x in 0..sw {
+                screen.set_cell(x, y, ' ', bar_attr);
+                screen.set_cell(x, y + 1, ' ', field_attr);
+            }
+            screen.write_str(0, y, &label_s, bar_attr);
+            let chars: Vec<char> = input.chars().collect();
+            let cpos = cursor_idx.min(chars.len());
+            let fw = (sw - 4).max(8) as usize;
+            let start = cpos.saturating_sub(fw.saturating_sub(1));
+            let vis: String = chars[start..].iter().take(fw).collect();
+            screen.write_str(0, y + 1, &vis, field_attr);
+            screen.write_str(sw - 3, y + 1, " ▲ ", hist_attr);
+            let cx = (cpos - start).min(fw.saturating_sub(1)) as u16;
+            screen.cursor_pos = Some((cx, (y + 1) as u16));
+        } else {
+            for x in 0..sw {
+                screen.set_cell(x, y, ' ', field_attr);
+            }
+            screen.write_str(0, y, &label_s, bar_attr);
+            let fx = lw.min(sw - 8);
+            let fw = (sw - fx - 3).max(4) as usize;
+            let chars: Vec<char> = input.chars().collect();
+            let cpos = cursor_idx.min(chars.len());
+            let start = cpos.saturating_sub(fw.saturating_sub(1));
+            let vis: String = chars[start..].iter().take(fw).collect();
+            screen.write_str(fx, y, &vis, field_attr);
+            screen.write_str(sw - 3, y, " ▲ ", hist_attr);
+            let cx = (fx + (cpos - start).min(fw.saturating_sub(1)) as i32) as u16;
+            screen.cursor_pos = Some((cx, y as u16));
+        }
+        return;
+    }
+
     if sw < 30 || sh < 8 {
         return;
     }
 
     let box_w = 64.min(sw - 4);
-    let box_h = 7; // Exact 7 rows matching alt+e.png & open binary.png (keeps bottom border below Cancel shadow!)
+    let box_h = 7; // Exact 7 rows matching alt+e.png & open binary.png
     let x1 = (sw - box_w) / 2;
     let y1 = (sh - box_h) / 2;
     let x2 = x1 + box_w - 1;
     let y2 = y1 + box_h - 1;
 
-    let bg_attr = palette.get(palette_slot::DIALOG_BG); // black on gray
-    let label_attr = palette.get(palette_slot::DIALOG_ACTIVE_FIELD); // white on gray
-    let border_attr = palette.get(palette_slot::DIALOG_BORDER); // white on gray
-    let field_attr = palette.get(palette_slot::FIELD); // white on blue
-    let hist_attr = palette.get(palette_slot::FIELD_HIST_TAB); // black on green
-    let btn_attr = palette.get(palette_slot::BUTTON); // black on green
-    let btn_hk = ColorAttr::from_fg_bg(4, btn_attr.bg()); // red on green
+    let bg_attr = palette.get(palette_slot::DIALOG_BG);
+    let label_attr = palette.get(palette_slot::DIALOG_ACTIVE_FIELD);
+    let border_attr = palette.get(palette_slot::DIALOG_BORDER);
+    let field_attr = palette.get(palette_slot::FIELD);
+    let hist_attr = palette.get(palette_slot::FIELD_HIST_TAB);
+    let btn_attr = palette.get(palette_slot::BUTTON);
+    let btn_hk = ColorAttr::from_fg_bg(4, btn_attr.bg());
     let shadow_attr = ColorAttr::from_fg_bg(0, 0);
-    let btn_shadow = ColorAttr::from_fg_bg(0, bg_attr.bg()); // black half-block on gray
+    let btn_shadow = ColorAttr::from_fg_bg(0, bg_attr.bg());
     let b = BorderStyle::SINGLE;
 
-    // Solid black drop shadow
     for y in (y1 + 1)..=(y2 + 1) {
         screen.set_cell(x2 + 1, y, ' ', shadow_attr);
         screen.set_cell(x2 + 2, y, ' ', shadow_attr);
@@ -245,15 +289,11 @@ pub fn render_prompt_dialog(
     for x in (x1 + 2)..=(x2 + 2) {
         screen.set_cell(x, y2 + 1, ' ', shadow_attr);
     }
-
-    // Fill gray background
     for y in y1..=y2 {
         for x in x1..=x2 {
             screen.set_cell(x, y, ' ', bg_attr);
         }
     }
-
-    // Single-line white border
     screen.set_cell(x1, y1, b.tl, border_attr);
     screen.set_cell(x2, y1, b.tr, border_attr);
     screen.set_cell(x1, y2, b.bl, border_attr);
@@ -267,64 +307,124 @@ pub fn render_prompt_dialog(
         screen.set_cell(x2, y, b.right, border_attr);
     }
 
-    // Top-left close dash & centered title (` Prompt `)
     screen.set_cell(x1 + 1, y1, '─', ColorAttr::from_fg_bg(14, bg_attr.bg()));
     let title_str = format!(" {title} ");
     let tx = x1 + ((box_w - title_str.chars().count() as i32) / 2).max(2);
     screen.write_str(tx, y1, &title_str, border_attr);
 
-    // Label on row y1 + 2 (matching alt+e.png spacing)
     let field_x = x1 + 3;
     let field_w = (box_w - 19).max(16);
     let label_clipped: String = label.chars().take(field_w as usize).collect();
     screen.write_str(field_x, y1 + 2, &label_clipped, label_attr);
 
-    // Blue input field on row y1 + 3 + green ` ▲ ` history tab
     let field_y = y1 + 3;
     for dx in 0..field_w {
         screen.set_cell(field_x + dx, field_y, ' ', field_attr);
     }
     let chars: Vec<char> = input.chars().collect();
-    let visible_start = chars.len().saturating_sub((field_w - 1) as usize);
-    let visible_str: String = chars[visible_start..].iter().collect();
+    let cpos = cursor_idx.min(chars.len());
+    let fw = field_w as usize;
+    let visible_start = cpos.saturating_sub(fw.saturating_sub(1));
+    let visible_str: String = chars[visible_start..].iter().take(fw).collect();
     screen.write_str(field_x, field_y, &visible_str, field_attr);
-    let cursor_x = field_x + visible_str.chars().count() as i32;
+    let cursor_x = field_x + (cpos - visible_start).min(fw.saturating_sub(1)) as i32;
     if cursor_x < field_x + field_w {
-        screen.set_cell(cursor_x, field_y, '▄', ColorAttr::from_fg_bg(14, field_attr.bg()));
+        let under = chars.get(cpos).copied().unwrap_or('▄');
+        let cur_ch = if cpos == chars.len() { '▄' } else { under };
+        screen.set_cell(cursor_x, field_y, cur_ch, ColorAttr::from_fg_bg(14, field_attr.bg()));
     }
     screen.cursor_pos = Some((cursor_x.min(field_x + field_w - 1) as u16, field_y as u16));
 
-    // Green history tab ` ▲ `
     let hist_x = field_x + field_w;
     screen.write_str(hist_x, field_y, " ▲ ", hist_attr);
 
-    // Right-side shadowed green `  Ok  ` (row y1+2) and `Cancel` (row y1+4) buttons
     let btn_x = x2 - 10;
     let btn_w = 8;
-    // Ok button
     draw_dialog_button(screen, btn_x, y1 + 2, btn_w, "Ok", 0, btn_attr, btn_hk, btn_shadow);
-    // Cancel button
     draw_dialog_button(screen, btn_x, y1 + 4, btn_w, "Cancel", 0, btn_attr, btn_hk, btn_shadow);
 }
 
-/// Renders a classic centered Aurora Yes/No/Cancel confirmation dialog box (`yncbox` style):
-/// - Gray `#C0C0C0` box, white single-line border, solid black drop shadow
-/// - Centered title (` Confirm `), white-on-gray message
-/// - Three shadowed green buttons (`Yes`, `No`, `Cancel`); active button uses `BUTTON_ACTIVE` (white on green).
-pub fn render_confirm_dialog(
+/// Mouse hit-test target inside the centered Prompt dialog (`style == 'd'`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PromptHit {
+    Field(usize),
+    HistoryTab,
+    Ok,
+    Cancel,
+    Outside,
+}
+
+pub fn hit_test_prompt_dialog(sw: i32, sh: i32, x: i32, y: i32) -> PromptHit {
+    if sw < 30 || sh < 8 {
+        return PromptHit::Outside;
+    }
+    let box_w = 64.min(sw - 4);
+    let box_h = 7;
+    let x1 = (sw - box_w) / 2;
+    let y1 = (sh - box_h) / 2;
+    let x2 = x1 + box_w - 1;
+    let field_x = x1 + 3;
+    let field_w = (box_w - 19).max(16);
+    let field_y = y1 + 3;
+    let hist_x = field_x + field_w;
+    let btn_x = x2 - 10;
+    let btn_w = 8;
+    if y == field_y && x >= field_x && x < field_x + field_w {
+        PromptHit::Field((x - field_x) as usize)
+    } else if y == field_y && x >= hist_x && x < hist_x + 3 {
+        PromptHit::HistoryTab
+    } else if y == y1 + 2 && x >= btn_x && x < btn_x + btn_w {
+        PromptHit::Ok
+    } else if y == y1 + 4 && x >= btn_x && x < btn_x + btn_w {
+        PromptHit::Cancel
+    } else {
+        PromptHit::Outside
+    }
+}
+
+/// Renders the classic 7-row centered Aurora Prompt dialog box (default cursor at end).
+pub fn render_prompt_dialog(
+    screen: &mut VirtualScreen,
+    title: &str,
+    label: &str,
+    input: &str,
+    palette: &AuroraPalette,
+) {
+    render_prompt_dialog_styled(
+        screen,
+        title,
+        label,
+        input,
+        input.chars().count(),
+        'd',
+        palette,
+    );
+}
+
+/// Renders a centered Aurora confirmation dialog with custom button labels (2–4 buttons).
+pub fn render_confirm_dialog_buttons(
     screen: &mut VirtualScreen,
     title: &str,
     message: &str,
+    labels: &[&str],
     selected_btn: usize,
     palette: &AuroraPalette,
 ) {
     let sw = screen.width as i32;
     let sh = screen.height as i32;
-    if sw < 36 || sh < 8 {
+    if sw < 34 || sh < 8 || labels.is_empty() {
         return;
     }
-
-    let box_w = ((message.chars().count() as i32 + 8).clamp(44, sw - 4)).max(36);
+    let btn_w = labels
+        .iter()
+        .map(|l| l.chars().count() as i32 + 2)
+        .max()
+        .unwrap_or(8)
+        .max(8);
+    let gap = 2;
+    let n = labels.len() as i32;
+    let total_w = n * btn_w + (n - 1) * gap;
+    let box_w = ((message.chars().count() as i32 + 6).max(total_w + 6).max(40)).min(sw - 4);
     let box_h = 7;
     let x1 = (sw - box_w) / 2;
     let y1 = (sh - box_h) / 2;
@@ -342,7 +442,6 @@ pub fn render_confirm_dialog(
     let btn_shadow = ColorAttr::from_fg_bg(0, bg_attr.bg());
     let b = BorderStyle::SINGLE;
 
-    // Solid black drop shadow
     for y in (y1 + 1)..=(y2 + 1) {
         screen.set_cell(x2 + 1, y, ' ', shadow_attr);
         screen.set_cell(x2 + 2, y, ' ', shadow_attr);
@@ -350,15 +449,11 @@ pub fn render_confirm_dialog(
     for x in (x1 + 2)..=(x2 + 2) {
         screen.set_cell(x, y2 + 1, ' ', shadow_attr);
     }
-
-    // Fill gray background
     for y in y1..=y2 {
         for x in x1..=x2 {
             screen.set_cell(x, y, ' ', bg_attr);
         }
     }
-
-    // Border
     screen.set_cell(x1, y1, b.tl, border_attr);
     screen.set_cell(x2, y1, b.tr, border_attr);
     screen.set_cell(x1, y2, b.bl, border_attr);
@@ -371,23 +466,15 @@ pub fn render_confirm_dialog(
         screen.set_cell(x1, y, b.left, border_attr);
         screen.set_cell(x2, y, b.right, border_attr);
     }
-
-    // Title
     screen.set_cell(x1 + 1, y1, '─', ColorAttr::from_fg_bg(14, bg_attr.bg()));
     let title_str = format!(" {title} ");
     let tx = x1 + ((box_w - title_str.chars().count() as i32) / 2).max(2);
     screen.write_str(tx, y1, &title_str, border_attr);
 
-    // Centered message on row y1 + 2
     let clipped: String = message.chars().take((box_w - 4).max(1) as usize).collect();
     let mx = x1 + ((box_w - clipped.chars().count() as i32) / 2).max(2);
     screen.write_str(mx, y1 + 2, &clipped, msg_attr);
 
-    // Three centered buttons on row y1 + 4: Yes (0), No (1), Cancel (2)
-    let labels = ["Yes", "No", "Cancel"];
-    let btn_w = 8;
-    let gap = 3;
-    let total_w = 3 * btn_w + 2 * gap;
     let start_x = x1 + ((box_w - total_w) / 2).max(2);
     for (idx, lbl) in labels.iter().enumerate() {
         let bx = start_x + (idx as i32) * (btn_w + gap);
@@ -397,6 +484,145 @@ pub fn render_confirm_dialog(
         draw_dialog_button(screen, bx, y1 + 4, btn_w, lbl, 0, attr, hk, btn_shadow);
     }
     screen.cursor_pos = None;
+}
+
+/// Mouse hit-test on a confirmation dialog, returning the clicked button index (0..labels.len()).
+pub fn hit_test_confirm_dialog(
+    sw: i32,
+    sh: i32,
+    message: &str,
+    labels: &[&str],
+    x: i32,
+    y: i32,
+) -> Option<usize> {
+    if sw < 34 || sh < 8 || labels.is_empty() {
+        return None;
+    }
+    let btn_w = labels
+        .iter()
+        .map(|l| l.chars().count() as i32 + 2)
+        .max()
+        .unwrap_or(8)
+        .max(8);
+    let gap = 2;
+    let n = labels.len() as i32;
+    let total_w = n * btn_w + (n - 1) * gap;
+    let box_w = ((message.chars().count() as i32 + 6).max(total_w + 6).max(40)).min(sw - 4);
+    let box_h = 7;
+    let x1 = (sw - box_w) / 2;
+    let y1 = (sh - box_h) / 2;
+    if y != y1 + 4 {
+        return None;
+    }
+    let start_x = x1 + ((box_w - total_w) / 2).max(2);
+    for idx in 0..labels.len() {
+        let bx = start_x + (idx as i32) * (btn_w + gap);
+        if x >= bx && x < bx + btn_w {
+            return Some(idx);
+        }
+    }
+    None
+}
+
+/// Renders a classic centered Aurora Yes/No/Cancel confirmation dialog box (`yncbox` style).
+pub fn render_confirm_dialog(
+    screen: &mut VirtualScreen,
+    title: &str,
+    message: &str,
+    selected_btn: usize,
+    palette: &AuroraPalette,
+) {
+    render_confirm_dialog_buttons(
+        screen,
+        title,
+        message,
+        &["Yes", "No", "Cancel"],
+        selected_btn,
+        palette,
+    );
+}
+
+/// Mouse hit-test on a `PopupList`, returning the clicked entry index if inside the list body.
+pub fn hit_test_popup_list(sw: i32, sh: i32, popup: &PopupList, x: i32, y: i32) -> Option<usize> {
+    if sw < 24 || sh < 8 || popup.entries.is_empty() {
+        return None;
+    }
+    let max_label = popup
+        .entries
+        .iter()
+        .map(|e| e.label.chars().count())
+        .max()
+        .unwrap_or(28);
+    let box_w = ((max_label
+        .max(popup.title.chars().count() + 6)
+        .max(popup.footer.chars().count() + 2)
+        + 4) as i32)
+        .clamp(40, sw - 4);
+    let max_vis = (sh - 6).max(3);
+    let vis_rows = (popup.entries.len().clamp(3, max_vis as usize) as i32).min(max_vis);
+    let has_footer = !popup.footer.is_empty();
+    let box_h = vis_rows + 2 + if has_footer { 1 } else { 0 };
+    let x1 = (sw - box_w) / 2;
+    let y1 = (sh - box_h) / 2;
+    let x2 = x1 + box_w - 1;
+    if x > x1 && x < x2 && y > y1 && y <= y1 + vis_rows {
+        let idx = popup.scroll_top + (y - y1 - 1) as usize;
+        if idx < popup.entries.len() {
+            return Some(idx);
+        }
+    }
+    None
+}
+
+/// Mouse hit-test on a `FormDialog`, returning the focused widget if clicked.
+pub fn hit_test_form_dialog(
+    sw: i32,
+    sh: i32,
+    form: &FormDialog,
+    x: i32,
+    y: i32,
+) -> Option<FormFocus> {
+    if sw < 36 || sh < 10 {
+        return None;
+    }
+    let box_w = 56.min(sw - 4);
+    let field_rows = (form.fields.len() as i32) * 2;
+    let check_rows = form.checks.len().div_ceil(2) as i32;
+    let box_h = (4 + field_rows + check_rows + 3).min(sh - 2);
+    let x1 = (sw - box_w) / 2;
+    let y1 = (sh - box_h) / 2;
+    let x2 = x1 + box_w - 1;
+    let y2 = y1 + box_h - 1;
+    if x < x1 || x > x2 || y < y1 || y > y2 {
+        return None;
+    }
+    let mut cur_y = y1 + 2;
+    for idx in 0..form.fields.len() {
+        if y == cur_y {
+            return Some(FormFocus::Field(idx));
+        }
+        cur_y += 2;
+    }
+    let col_w = (box_w - 4) / 2;
+    for idx in 0..form.checks.len() {
+        let row = (idx / 2) as i32;
+        let col = (idx % 2) as i32;
+        let cx = x1 + 2 + col * col_w;
+        let cy = cur_y + row;
+        if y == cy && x >= cx && x < cx + col_w {
+            return Some(FormFocus::Check(idx));
+        }
+    }
+    let btn_y = y2 - 2;
+    let ok_x = x1 + (box_w / 2) - 11;
+    let can_x = x1 + (box_w / 2) + 2;
+    if y == btn_y && x >= ok_x && x < ok_x + 9 {
+        return Some(FormFocus::OkButton);
+    }
+    if y == btn_y && x >= can_x && x < can_x + 10 {
+        return Some(FormFocus::CancelButton);
+    }
+    None
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -460,6 +686,10 @@ pub enum FormKind {
     Find,
     Replace,
     Sort,
+    Print,
+    FmgrAttrs,
+    FmgrOptions,
+    MarginsTabs,
 }
 
 /// Interactive Aurora/32 form dialog with text inputs, checkboxes, and shadowed Ok/Cancel buttons.
@@ -494,6 +724,7 @@ impl FormDialog {
                 FormCheck { label: "Whole words".into(), checked: whole_word, hotkey: 'w' },
                 FormCheck { label: "Reverse".into(), checked: reverse, hotkey: 'r' },
                 FormCheck { label: "Marked block".into(), checked: block_only, hotkey: 'b' },
+                FormCheck { label: "Skip folds".into(), checked: false, hotkey: 's' },
             ],
             focus: FormFocus::Field(0),
         }
@@ -527,6 +758,7 @@ impl FormDialog {
                 FormCheck { label: "Whole words".into(), checked: whole_word, hotkey: 'w' },
                 FormCheck { label: "Marked block".into(), checked: block_only, hotkey: 'b' },
                 FormCheck { label: "Replace all".into(), checked: replace_all, hotkey: 'a' },
+                FormCheck { label: "Skip folds".into(), checked: false, hotkey: 's' },
             ],
             focus: FormFocus::Field(0),
         }
@@ -543,6 +775,68 @@ impl FormDialog {
                 FormCheck { label: "Numeric compare".into(), checked: numeric, hotkey: 'n' },
             ],
             focus: FormFocus::Check(0),
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn print_settings(
+        device: &str,
+        page_lines: usize,
+        header: &str,
+        footer: &str,
+        opt_hdr: bool,
+        opt_ftr: bool,
+        opt_page: bool,
+        opt_lnum: bool,
+        opt_eject: bool,
+    ) -> Self {
+        Self {
+            kind: FormKind::Print,
+            title: "Printer Settings".into(),
+            fields: vec![
+                FormField { label: "Device:".into(), value: device.into() },
+                FormField { label: "PageLen:".into(), value: page_lines.to_string() },
+                FormField { label: "Header:".into(), value: header.into() },
+                FormField { label: "Footer:".into(), value: footer.into() },
+            ],
+            checks: vec![
+                FormCheck { label: "Header".into(), checked: opt_hdr, hotkey: 'h' },
+                FormCheck { label: "Footer".into(), checked: opt_ftr, hotkey: 'f' },
+                FormCheck { label: "Page nums".into(), checked: opt_page, hotkey: 'p' },
+                FormCheck { label: "Line nums".into(), checked: opt_lnum, hotkey: 'l' },
+                FormCheck { label: "Formfeed".into(), checked: opt_eject, hotkey: 'e' },
+            ],
+            focus: FormFocus::Field(0),
+        }
+    }
+
+    pub fn fmgr_attrs(readonly: bool, hidden: bool, system: bool, archive: bool) -> Self {
+        Self {
+            kind: FormKind::FmgrAttrs,
+            title: "File Attributes".into(),
+            fields: vec![],
+            checks: vec![
+                FormCheck { label: "Read-Only".into(), checked: readonly, hotkey: 'r' },
+                FormCheck { label: "Hidden".into(), checked: hidden, hotkey: 'h' },
+                FormCheck { label: "System".into(), checked: system, hotkey: 's' },
+                FormCheck { label: "Archive".into(), checked: archive, hotkey: 'a' },
+            ],
+            focus: FormFocus::Check(0),
+        }
+    }
+
+    pub fn margins_tabs(lmargin: usize, rmargin: usize, tab_width: usize, var_tabs: &str) -> Self {
+        Self {
+            kind: FormKind::MarginsTabs,
+            title: "Margins and Tabs".into(),
+            fields: vec![
+                FormField { label: "LMargin:".into(), value: lmargin.to_string() },
+                FormField { label: "RMargin:".into(), value: rmargin.to_string() },
+                FormField { label: "TabWidth:".into(), value: tab_width.to_string() },
+                FormField { label: "VarTabs:".into(), value: var_tabs.into() },
+            ],
+            checks: vec![],
+            focus: FormFocus::Field(0),
         }
     }
 

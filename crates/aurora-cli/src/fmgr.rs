@@ -21,6 +21,7 @@ pub enum FmgrSort {
     Extension,
     Size,
     Date,
+    DefaultOrder,
 }
 
 impl FmgrSort {
@@ -29,7 +30,8 @@ impl FmgrSort {
             Self::Name => Self::Extension,
             Self::Extension => Self::Size,
             Self::Size => Self::Date,
-            Self::Date => Self::Name,
+            Self::Date => Self::DefaultOrder,
+            Self::DefaultOrder => Self::Name,
         }
     }
 
@@ -39,6 +41,7 @@ impl FmgrSort {
             Self::Extension => "Ext",
             Self::Size => "Size",
             Self::Date => "Date",
+            Self::DefaultOrder => "Default",
         }
     }
 }
@@ -52,6 +55,9 @@ pub struct FmgrEntry {
     pub size: u64,
     pub modified_secs: u64,
     pub readonly: bool,
+    pub hidden: bool,
+    pub system: bool,
+    pub archive: bool,
     pub marked: bool,
 }
 
@@ -106,6 +112,9 @@ impl FileManagerState {
                 size: 0,
                 modified_secs: 0,
                 readonly: false,
+                hidden: false,
+                system: false,
+                archive: false,
                 marked: false,
             });
         }
@@ -128,9 +137,7 @@ impl FileManagerState {
                 .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
                 .map(|d| d.as_secs())
                 .unwrap_or(0);
-            let readonly = meta
-                .as_ref()
-                .is_some_and(|m| m.permissions().readonly());
+            let (readonly, hidden, system, archive) = read_os_attrs(&path, is_dir, &name, meta.as_ref());
             let entry = FmgrEntry {
                 name,
                 path,
@@ -139,6 +146,9 @@ impl FileManagerState {
                 size,
                 modified_secs,
                 readonly,
+                hidden,
+                system,
+                archive,
                 marked: false,
             };
             if is_dir {
@@ -169,6 +179,9 @@ impl FileManagerState {
             }
             FmgrSort::Date => {
                 files.sort_by(|a, b| b.modified_secs.cmp(&a.modified_secs).then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase())));
+            }
+            FmgrSort::DefaultOrder => {
+                // Keep natural OS filesystem order
             }
         }
 
@@ -229,6 +242,7 @@ impl FileManagerState {
     }
 
     /// Copia uno o più file verso `dest` (file o cartella di destinazione).
+    #[allow(dead_code)]
     pub fn copy_targets(&self, targets: &[FmgrEntry], dest: &Path) -> Result<usize> {
         let mut count = 0;
         let dest_is_dir = dest.is_dir() || targets.len() > 1;
@@ -236,7 +250,7 @@ impl FileManagerState {
             fs::create_dir_all(dest).map_err(|e| AuroraError::Io(e.to_string()))?;
         }
         for e in targets {
-            if e.is_dir {
+            if e.is_parent {
                 continue;
             }
             let target_path = if dest_is_dir {
@@ -244,10 +258,191 @@ impl FileManagerState {
             } else {
                 dest.to_path_buf()
             };
-            fs::copy(&e.path, &target_path).map_err(|err| AuroraError::Io(err.to_string()))?;
+            if e.is_dir {
+                copy_dir_recursive(&e.path, &target_path)?;
+            } else {
+                fs::copy(&e.path, &target_path).map_err(|err| AuroraError::Io(err.to_string()))?;
+            }
             count += 1;
         }
         Ok(count)
+    }
+
+    /// Moves marked/selected files & directories (cross-device copy+remove fallback).
+    #[allow(dead_code)]
+    pub fn move_targets(&mut self, targets: &[FmgrEntry], dest: &Path) -> Result<usize> {
+        let mut count = 0;
+        let dest_is_dir = dest.is_dir() || targets.len() > 1;
+        if dest_is_dir && !dest.exists() {
+            fs::create_dir_all(dest).map_err(|err| AuroraError::Io(err.to_string()))?;
+        }
+        for e in targets {
+            if e.is_parent {
+                continue;
+            }
+            let target_path = if dest_is_dir {
+                dest.join(&e.name)
+            } else {
+                dest.to_path_buf()
+            };
+            if fs::rename(&e.path, &target_path).is_err() {
+                if e.is_dir {
+                    copy_dir_recursive(&e.path, &target_path)?;
+                    fs::remove_dir_all(&e.path).map_err(|err| AuroraError::Io(err.to_string()))?;
+                } else {
+                    fs::copy(&e.path, &target_path).map_err(|err| AuroraError::Io(err.to_string()))?;
+                    fs::remove_file(&e.path).map_err(|err| AuroraError::Io(err.to_string()))?;
+                }
+            }
+            count += 1;
+        }
+        self.refresh()?;
+        Ok(count)
+    }
+
+    /// Touches (updates mtime) of all selected entries (`Shift+T`).
+    pub fn touch_targets(&mut self, targets: &[FmgrEntry]) -> Result<usize> {
+        let mut count = 0;
+        for e in targets {
+            if e.is_parent || e.is_dir {
+                continue;
+            }
+            if let Ok(f) = fs::OpenOptions::new().write(true).open(&e.path) {
+                let _ = f.set_modified(std::time::SystemTime::now());
+                count += 1;
+            }
+        }
+        self.refresh()?;
+        Ok(count)
+    }
+
+    /// Removes entries from the in-memory File Manager view without deleting on disk (`Shift+L`).
+    pub fn remove_entries_from_view(&mut self, row_1: usize) -> usize {
+        let has_marked = self.entries.iter().any(|e| e.marked);
+        let before = self.entries.len();
+        if has_marked {
+            self.entries.retain(|e| !e.marked);
+        } else if let Some(idx) = row_1.checked_sub(1)
+            && idx < self.entries.len()
+            && !self.entries[idx].is_parent
+        {
+            self.entries.remove(idx);
+        }
+        before.saturating_sub(self.entries.len())
+    }
+
+    /// Computes summary status text for Row 0 right side (marked count/bytes or total files).
+    pub fn status_right(&self) -> String {
+        let mut marked_cnt = 0usize;
+        let mut marked_bytes = 0u64;
+        let mut file_cnt = 0usize;
+        let mut total_bytes = 0u64;
+        for e in &self.entries {
+            if e.is_parent {
+                continue;
+            }
+            if !e.is_dir {
+                file_cnt += 1;
+                total_bytes += e.size;
+            }
+            if e.marked {
+                marked_cnt += 1;
+                marked_bytes += e.size;
+            }
+        }
+        if marked_cnt > 0 {
+            format!(" {marked_cnt} marked ({} B)  {file_cnt} files ", format_size(marked_bytes))
+        } else {
+            format!(" {file_cnt} files ({} B) ", format_size(total_bytes))
+        }
+    }
+
+    /// Computes detailed statistics text for `Command -> Statistics..`.
+    pub fn statistics_report(&self) -> String {
+        let mut dirs = 0usize;
+        let mut files = 0usize;
+        let mut bytes = 0u64;
+        let mut marked = 0usize;
+        let mut marked_bytes = 0u64;
+        for e in &self.entries {
+            if e.is_parent {
+                continue;
+            }
+            if e.is_dir {
+                dirs += 1;
+            } else {
+                files += 1;
+                bytes += e.size;
+            }
+            if e.marked {
+                marked += 1;
+                marked_bytes += e.size;
+            }
+        }
+        format!(
+            "Directory: {}\nDirectories: {dirs}\nFiles: {files} ({} bytes)\nMarked: {marked} ({} bytes)\nSort: {}",
+            self.dir.display(),
+            format_size(bytes),
+            format_size(marked_bytes),
+            self.sort.label()
+        )
+    }
+
+    /// Saves current FMGR entry paths to a `.fls` file list (`Save List As..`).
+    pub fn save_file_list(&self, out_path: &Path) -> Result<usize> {
+        let mut text = String::new();
+        let mut cnt = 0usize;
+        for e in &self.entries {
+            if e.is_parent {
+                continue;
+            }
+            text.push_str(&e.path.to_string_lossy());
+            text.push('\n');
+            cnt += 1;
+        }
+        fs::write(out_path, text).map_err(|e| AuroraError::Io(e.to_string()))?;
+        Ok(cnt)
+    }
+
+    /// Loads arbitrary file paths from a `.fls` file list (`Open List..` / `Replace List..`).
+    pub fn load_file_list(&mut self, list_path: &Path) -> Result<usize> {
+        let content = fs::read_to_string(list_path).map_err(|e| AuroraError::Io(e.to_string()))?;
+        self.entries.clear();
+        for line in content.lines() {
+            let trimmed = line.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            let p = PathBuf::from(trimmed);
+            let meta = fs::metadata(&p).ok();
+            let is_dir = meta.as_ref().is_some_and(|m| m.is_dir());
+            let name = p
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_else(|| trimmed.to_string());
+            let size = meta.as_ref().map(|m| m.len()).unwrap_or(0);
+            let modified_secs = meta
+                .as_ref()
+                .and_then(|m| m.modified().ok())
+                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
+            let (readonly, hidden, system, archive) = read_os_attrs(&p, is_dir, &name, meta.as_ref());
+            self.entries.push(FmgrEntry {
+                name,
+                path: p,
+                is_dir,
+                is_parent: false,
+                size,
+                modified_secs,
+                readonly,
+                hidden,
+                system,
+                archive,
+                marked: false,
+            });
+        }
+        Ok(self.entries.len())
     }
 
     /// Elimina file o cartelle vuote selezionate.
@@ -301,12 +496,11 @@ impl FileManagerState {
         }
         for e in &self.entries {
             let (date_str, time_str) = format_unix_datetime(e.modified_secs);
-            let is_hidden = !e.is_parent && e.name.starts_with('.');
             let attr_str = format!(
                 "{}{}{}{}",
-                if !e.is_dir { 'A' } else { '─' },
-                if is_hidden { 'H' } else { '─' },
-                '─',
+                if e.archive { 'A' } else { '─' },
+                if e.hidden { 'H' } else { '─' },
+                if e.system { 'S' } else { '─' },
                 if e.readonly { 'R' } else { '─' },
             );
             let mark_prefix = if e.marked { "*" } else { "" };
@@ -436,4 +630,150 @@ pub fn clean_display_path(p: PathBuf) -> PathBuf {
     } else {
         p
     }
+}
+
+/// Recursively copies `src` directory into `dst` with cycle protection.
+pub fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<()> {
+    let c_src = fs::canonicalize(src).unwrap_or_else(|_| src.to_path_buf());
+    if dst.exists() {
+        let c_dst = fs::canonicalize(dst).unwrap_or_else(|_| dst.to_path_buf());
+        if c_dst.starts_with(&c_src) {
+            return Err(AuroraError::Io("Cannot copy a directory into itself".into()));
+        }
+    }
+    fs::create_dir_all(dst).map_err(|e| AuroraError::Io(e.to_string()))?;
+    for entry in fs::read_dir(src)
+        .map_err(|e| AuroraError::Io(e.to_string()))?
+        .flatten()
+    {
+        let p = entry.path();
+        let target = dst.join(entry.file_name());
+        if p.is_dir() {
+            copy_dir_recursive(&p, &target)?;
+        } else {
+            fs::copy(&p, &target).map_err(|e| AuroraError::Io(e.to_string()))?;
+        }
+    }
+    Ok(())
+}
+
+/// Builds a formatted Directory Tree (`Tree..`) returning `(display_line, path)` pairs up to `max_depth`.
+pub fn build_directory_tree(root: &Path, max_depth: usize, max_entries: usize) -> Vec<(String, PathBuf)> {
+    let mut out = Vec::new();
+    let clean = clean_display_path(fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf()));
+    out.push((format!("{}\\", clean.display()), clean.clone()));
+    walk_tree(&clean, "", 0, max_depth, max_entries, &mut out);
+    out
+}
+
+fn walk_tree(
+    dir: &Path,
+    prefix: &str,
+    depth: usize,
+    max_depth: usize,
+    max_entries: usize,
+    out: &mut Vec<(String, PathBuf)>,
+) {
+    if depth >= max_depth || out.len() >= max_entries {
+        return;
+    }
+    let Ok(rd) = fs::read_dir(dir) else { return };
+    let mut subdirs: Vec<PathBuf> = rd
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.is_dir())
+        .collect();
+    subdirs.sort_by_key(|p| p.file_name().map(|n| n.to_string_lossy().to_lowercase()));
+    let n = subdirs.len();
+    for (idx, sub) in subdirs.into_iter().enumerate() {
+        if out.len() >= max_entries {
+            break;
+        }
+        let last = idx + 1 == n;
+        let branch = if last { "└─ " } else { "├─ " };
+        let name = sub
+            .file_name()
+            .map(|x| x.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        out.push((format!("{prefix}{branch}{name}\\"), sub.clone()));
+        let child_prefix = format!("{prefix}{}", if last { "   " } else { "│  " });
+        walk_tree(&sub, &child_prefix, depth + 1, max_depth, max_entries, out);
+    }
+}
+
+/// Reads genuine OS file attributes `(readonly, hidden, system, archive)` — Win32 FFI on Windows.
+pub fn read_os_attrs(
+    path: &Path,
+    is_dir: bool,
+    name: &str,
+    meta: Option<&fs::Metadata>,
+) -> (bool, bool, bool, bool) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn GetFileAttributesW(lpFileName: *const u16) -> u32;
+        }
+        const INVALID_FILE_ATTRIBUTES: u32 = 0xFFFF_FFFF;
+        const FILE_ATTRIBUTE_READONLY: u32 = 0x01;
+        const FILE_ATTRIBUTE_HIDDEN: u32 = 0x02;
+        const FILE_ATTRIBUTE_SYSTEM: u32 = 0x04;
+        const FILE_ATTRIBUTE_ARCHIVE: u32 = 0x20;
+        let wide: Vec<u16> = path
+            .as_os_str()
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect();
+        let attrs = unsafe { GetFileAttributesW(wide.as_ptr()) };
+        if attrs != INVALID_FILE_ATTRIBUTES {
+            return (
+                (attrs & FILE_ATTRIBUTE_READONLY) != 0,
+                (attrs & FILE_ATTRIBUTE_HIDDEN) != 0,
+                (attrs & FILE_ATTRIBUTE_SYSTEM) != 0,
+                (attrs & FILE_ATTRIBUTE_ARCHIVE) != 0,
+            );
+        }
+    }
+    let ro = meta.is_some_and(|m| m.permissions().readonly());
+    let hid = name.starts_with('.');
+    (ro, hid, false, !is_dir)
+}
+
+/// Writes genuine OS file attributes (`Shift+A`, `Attributes..`) — Win32 FFI on Windows.
+pub fn write_os_attrs(
+    path: &Path,
+    readonly: bool,
+    hidden: bool,
+    system: bool,
+    archive: bool,
+) -> Result<()> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn SetFileAttributesW(lpFileName: *const u16, dwFileAttributes: u32) -> i32;
+        }
+        let mut flags = 0u32;
+        if readonly { flags |= 0x01; }
+        if hidden { flags |= 0x02; }
+        if system { flags |= 0x04; }
+        if archive { flags |= 0x20; }
+        if flags == 0 { flags = 0x80; } // FILE_ATTRIBUTE_NORMAL
+        let wide: Vec<u16> = path
+            .as_os_str()
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect();
+        let ok = unsafe { SetFileAttributesW(wide.as_ptr(), flags) };
+        if ok != 0 {
+            return Ok(());
+        }
+    }
+    let meta = fs::metadata(path).map_err(|e| AuroraError::Io(e.to_string()))?;
+    let mut perms = meta.permissions();
+    perms.set_readonly(readonly);
+    fs::set_permissions(path, perms).map_err(|e| AuroraError::Io(e.to_string()))?;
+    Ok(())
 }

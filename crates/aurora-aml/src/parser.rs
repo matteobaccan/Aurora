@@ -1669,7 +1669,7 @@ pub fn builtin_and_lib_function_names() -> HashSet<String> {
         "setbufname", "setbuftabs", "splitline", "undosize", "writetext",
         // Cursors
         "col", "colorcursor", "createcursor", "currcursor", "cursor?", "destroycursor", "down",
-        "getcol", "getcurrcurs", "getcurswin", "getprevcurs", "getrow", "gotopos", "insert?",
+        "getcol", "getcursbuf", "getcurrcurs", "getcurswin", "getprevcurs", "getrow", "gotopos", "insert?",
         "lastpos", "left", "movepos", "popcursor", "pushcursor", "right", "row", "setcursor", "up",
         // Bookmarks
         "book?", "currbook", "destroybook", "getbookbuf", "getcurrbook", "getprevbook", "gotobook",

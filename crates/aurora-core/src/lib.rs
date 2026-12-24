@@ -5,7 +5,9 @@
 //! Tipi fondamentali condivisi tra tutti i sottosistemi di Aurora-RS.
 
 pub mod palette;
+pub mod settings;
 pub use palette::{AuroraPalette, PALETTE_LEN, VGA_RGB, slot as palette_slot};
+pub use settings::{EditorConfig, WindowSettings};
 
 use std::fmt;
 
@@ -208,6 +210,12 @@ pub fn encode_cp437_lossless(s: &str) -> Vec<u8> {
     s.chars()
         .map(|ch| char_to_cp437(ch).unwrap_or((ch as u32 & 0xFF) as u8))
         .collect()
+}
+
+/// Alias breve per `encode_cp437_lossless`.
+#[inline]
+pub fn encode_cp437(s: &str) -> Vec<u8> {
+    encode_cp437_lossless(s)
 }
 
 #[cfg(test)]

@@ -295,6 +295,187 @@ impl Buffer {
         Ok(())
     }
 
+    /// Saves the buffer honoring Aurora/32 `Backup`, `BackupDir`, `BackupExt`, `SaveOpt` (`t`/`e`/`x`/`z`),
+    /// and optional fold-comment persistence (`FoldSign`).
+    pub fn save_file_with_opts(
+        &mut self,
+        path: &Path,
+        backup: bool,
+        backup_dir: &str,
+        backup_ext: &str,
+        save_opt: &str,
+        fold_sign: &str,
+    ) -> Result<()> {
+        // 1. Optional `.bak` backup of existing file on disk
+        if backup && path.is_file() {
+            let ext = if backup_ext.is_empty() { "bak" } else { backup_ext.trim_start_matches('.') };
+            let bak_path = if !backup_dir.is_empty() {
+                let fname = path
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| "backup".into());
+                let mut p = Path::new(backup_dir).join(fname);
+                p.set_extension(ext);
+                p
+            } else {
+                path.with_extension(ext)
+            };
+            if let Some(parent) = bak_path.parent() {
+                let _ = fs::create_dir_all(parent);
+            }
+            let _ = fs::copy(path, &bak_path);
+        }
+
+        // 2. Apply non-binary `SaveOpt` transformations (`t` trim trailing, `e` entab)
+        if self.encoding != TextEncoding::Binary {
+            let trim = save_opt.chars().any(|c| c.eq_ignore_ascii_case(&'t'));
+            let entab = save_opt.chars().any(|c| c.eq_ignore_ascii_case(&'e'));
+            if trim || entab {
+                for l in &mut self.lines {
+                    if trim {
+                        let trimmed_len = l.text.trim_end_matches([' ', '\t']).len();
+                        l.text.truncate(trimmed_len);
+                    }
+                    if entab {
+                        l.text = entab_string(&l.text, self.tab_width);
+                    }
+                }
+            }
+        }
+
+        let mut bytes = self.to_bytes();
+
+        // 3. Optional fold-marker comments (`FoldSign`, unless `SaveOpt` includes `x`)
+        let omit_folds = save_opt.chars().any(|c| c.eq_ignore_ascii_case(&'x'));
+        if !omit_folds
+            && !fold_sign.is_empty()
+            && self.encoding != TextEncoding::Binary
+            && self.lines.iter().any(|l| l.flags.fold_open || l.flags.fold_closed)
+        {
+            let mut annotated = Vec::with_capacity(bytes.len() + 256);
+            if self.encoding == TextEncoding::Utf8Bom {
+                annotated.extend_from_slice(&[0xEF, 0xBB, 0xBF]);
+            }
+            for (idx, line) in self.lines.iter().enumerate() {
+                annotated.extend_from_slice(line.text.as_bytes());
+                if line.flags.fold_open || line.flags.fold_closed {
+                    annotated.extend_from_slice(b" //");
+                    annotated.extend_from_slice(fold_sign.as_bytes());
+                }
+                if idx + 1 < self.lines.len() || self.trailing_newline {
+                    self.line_ending.write_to(&mut annotated);
+                }
+            }
+            bytes = annotated;
+        }
+
+        // 4. Optional Ctrl-Z EOF (`SaveOpt` contains `z`)
+        if save_opt.chars().any(|c| c.eq_ignore_ascii_case(&'z')) && !bytes.ends_with(&[0x1A]) {
+            bytes.push(0x1A);
+        }
+
+        fs::write(path, bytes).map_err(|e| AuroraError::Io(e.to_string()))?;
+        self.changed = false;
+        for l in &mut self.lines {
+            l.flags.modified = false;
+        }
+        Ok(())
+    }
+
+    /// Exports visible (non-folded-hidden) lines or entire buffer without fold markers.
+    pub fn export_without_folds(&self, mark: Option<&Mark>) -> String {
+        let (top, bot) = match mark {
+            Some(m) => (m.top().clamp(1, self.lines.len()), m.bottom().clamp(1, self.lines.len())),
+            None => (1, self.lines.len()),
+        };
+        let mut out = String::new();
+        for r in top..=bot {
+            if let Some(l) = self.line(r) {
+                out.push_str(&l.text);
+                out.push('\n');
+            }
+        }
+        out
+    }
+
+    /// Swaps `row_1` with `row_1 + 1` inside a single undoable transaction (`<alt 5>`).
+    pub fn swap_lines(&mut self, row_1: usize) -> bool {
+        if row_1 == 0 || row_1 >= self.lines.len() {
+            return false;
+        }
+        let a = self.lines[row_1 - 1].text.clone();
+        let b = self.lines[row_1].text.clone();
+        self.undo.begin_group();
+        self.lines[row_1 - 1].text = b.clone();
+        self.lines[row_1 - 1].sync_raw_bytes();
+        self.lines[row_1 - 1].flags.modified = true;
+        self.undo.record(UndoOp::ModifyLine {
+            row_0: row_1 - 1,
+            old_text: a.clone(),
+            new_text: b.clone(),
+        });
+        self.lines[row_1].text = a.clone();
+        self.lines[row_1].sync_raw_bytes();
+        self.lines[row_1].flags.modified = true;
+        self.undo.record(UndoOp::ModifyLine {
+            row_0: row_1,
+            old_text: b,
+            new_text: a,
+        });
+        self.undo.end_group();
+        self.changed = true;
+        true
+    }
+
+    /// Joins `row_1 + 1` onto `row_1` at column `col_1` (padding with spaces if `col_1` is past EOL).
+    pub fn join_line_at(&mut self, row_1: usize, col_1: usize) -> bool {
+        if row_1 == 0 || row_1 >= self.lines.len() {
+            return false;
+        }
+        let old = self.lines[row_1 - 1].text.clone();
+        let next = self.lines.remove(row_1).text;
+        let cur_len = old.chars().count();
+        let pad = col_1.saturating_sub(1).saturating_sub(cur_len);
+        let mut combined = old.clone();
+        for _ in 0..pad {
+            combined.push(' ');
+        }
+        combined.push_str(&next);
+        self.lines[row_1 - 1].text = combined.clone();
+        self.lines[row_1 - 1].sync_raw_bytes();
+        self.lines[row_1 - 1].flags.modified = true;
+        self.undo.begin_group();
+        self.undo.record(UndoOp::DeleteLine {
+            row_0: row_1,
+            old_text: next,
+        });
+        self.undo.record(UndoOp::ModifyLine {
+            row_0: row_1 - 1,
+            old_text: old,
+            new_text: combined,
+        });
+        self.undo.end_group();
+        self.changed = true;
+        true
+    }
+
+    /// Sets a single raw byte at `(row_1, col_0)` (used by Split Hex Nibble Entry), undoably.
+    pub fn set_raw_byte(&mut self, row_1: usize, col_0: usize, byte: u8) -> bool {
+        if row_1 == 0 || row_1 > self.lines.len() {
+            return false;
+        }
+        let old_text = self.lines[row_1 - 1].text.clone();
+        self.lines[row_1 - 1].set_raw_byte(col_0, byte);
+        let new_text = self.lines[row_1 - 1].text.clone();
+        self.undo.record(UndoOp::ModifyLine {
+            row_0: row_1 - 1,
+            old_text,
+            new_text,
+        });
+        self.changed = true;
+        true
+    }
+
     #[inline]
     pub fn line_count(&self) -> usize {
         self.lines.len()
@@ -481,6 +662,11 @@ impl Buffer {
                 UndoOp::CursorPos { before, .. } => {
                     cursor_pos = Some(before);
                 }
+                UndoOp::FoldSnapshot { before, .. } => {
+                    for (line, flags) in self.lines.iter_mut().zip(before) {
+                        line.flags = flags;
+                    }
+                }
             }
         }
         if self.lines.is_empty() {
@@ -498,6 +684,7 @@ impl Buffer {
                 UndoOp::ModifyLine { row_0, new_text, .. } => {
                     if let Some(l) = self.lines.get_mut(row_0) {
                         l.text = new_text;
+                        l.sync_raw_bytes();
                         l.flags.modified = true;
                     }
                 }
@@ -513,6 +700,11 @@ impl Buffer {
                 UndoOp::CursorPos { after, .. } => {
                     cursor_pos = Some(after);
                 }
+                UndoOp::FoldSnapshot { after, .. } => {
+                    for (line, flags) in self.lines.iter_mut().zip(after) {
+                        line.flags = flags;
+                    }
+                }
             }
         }
         if self.lines.is_empty() {
@@ -526,11 +718,16 @@ impl Buffer {
     // Folding nidificato (`createfold`, `closefold`, `openfold`, `destroyfold`, `actualrow`/`apparentrow`)
     // -----------------------------------------------------------------------
 
-    /// Crea un fold che copre `[top_1..=bot_1]`, incrementando la profondità sulle righe interne.
+    fn capture_flags(&self) -> Vec<crate::line::LineFlags> {
+        self.lines.iter().map(|l| l.flags).collect()
+    }
+
+    /// Crea un fold che copre `[top_1..=bot_1]`, incrementando la profondità sulle righe interne (undoable!).
     pub fn create_fold(&mut self, top_1: usize, bot_1: usize, closed: bool) -> bool {
         if top_1 == 0 || top_1 > bot_1 || bot_1 > self.lines.len() {
             return false;
         }
+        let before = self.capture_flags();
         let header = &mut self.lines[top_1 - 1];
         if closed {
             header.flags.fold_closed = true;
@@ -546,6 +743,8 @@ impl Buffer {
                 l.flags.hidden = true;
             }
         }
+        let after = self.capture_flags();
+        self.undo.record(UndoOp::FoldSnapshot { before, after });
         true
     }
 
@@ -556,6 +755,7 @@ impl Buffer {
         if !self.lines[row_1 - 1].flags.fold_open {
             return false;
         }
+        let before = self.capture_flags();
         let base_depth = self.lines[row_1 - 1].flags.fold_depth;
         self.lines[row_1 - 1].flags.fold_open = false;
         self.lines[row_1 - 1].flags.fold_closed = true;
@@ -565,6 +765,8 @@ impl Buffer {
             }
             self.lines[r - 1].flags.hidden = true;
         }
+        let after = self.capture_flags();
+        self.undo.record(UndoOp::FoldSnapshot { before, after });
         true
     }
 
@@ -575,6 +777,7 @@ impl Buffer {
         if !self.lines[row_1 - 1].flags.fold_closed {
             return false;
         }
+        let before = self.capture_flags();
         let base_depth = self.lines[row_1 - 1].flags.fold_depth;
         self.lines[row_1 - 1].flags.fold_closed = false;
         self.lines[row_1 - 1].flags.fold_open = true;
@@ -603,6 +806,8 @@ impl Buffer {
                 }
             }
         }
+        let after = self.capture_flags();
+        self.undo.record(UndoOp::FoldSnapshot { before, after });
         true
     }
 
@@ -613,6 +818,7 @@ impl Buffer {
         if !self.lines[row_1 - 1].flags.fold_open && !self.lines[row_1 - 1].flags.fold_closed {
             return false;
         }
+        let before = self.capture_flags();
         let base_depth = self.lines[row_1 - 1].flags.fold_depth;
         self.lines[row_1 - 1].flags.fold_open = false;
         self.lines[row_1 - 1].flags.fold_closed = false;
@@ -625,7 +831,246 @@ impl Buffer {
                 self.lines[r - 1].flags.hidden = false;
             }
         }
+        let after = self.capture_flags();
+        self.undo.record(UndoOp::FoldSnapshot { before, after });
         true
+    }
+
+    /// Counts lines hidden inside a closed fold header `row_1` (for `(N)` badge in `window.rs`).
+    pub fn fold_line_count(&self, row_1: usize) -> usize {
+        if row_1 == 0 || row_1 > self.lines.len() {
+            return 0;
+        }
+        if !self.lines[row_1 - 1].flags.fold_closed && !self.lines[row_1 - 1].flags.fold_open {
+            return 0;
+        }
+        let base_depth = self.lines[row_1 - 1].flags.fold_depth;
+        let mut count = 0usize;
+        for r in (row_1 + 1)..=self.lines.len() {
+            if self.lines[r - 1].flags.fold_depth <= base_depth {
+                break;
+            }
+            count += 1;
+        }
+        count
+    }
+
+    /// True when `row_1` is the last visible line inside an open fold (for `open_fold_bot_attr`).
+    pub fn is_open_fold_bottom(&self, row_1: usize) -> bool {
+        if row_1 == 0 || row_1 > self.lines.len() {
+            return false;
+        }
+        let d = self.lines[row_1 - 1].flags.fold_depth;
+        if d == 0 || self.lines[row_1 - 1].flags.hidden {
+            return false;
+        }
+        row_1 == self.lines.len() || self.lines[row_1].flags.fold_depth < d
+    }
+
+    /// Opens all, closes all, or destroys all folds in `[top_1..=bot_1]` (undoable).
+    pub fn fold_range_action(&mut self, top_1: usize, bot_1: usize, action: char) -> usize {
+        if self.lines.is_empty() {
+            return 0;
+        }
+        let t = top_1.clamp(1, self.lines.len());
+        let b = bot_1.clamp(t, self.lines.len());
+        let before = self.capture_flags();
+        let mut changed = 0usize;
+        match action.to_ascii_lowercase() {
+            'o' => {
+                for r in t..=b {
+                    if self.lines[r - 1].flags.fold_closed {
+                        self.lines[r - 1].flags.fold_closed = false;
+                        self.lines[r - 1].flags.fold_open = true;
+                        changed += 1;
+                    }
+                    if self.lines[r - 1].flags.hidden {
+                        self.lines[r - 1].flags.hidden = false;
+                    }
+                }
+            }
+            'c' => {
+                for r in t..=b {
+                    if self.lines[r - 1].flags.fold_open {
+                        let base_d = self.lines[r - 1].flags.fold_depth;
+                        self.lines[r - 1].flags.fold_open = false;
+                        self.lines[r - 1].flags.fold_closed = true;
+                        for k in (r + 1)..=self.lines.len() {
+                            if self.lines[k - 1].flags.fold_depth <= base_d {
+                                break;
+                            }
+                            self.lines[k - 1].flags.hidden = true;
+                        }
+                        changed += 1;
+                    }
+                }
+            }
+            'd' => {
+                for r in t..=b {
+                    let f = &mut self.lines[r - 1].flags;
+                    if f.fold_open || f.fold_closed || f.fold_depth > 0 || f.hidden {
+                        f.fold_open = false;
+                        f.fold_closed = false;
+                        f.fold_depth = 0;
+                        f.hidden = false;
+                        changed += 1;
+                    }
+                }
+            }
+            _ => {}
+        }
+        if changed > 0 {
+            let after = self.capture_flags();
+            self.undo.record(UndoOp::FoldSnapshot { before, after });
+        }
+        changed
+    }
+
+    /// Finds the next fold header row after `from_row_1` (wrapping around).
+    pub fn next_fold_row(&self, from_row_1: usize) -> Option<usize> {
+        let n = self.lines.len();
+        if n == 0 {
+            return None;
+        }
+        for r in (from_row_1 + 1)..=n {
+            let f = self.lines[r - 1].flags;
+            if (f.fold_open || f.fold_closed) && !f.hidden {
+                return Some(r);
+            }
+        }
+        for r in 1..=from_row_1.min(n) {
+            let f = self.lines[r - 1].flags;
+            if (f.fold_open || f.fold_closed) && !f.hidden {
+                return Some(r);
+            }
+        }
+        None
+    }
+
+    /// Returns the next visible (non-hidden-in-fold) 1-based row after `row_1`.
+    pub fn next_visible_row(&self, row_1: usize) -> usize {
+        let max_r = self.lines.len().max(1);
+        let mut r = row_1.saturating_add(1).min(max_r);
+        while r < max_r && self.lines[r - 1].flags.hidden {
+            r += 1;
+        }
+        r
+    }
+
+    /// Returns the previous visible (non-hidden-in-fold) 1-based row before `row_1`.
+    pub fn prev_visible_row(&self, row_1: usize) -> usize {
+        let mut r = row_1.saturating_sub(1).max(1);
+        while r > 1 && self.lines[r - 1].flags.hidden {
+            r -= 1;
+        }
+        r
+    }
+
+    /// Formats a block honoring `FormatOpt` (`j` right-justify, `k` keep spaces, `r` retain 1st-line indent).
+    pub fn format_block_with_opts(
+        &mut self,
+        top_1: usize,
+        bot_1: usize,
+        left_margin: usize,
+        right_margin: usize,
+        format_opt: &str,
+    ) -> usize {
+        let top = top_1.clamp(1, self.lines.len());
+        let bot = bot_1.clamp(top, self.lines.len());
+        let lm = left_margin.max(1);
+        let rm = right_margin.max(lm + 10);
+        let max_w = rm - lm + 1;
+        let justify = format_opt.chars().any(|c| c.eq_ignore_ascii_case(&'j'));
+        let retain_first = format_opt.chars().any(|c| c.eq_ignore_ascii_case(&'r'));
+
+        let first_indent = if retain_first {
+            let col = self.lines[top - 1].first_non_blank_col();
+            if col > 0 { col - 1 } else { lm - 1 }
+        } else {
+            lm - 1
+        };
+
+        let mut words: Vec<String> = Vec::new();
+        for r in top..=bot {
+            for w in self.lines[r - 1].text.split_whitespace() {
+                words.push(w.to_string());
+            }
+        }
+        if words.is_empty() {
+            return top;
+        }
+
+        let mut out_lines: Vec<String> = Vec::new();
+        let mut cur_words: Vec<String> = Vec::new();
+        let mut cur_len = 0usize;
+        let mut is_first_line = true;
+
+        let flush_line = |words_in: &[String], indent: usize, target_w: usize, do_just: bool| -> String {
+            let prefix = " ".repeat(indent);
+            if !do_just || words_in.len() <= 1 {
+                return format!("{prefix}{}", words_in.join(" "));
+            }
+            let raw_chars: usize = words_in.iter().map(|w| w.chars().count()).sum();
+            let avail = target_w.saturating_sub(indent.saturating_sub(lm - 1));
+            let total_spaces = avail.saturating_sub(raw_chars);
+            let gaps = words_in.len() - 1;
+            let base = (total_spaces / gaps).max(1);
+            let extra = total_spaces % gaps;
+            let mut s = prefix;
+            for (i, w) in words_in.iter().enumerate() {
+                s.push_str(w);
+                if i < gaps {
+                    let sp = base + usize::from(i < extra);
+                    for _ in 0..sp {
+                        s.push(' ');
+                    }
+                }
+            }
+            s
+        };
+
+        for w in words {
+            let wl = w.chars().count();
+            let line_indent = if is_first_line { first_indent } else { lm - 1 };
+            let eff_max = rm.saturating_sub(line_indent).max(10).min(max_w.max(10));
+            let needed = if cur_words.is_empty() { wl } else { cur_len + 1 + wl };
+            if !cur_words.is_empty() && needed > eff_max {
+                out_lines.push(flush_line(&cur_words, line_indent, eff_max, justify));
+                cur_words.clear();
+                is_first_line = false;
+                cur_words.push(w);
+                cur_len = wl;
+            } else {
+                cur_len = needed;
+                cur_words.push(w);
+            }
+        }
+        if !cur_words.is_empty() {
+            let line_indent = if is_first_line { first_indent } else { lm - 1 };
+            out_lines.push(flush_line(&cur_words, line_indent, max_w, false));
+        }
+
+        self.undo.begin_group();
+        for _ in top..=bot {
+            let old = self.lines.remove(top - 1).text;
+            self.undo.record(UndoOp::DeleteLine {
+                row_0: top - 1,
+                old_text: old,
+            });
+        }
+        let end_row = top + out_lines.len() - 1;
+        for (i, text) in out_lines.into_iter().enumerate() {
+            let mut nl = Line::new(text.clone());
+            nl.flags.modified = true;
+            self.lines.insert(top - 1 + i, nl);
+            self.undo.record(UndoOp::InsertLine {
+                row_0: top - 1 + i,
+                text,
+            });
+        }
+        self.undo.end_group();
+        self.changed = true;
+        end_row
     }
 
     /// Converte una distanza apparente (saltando le righe nascoste dai fold) nella riga reale.

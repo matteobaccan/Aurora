@@ -16,6 +16,7 @@ mod fmgr;
 mod git;
 mod help;
 mod linedraw;
+mod menu_router;
 
 use app::{AuroraApp, TuiHost};
 #[cfg(test)]
@@ -50,13 +51,48 @@ fn main() {
     let mut palette_file: Option<PathBuf> = None;
     let mut desk_file: Option<PathBuf> = None;
     let mut diff_pair: Option<(PathBuf, PathBuf)> = None;
+    let mut startup_exprs: Vec<String> = Vec::new();
+    let mut startup_macros: Vec<String> = Vec::new();
+    let mut force_mono = false;
+    let mut no_config = false;
     let mut files: Vec<PathBuf> = Vec::new();
     let mut render_preview = false;
     let mut render_ansi = false;
 
     let mut i = 0;
     while i < args.len() {
-        match args[i].as_str() {
+        let arg = args[i].as_str();
+        if let Some(expr) = arg.strip_prefix("-e") {
+            if !expr.is_empty() {
+                startup_exprs.push(expr.to_string());
+                i += 1;
+                continue;
+            } else if i + 1 < args.len() {
+                startup_exprs.push(args[i + 1].clone());
+                i += 2;
+                continue;
+            }
+        }
+        if let Some(mac) = arg.strip_prefix("-r") {
+            if !mac.is_empty() {
+                startup_macros.push(mac.to_string());
+                i += 1;
+                continue;
+            } else if i + 1 < args.len() {
+                startup_macros.push(args[i + 1].clone());
+                i += 2;
+                continue;
+            }
+        }
+        match arg {
+            "-k" => {
+                no_config = true;
+                i += 1;
+            }
+            "-m" => {
+                force_mono = true;
+                i += 1;
+            }
             "--bootpath" | "--aml-dir" if i + 1 < args.len() => {
                 bootpath = PathBuf::from(&args[i + 1]);
                 i += 2;
@@ -197,13 +233,36 @@ fn main() {
     }
 
     // 6. Modalità interattiva o `--render` / `--preview`
-    let mut app = match AuroraApp::boot(&bootpath, &cwd, &files, 100, 30) {
+    let effective_boot = if no_config { cwd.clone() } else { bootpath };
+    let mut app = match AuroraApp::boot(&effective_boot, &cwd, &files, 100, 30) {
         Ok(a) => a,
         Err(e) => {
             eprintln!("Aurora-RS boot error: {e}");
             std::process::exit(1);
         }
     };
+
+    if force_mono
+        && let Some(pal) = aurora_core::AuroraPalette::by_name("mono")
+    {
+        app.host.wm.set_palette(pal.clone());
+        app.vm.palette = pal;
+    }
+
+    for expr in &startup_exprs {
+        let _ = app.vm.eval_source("<cli -e>", expr, &mut app.host);
+    }
+    for mac in &startup_macros {
+        let mp = app.vm.resolve_bootpath(&format!("MACRO\\{mac}.AML"));
+        if mp.is_file() {
+            let _ = app.vm.eval_file(&mp, &mut app.host);
+        } else {
+            let direct = PathBuf::from(mac);
+            if direct.is_file() {
+                let _ = app.vm.eval_file(&direct, &mut app.host);
+            }
+        }
+    }
 
     if let Some(df) = desk_file {
         let _ = app.load_desktop(&df);
@@ -930,5 +989,338 @@ mod tests {
         }
 
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn m10_p0_binary_save_menu_router_syntax_settings_and_chords() {
+        use crate::menu_router::{MenuAction, resolve_menu_action};
+        use aurora_syntax::{LineLexState, SyntaxDef, SyntaxOptions};
+
+        let tmp = std::env::temp_dir().join("aurora_rs_m10_test");
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+
+        // 1. P0 Binary Save Data Loss Fix (`/b16` edit + save + reload)
+        let bin_file = tmp.join("data.bin");
+        std::fs::write(&bin_file, b"0123456789ABCDEF").unwrap();
+        let bin_spec = PathBuf::from(format!("{}/b16", bin_file.display()));
+        let mut app_bin = AuroraApp::boot(&tmp, &tmp, &[bin_spec], 90, 26).unwrap();
+        app_bin.handle_event(key("<ins>")); // Overstrike mode
+        app_bin.handle_event(ch_key('Z')); // Overwrite byte 0 ('0' -> 'Z')
+        app_bin.handle_event(key("<f3>")); // Save
+        let reloaded_bytes = std::fs::read(&bin_file).unwrap();
+        assert_eq!(&reloaded_bytes[..4], b"Z123", "Binary edit must persist on save!");
+
+        // 2. P0 Zero-Collision Exact Menu Router across all 20 menus
+        assert_eq!(resolve_menu_action("editFold", " Clo&se All Folds         <alt ]> "), MenuAction::FoldCloseAll);
+        assert_eq!(resolve_menu_action("editFile", " Close &All             <alt x> "), MenuAction::CloseAll);
+        assert_eq!(resolve_menu_action("editBlock", " S&ave..          <ctrl k><s>  "), MenuAction::BlockSavePrompt);
+        assert_eq!(resolve_menu_action("editFile", " &Save                     <f3> "), MenuAction::SaveBuffer);
+        assert_eq!(resolve_menu_action("editFile", " &List..                <alt -> "), MenuAction::FileList);
+        assert_eq!(resolve_menu_action("editWindow", " &List..              <alt w>  "), MenuAction::WindowList);
+        assert_eq!(resolve_menu_action("fmgrCommand", " &Move..              <shift m> "), MenuAction::FmgrMovePrompt);
+        assert_eq!(resolve_menu_action("editPrint", " &Print               <ctrl p> "), MenuAction::PrintBuffer);
+
+        // 3. P0 Syntax Highlighting fixes (`rem` word boundary + EOL before block comment)
+        let mut syn = SyntaxDef::default();
+        syn.options = SyntaxOptions {
+            ignore_case: true,
+            ..Default::default()
+        };
+        syn.eol_comment_1 = "rem".into();
+        let (spans_word, _) = syn.highlight_line("remember = 1", LineLexState::Normal, aurora_core::ColorAttr(0x1F));
+        assert!(
+            spans_word.iter().all(|s| s.kind != aurora_syntax::TokenHighlight::EolComment1),
+            "`remember` must NOT trigger `rem` EOL comment!"
+        );
+        let (spans_rem, _) = syn.highlight_line("REM comment here", LineLexState::Normal, aurora_core::ColorAttr(0x1F));
+        assert!(spans_rem.iter().any(|s| s.kind == aurora_syntax::TokenHighlight::EolComment1));
+
+        // 4. M10 Editor features: AutoIndent, Backup `.bak`, Trim trailing spaces, Match Char,
+        //    Undoable Swap Lines (`<alt 5>`), 2-key `<ctrl k><u>`/`<ctrl k><t>` chords, `<alt 1>`, `<ctrl t>`, relative `<ctrl j>`
+        let src = tmp.join("m10.rs");
+        std::fs::write(&src, "    line one   \nline two\nhello world\n").unwrap();
+        let mut app = AuroraApp::boot(&tmp, &tmp, std::slice::from_ref(&src), 90, 26).unwrap();
+        app.host.use_os_clipboard = false;
+        let top = app.host.wm.top_window().unwrap();
+
+        // AutoIndent on Enter
+        app.handle_event(key("<end>"));
+        app.handle_event(key("<enter>"));
+        assert_eq!(app.vm.buffers.cursor(app.vm.buffers.current_cursor_id().unwrap()).unwrap().pos.col, 5);
+        app.handle_event(key("<ctrl u>")); // undo split+indent
+
+        // Undoable Swap Lines (`<alt 5>`)
+        app.handle_event(key("<ctrl pgup>"));
+        app.handle_event(key("<alt 5>"));
+        assert_eq!(app.vm.buffers.current().unwrap().get_text(1, 1, None), "line two");
+        app.handle_event(key("<ctrl u>"));
+        assert_eq!(app.vm.buffers.current().unwrap().get_text(1, 1, None), "    line one   ");
+
+        // Backup `.bak` + SaveOpt `t` (trim trailing blanks)
+        app.host.wm.get_mut(top).unwrap().settings.backup = true;
+        app.handle_event(key("<f3>"));
+        assert!(tmp.join("m10.bak").is_file(), "Backup .bak file must be created!");
+        let saved = std::fs::read_to_string(&src).unwrap();
+        assert!(saved.starts_with("    line one\n"), "Trailing spaces must be trimmed by SaveOpt 't'!");
+
+        // Mark word (`<alt 1>`) + 2-key `<ctrl k><u>` Uppercase chord
+        app.handle_event(key("<ctrl pgdn>")); // row 3: "hello world"
+        app.handle_event(key("<home>"));
+        app.handle_event(key("<alt 1>"));
+        app.handle_event(key("<ctrl k>"));
+        app.handle_event(ch_key('u'));
+        assert!(app.vm.buffers.current().unwrap().get_text(3, 1, None).starts_with("HELLO"));
+
+        // Relative Go To Line (`+1` / `-2`)
+        app.handle_event(key("<ctrl pgup>"));
+        app.handle_event(key("<ctrl j>"));
+        app.handle_event(ch_key('+'));
+        app.handle_event(ch_key('2'));
+        app.handle_event(key("<enter>"));
+        assert_eq!(app.vm.buffers.cursor(app.vm.buffers.current_cursor_id().unwrap()).unwrap().pos.row, 3);
+
+        // Date/Time Stamp chord (`<ctrl k><t>`)
+        app.handle_event(key("<end>"));
+        let len_before = app.vm.buffers.current().unwrap().get_text(3, 1, None).len();
+        app.handle_event(key("<ctrl k>"));
+        app.handle_event(ch_key('t'));
+        assert!(app.vm.buffers.current().unwrap().get_text(3, 1, None).len() > len_before + 10);
+
+        // Match Character (`M`)
+        app.host.wm.get_mut(top).unwrap().settings.match_char = true;
+        app.handle_event(key("<ctrl pgup>"));
+        app.handle_event(key("<end>"));
+        app.handle_event(ch_key('('));
+        assert!(app.vm.buffers.current().unwrap().get_text(1, 1, None).ends_with("()"));
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn m11_folding_bookmarks_multiclip_split_hex_and_print() {
+        let tmp = std::env::temp_dir().join("aurora_rs_m11_test");
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+
+        let f1 = tmp.join("fold.txt");
+        let f2 = tmp.join("second.txt");
+        std::fs::write(&f1, "header\nbody 1\nbody 2\nfooter\n").unwrap();
+        std::fs::write(&f2, "other file line 1\nother file line 2\n").unwrap();
+
+        let mut app = AuroraApp::boot(&tmp, &tmp, &[f1.clone(), f2.clone()], 96, 26).unwrap();
+        app.host.use_os_clipboard = false;
+        // Switch back to f1 (first window)
+        app.handle_event(key("<ctrl a>"));
+        assert!(app.vm.buffers.current().unwrap().name.ends_with("fold.txt"));
+
+        // 1. Folding: mark lines 1..=3 -> `<alt f>` Fold Block -> render shows `(3)` badge -> `<down>` skips to line 4!
+        app.handle_event(key("<ctrl pgup>"));
+        app.handle_event(key("<alt l>"));
+        app.handle_event(key("<down>"));
+        app.handle_event(key("<down>"));
+        app.handle_event(key("<alt l>"));
+        app.handle_event(key("<alt f>"));
+        app.render();
+        let snap_fold = app.host.screen.snapshot_text();
+        assert!(snap_fold.iter().any(|l| l.contains("(2)")), "Closed fold must show (2) hidden-lines badge!");
+        app.handle_event(key("<ctrl pgup>"));
+        app.handle_event(key("<down>"));
+        assert_eq!(
+            app.vm.buffers.cursor(app.vm.buffers.current_cursor_id().unwrap()).unwrap().pos.row,
+            4,
+            "Cursor <down> over closed fold must skip hidden lines!"
+        );
+        // Undo restores unfold cleanly!
+        app.handle_event(key("<ctrl u>"));
+        assert!(!app.vm.buffers.current().unwrap().line(2).unwrap().flags.hidden);
+
+        // 2. Bookmarks: `<ctrl 2>` quickbook on f1 line 4, switch to f2, `<ctrl 6>` jumps back to f1 line 4!
+        app.handle_event(key("<ctrl 2>"));
+        app.handle_event(key("<ctrl a>")); // now on f2
+        assert!(app.vm.buffers.current().unwrap().name.ends_with("second.txt"));
+        app.handle_event(key("<ctrl 6>")); // jumps back to f1 bookmark!
+        assert!(app.vm.buffers.current().unwrap().name.ends_with("fold.txt"));
+        assert_eq!(app.vm.buffers.cursor(app.vm.buffers.current_cursor_id().unwrap()).unwrap().pos.row, 4);
+
+        // 3. Named Multi-Clipboard: Copy Append (`<ctrl grey+>`) & Paste Over (`<ctrl grey*>`)
+        app.handle_event(key("<alt u>")); // clear earlier fold mark
+        app.active_clip_name = "alpha".into();
+        app.handle_event(key("<ctrl pgup>"));
+        app.handle_event(key("<grey+>")); // "header"
+        app.handle_event(key("<down>"));
+        app.handle_event(key("<ctrl grey+>")); // appends "body 1"
+        assert_eq!(app.named_clipboards.get("alpha").unwrap().1.len(), 2);
+
+        // 4. Window-level Split Hex View (`<alt h>`, `<tab>` nibble focus, type `41` -> 'A')
+        app.handle_event(key("<ctrl pgup>"));
+        app.handle_event(key("<alt h>")); // Hex View ON
+        app.render();
+        let snap_hex = app.host.screen.snapshot_text();
+        assert!(snap_hex.iter().any(|l| l.contains("│") && l.contains("68 65")), "Split hex view must show hex of 'he'!");
+        app.handle_event(key("<tab>")); // focus hex pane
+        app.handle_event(ch_key('4'));
+        app.handle_event(ch_key('1')); // 0x41 = 'A'
+        assert!(app.vm.buffers.current().unwrap().get_text(1, 1, None).starts_with("Aeader"));
+        app.handle_event(key("<alt h>")); // Hex View OFF
+
+        // 5. Print pagination engine (`<ctrl p>`)
+        let prt_out = tmp.join("printed.txt");
+        app.host.print_cfg.device = prt_out.to_string_lossy().to_string();
+        app.host.print_cfg.options = "hple".into();
+        app.handle_event(key("<ctrl p>"));
+        let printed = std::fs::read_to_string(&prt_out).unwrap();
+        assert!(printed.contains("Page 1") && printed.contains("1: Aeader") && printed.contains('\x0C'));
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn m12_prompt_fmgr_mdi_mouse_and_session_persistence() {
+        let tmp = std::env::temp_dir().join("aurora_rs_m12_test");
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(tmp.join("dir_src")).unwrap();
+        std::fs::create_dir_all(tmp.join("dir_dst")).unwrap();
+        let fa = tmp.join("dir_src").join("alpha_file.txt");
+        std::fs::write(&fa, "content A\n").unwrap();
+
+        let mut app = AuroraApp::boot(&tmp, &tmp, &[], 100, 28).unwrap();
+        app.host.use_os_clipboard = false;
+
+        // 1. Prompt Editor: cursor Left/Home/Del + `<tab>` filename completion!
+        app.handle_event(key("<alt e>"));
+        for c in "dir_s".chars() {
+            app.handle_event(ch_key(c));
+        }
+        app.handle_event(key("<tab>"));
+        assert!(
+            app.prompt.as_ref().unwrap().input.to_ascii_lowercase().starts_with("dir_src"),
+            "Tab completion should expand dir_s -> dir_src\\: got {}",
+            app.prompt.as_ref().unwrap().input
+        );
+        app.handle_event(key("<home>"));
+        app.handle_event(key("<del>"));
+        assert!(app.prompt.as_ref().unwrap().input.starts_with("ir_src"));
+        app.handle_event(key("<esc>"));
+
+        // 2. FMGR: `status_right`, recursive directory copy, `move_targets`, `save_file_list`/`load_file_list`, `build_directory_tree`
+        let top = app.host.wm.top_window().unwrap();
+        assert!(!app.host.wm.get(top).unwrap().fmgr_status_right.is_empty());
+        let mut fm = crate::fmgr::FileManagerState::load(&tmp, crate::fmgr::FmgrSort::DefaultOrder).unwrap();
+        let src_entry = fm.entries.iter().find(|e| e.name.eq_ignore_ascii_case("dir_src")).unwrap().clone();
+        let copied = fm.copy_targets(&[src_entry], &tmp.join("dir_copy")).unwrap();
+        assert!(copied >= 1 && tmp.join("dir_copy").join("alpha_file.txt").is_file());
+        let moved_src = crate::fmgr::FileManagerState::load(&tmp, crate::fmgr::FmgrSort::Name)
+            .unwrap()
+            .entries
+            .into_iter()
+            .find(|e| e.name.eq_ignore_ascii_case("dir_copy"))
+            .unwrap();
+        let moved = fm.move_targets(&[moved_src], &tmp.join("dir_moved")).unwrap();
+        assert!(moved >= 1 && tmp.join("dir_moved").join("alpha_file.txt").is_file());
+
+        let lst = tmp.join("files.lst");
+        fm.save_file_list(&lst).unwrap();
+        let loaded = fm.load_file_list(&lst).unwrap();
+        assert!(loaded >= 1);
+        let tree = crate::fmgr::build_directory_tree(&tmp, 3, 50);
+        assert!(tree.len() >= 2);
+
+        // 3. MDI: Ruler, Minimize, Keyboard Move/Size (`<ctrl f5>`), Virtual Pan (`<ctrl f6>`)
+        let w_edit = app.open_edit_file(&fa).unwrap();
+        app.host.wm.get_mut(w_edit).unwrap().settings.show_ruler = true;
+        app.render();
+        let snap_ruler = app.host.screen.snapshot_text();
+        assert!(snap_ruler.iter().any(|l| l.contains("····+····1")), "Ruler row must render!");
+
+        let desk = aurora_tui::Rect { x1: 0, y1: 0, x2: 99, y2: 27 };
+        app.host.wm.toggle_minimize(w_edit, desk);
+        assert!(app.host.wm.get(w_edit).unwrap().minimized);
+        app.host.wm.toggle_minimize(w_edit, desk);
+        assert!(!app.host.wm.get(w_edit).unwrap().minimized);
+
+        app.handle_event(key("<ctrl f5>"));
+        assert!(app.kbd_move_size_mode);
+        app.handle_event(key("<right>"));
+        app.handle_event(key("<esc>"));
+        assert!(!app.kbd_move_size_mode);
+
+        app.handle_event(key("<ctrl f6>"));
+        assert!(app.pan_mode);
+        app.handle_event(key("<right>"));
+        assert_eq!(app.host.pan_x, 2);
+        app.handle_event(key("<home>"));
+        assert_eq!(app.host.pan_x, 0);
+        app.handle_event(key("<esc>"));
+
+        // 4. Full Session Persistence (`save_desktop` -> `load_desktop` with settings & history)
+        let prj = tmp.join("session.prj");
+        app.save_desktop(&prj).unwrap();
+        let mut app2 = AuroraApp::boot(&tmp, &tmp, &[], 100, 28).unwrap();
+        let n = app2.load_desktop(&prj).unwrap();
+        assert!(n >= 2);
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn m13_aml_builtins_databuf_this_and_real_1998_macros() {
+        let boot = if Path::new(r"D:\a\MAIN.AML").exists() {
+            PathBuf::from(r"D:\a")
+        } else {
+            std::env::temp_dir()
+        };
+        let mut vm = AmlVm::new(&boot);
+        vm.embedded_lib_aml = Some(EMBEDDED_LIB_AML.to_string());
+        let mut host = TuiHost::new(80, 24);
+        vm.eval_source("lib.aml", EMBEDDED_LIB_AML, &mut host).unwrap();
+
+        // 1. Test `databuf` append semantics, `this`, `sub` replace-all, `writetext` cursor advance,
+        //    `getcursbuf`, `usemark` slots, `windowflag`, `getregion`, `pan`/`panto`, `getmousex`
+        let script = r#"
+            databuf "db_test"
+              "line_one"
+            end
+            databuf "db_test"
+              "line_two"
+            end
+            b = findbuf "db_test"
+            gotobuf b
+            n_lines = getlines
+            s_all = sub "a" "X" "banana"
+            c = createcursor b
+            cb = getcursbuf c
+            w = createwindow
+            windowflag "+h+z" w
+            wf = windowflag "?" w
+            panto 4 2
+            vx = getvidleft
+            vy = getvidtop
+            n_lines + "|" + s_all + "|" + (cb == b) + "|" + wf + "|" + vx + "," + vy
+        "#;
+        let out = vm.eval_source("m13_test.aml", script, &mut host).unwrap().to_aml_string();
+        assert_eq!(out, "2|bXnXnX|1|hz|4,2");
+
+        // 2. Test real 1998 macros from `D:\a\MACRO\` when present!
+        if Path::new(r"D:\a\MAIN.AML").exists() {
+            let b = vm.buffers.create_buf("scratch.txt");
+            if let Some(buf) = vm.buffers.get_mut(b) {
+                buf.lines.clear();
+                buf.lines.push(aurora_buffer::Line::new("alpha   "));
+                buf.lines.push(aurora_buffer::Line::new(""));
+                buf.lines.push(aurora_buffer::Line::new("beta\tgamma"));
+                buf.lines.push(aurora_buffer::Line::new("alpha"));
+            }
+            let c = vm.buffers.create_cursor(b).unwrap();
+            vm.buffers.set_current_cursor(c);
+
+            for mac in ["TRIMLINE.AML", "COUNTWRD.AML", "COUNTCHR.AML", "DELBLANK.AML", "DELDUP.AML", "RULER.AML", "LONGLINE.AML"] {
+                let mp = Path::new(r"D:\a\MACRO").join(mac);
+                if mp.is_file() {
+                    let res = vm.eval_file(&mp, &mut host);
+                    assert!(res.is_ok(), "Real 1998 macro {mac} failed: {res:?}");
+                }
+            }
+        }
     }
 }

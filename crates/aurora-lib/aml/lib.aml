@@ -74,8 +74,9 @@ function dir? (path)
 end
 
 // --- Settings Management (`setting`, `setting?`, `getsettings`) ---
-function setting (opt mode)
-    cur = lookup "_settings" "prf"
+function setting (opt mode obj)
+    target = if? obj obj "prf"
+    cur = lookup "_settings" target
     if not cur then
         cur = ""
     end
@@ -99,7 +100,7 @@ function setting (opt mode)
             cur = cur + opt
         end
     end
-    set "_settings" cur "prf"
+    set "_settings" cur target
     return cur
 end
 
@@ -528,7 +529,7 @@ end
 //--------------------------------------------------------------------
 object prompt (win)
 
-object popup (win)
+object popup (a win)
 
 object dialog (win)
 

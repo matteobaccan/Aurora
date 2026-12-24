@@ -98,21 +98,21 @@ Each milestone produces **compilable, tested, and independently verifiable** sof
 ### Milestone M9 — Polish, Performance, Packaging, and Optional Modernizations *(completed in v0.2.0–v0.3.0)*
 - **Goal**: Authentic borderless Aurora/32 graphics & VGA RGB palette, single-binary zero-dependency packaging for Windows / Linux / macOS, full CLI alignment, built-in standalone syntax highlighting (15 languages), 6 live palettes, Find/Replace/Sort dialogs, CP437 Line Draw & ASCII Chart, Split/Toolbar/Mouse MDI, F1 Help, Side-by-Side Diff, File Watcher, Git integration, and Large-File fast path.
 
-### Milestone M10 — P0 Fixes, Exact Menu Routing, Syntax Parity & Core Editor Settings *(specified in [09](./09-EDITOR-SETTINGS-FOLD-HEX-PRINT-SPEC.md))*
+### Milestone M10 — P0 Fixes, Exact Menu Routing, Syntax Parity & Core Editor Settings *(completed in v0.4.0, spec [09](./09-EDITOR-SETTINGS-FOLD-HEX-PRINT-SPEC.md))*
 - Fix binary `/bN` save data loss, exact `(menu_name, item)` routing table (eliminating `editFold`/`editBlock`/`editMacro`/`fmgr` collisions), `<lbuttonup>` mouse release, undoable `Swap Lines`, `.AML`-before-`.X` resolution, and all 6 syntax engine bugs (`scan_back_lines`, EOL-vs-block precedence, `'f'` alt-fg, `'c'`/`'d'`, `numeric_symbol`, `onsyntax`).
 - Implement per-window `WindowSettings` (`CONFIG.AML` `DefaultSet`), AutoIndent, Word Wrap & Live Word Wrap (`<ctrl w>`), Fixed/Variable/Smart Tabs (`<shift tab>`), Backup + `SaveOpt` + `AutoSave`, Match Character, two-key prefix chords (`<ctrl k>`, `<ctrl o>`, `<ctrl q>`), and missing `editEdit`/`editMark`/`editBlock`/`editFile`/`editSearch` commands.
 
-### Milestone M11 — Complete Folding, Bookmarks, Multi-Clipboard, Split Hex & Print *(specified in [09](./09-EDITOR-SETTINGS-FOLD-HEX-PRINT-SPEC.md))*
+### Milestone M11 — Complete Folding, Bookmarks, Multi-Clipboard, Split Hex & Print *(completed in v0.4.0, spec [09](./09-EDITOR-SETTINGS-FOLD-HEX-PRINT-SPEC.md))*
 - Full 16-command undoable folding with `(N)` counts, open-fold markers, `FoldSign` persistence, and fold-aware cursor/search.
 - Quick/Cycle/Named Bookmarks (`<ctrl 2>`, `<ctrl 6>`, `Booklist`) and Named Multi-Clipboard (Append, Paste Over, Clear, MarkType preservation, OS clipboard decoupled, `Clipview`).
 - True window-level Split Hex View + interactive Hex Nibble Entry (`Tab`) and Page-Formatted Print & Export Engine.
 
-### Milestone M12 — Prompt Editor, Full File Manager, Advanced MDI & Session Persistence *(specified in [10](./10-FMGR-PROMPT-WINDOWS-SESSION-SPEC.md))*
+### Milestone M12 — Prompt Editor, Full File Manager, Advanced MDI & Session Persistence *(completed in v0.4.0, spec [10](./10-FMGR-PROMPT-WINDOWS-SESSION-SPEC.md))*
 - Full editable Prompt line (cursor, `<tab>` filename completion, popup history, 4 prompt styles, `/ibcenzlhrvp` options, full mouse support in all menus and dialogs).
 - Complete File Manager (multi-file Move, recursive dir Copy/Move, Replace conflict dialog, Run/Print/Remove/Stats/Touch/Win32 Attributes, File Lists, Directory Tree, `Default Order`, `FmgrOpt`, status bar totals, multi-char incremental hotkey).
 - Virtual Desktop Panning (`<ctrl f6>`), Window Minimize, Keyboard Move/Size (`<ctrl f5>`), 4-edge mouse resize, rendered Horizontal Scrollbar, restored window status line, Ruler, Synchronized Scrolling, Copy Window, `MENU.AML` bar 2 Toolbar, `Default.prj`/`SavePosition` session persistence, Macro List CRUD, Key Macros, International formatting, Context-Sensitive Help (`Shift+F1`/`F2`), and classic CLI flags.
 
-### Milestone M13 — Full AML VM, Built-Ins, Interactive `LIB.X` Dialogs & Event Loop *(specified in [11](./11-AML-VM-LIBX-EVENTS-PARITY-SPEC.md))*
+### Milestone M13 — Full AML VM, Built-Ins, Interactive `LIB.X` Dialogs & Event Loop *(completed in v0.4.0, spec [11](./11-AML-VM-LIBX-EVENTS-PARITY-SPEC.md))*
 - Parser/VM fixes (34 zero-arg built-ins, `this`/`obj[expr]`, arrays by-ref, `ref` writeback for built-ins, `public`/`private`, `#if` inside `case`, `databuf` append).
 - Implement all 33 missing official built-ins and fix all 21 semantically mismatched built-ins.
 - Wire interactive AML dialog builder (`dialog`/`field`/`button`/`groupbox`/`listbox`/`showdialog`/`getdialog`/`msgbox`/`askbox`/`popup`) into TUI + full event dispatch (8 `<...>` events, 16 `on*` hooks, 13 mouse events, timers/queue, `hiliteword`, `KBD.AML` & `STYLE/*.AML` emulation profiles), enabling all 62 classic `MACRO/*.AML` and `CFG/*.AML` to run natively.

@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "aurora-aml"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "aurora-buffer",
  "aurora-core",
@@ -14,7 +14,7 @@ dependencies = [
 
 [[package]]
 name = "aurora-buffer"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "aurora-core",
  "aurora-regex",
@@ -22,7 +22,7 @@ dependencies = [
 
 [[package]]
 name = "aurora-cli"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "aurora-aml",
  "aurora-buffer",
@@ -35,11 +35,11 @@ dependencies = [
 
 [[package]]
 name = "aurora-core"
-version = "0.3.0"
+version = "0.4.0"
 
 [[package]]
 name = "aurora-lib"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "aurora-aml",
  "aurora-core",
@@ -47,21 +47,21 @@ dependencies = [
 
 [[package]]
 name = "aurora-regex"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "aurora-core",
 ]
 
 [[package]]
 name = "aurora-syntax"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "aurora-core",
 ]
 
 [[package]]
 name = "aurora-tui"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "aurora-buffer",
  "aurora-core",

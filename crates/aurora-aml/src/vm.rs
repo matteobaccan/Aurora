@@ -172,12 +172,19 @@ pub struct AmlVm {
     next_file_handle: i32,
     pub timers: HashMap<String, AmlTimer>,
     pub clipboards: HashMap<String, String>,
+    pub mark_slots: HashMap<String, MarkId>,
+    pub event_queue_capacity: usize,
     pub current_bookmark: Option<String>,
     pub last_event_name: String,
     pub inherit_keys: bool,
     pub key_macro_playing: bool,
     pub mark_use_mode: String,
     pub fold_options: String,
+    pub last_mouse_x: i32,
+    pub last_mouse_y: i32,
+    pub mouse_buttons: i32,
+    pub screen_mode_direct: bool,
+    pub active_syntax_by_win: HashMap<u32, (String, bool)>,
     rng_state: u64,
     call_stack: Vec<CallFrame>,
     process_depth: usize,
@@ -222,12 +229,19 @@ impl AmlVm {
             next_file_handle: 1,
             timers: HashMap::new(),
             clipboards: HashMap::new(),
+            mark_slots: HashMap::new(),
+            event_queue_capacity: 256,
             current_bookmark: None,
             last_event_name: String::new(),
             inherit_keys: true,
             key_macro_playing: false,
             mark_use_mode: "T".into(),
             fold_options: String::new(),
+            last_mouse_x: 0,
+            last_mouse_y: 0,
+            mouse_buttons: 0,
+            screen_mode_direct: false,
+            active_syntax_by_win: HashMap::new(),
             rng_state: SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .map(|d| d.as_nanos() as u64 ^ 0x9E37_79B9_7F4A_7C15)
@@ -249,13 +263,97 @@ impl AmlVm {
     }
 
     pub fn eval_file(&mut self, path: &Path, host: &mut dyn HostUi) -> Result<AmlValue> {
+        self.eval_file_with_args(path, Vec::new(), host)
+    }
+
+    /// Evaluates an `.AML` file with explicit `arg 1..N` macro arguments (`runmacro` / Macro List `Tabs e`).
+    pub fn eval_file_with_args(
+        &mut self,
+        path: &Path,
+        macro_args: Vec<AmlValue>,
+        host: &mut dyn HostUi,
+    ) -> Result<AmlValue> {
         let bytes = std::fs::read(path).map_err(|e| AuroraError::Io(e.to_string()))?;
         let name = path.to_string_lossy().to_string();
         let prev_file = std::mem::replace(&mut self.current_file, name.clone());
         let prog = parse_bytes(&name, &bytes)?;
+        let pushed = !macro_args.is_empty();
+        if pushed {
+            self.call_stack.push(CallFrame {
+                receiver_obj: self.current_obj.clone(),
+                def_obj: self.current_obj.clone(),
+                fn_name: name.clone(),
+                args: macro_args,
+                locals: HashMap::new(),
+                ref_bindings: HashMap::new(),
+            });
+        }
         let res = self.exec_block(&prog.stmts, host);
+        if pushed {
+            self.call_stack.pop();
+        }
         self.current_file = prev_file;
         res.map(|(v, _)| v)
+    }
+
+    /// Resolves a `.x` or `.aml` path preferring the `.AML` source over compiled 1998 `.X` binaries (P0 fix!).
+    pub fn resolve_aml_source(&self, raw: &str) -> Option<PathBuf> {
+        let base = self.resolve_bootpath(raw);
+        let is_x = base
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("x"));
+        if is_x {
+            for ext in ["aml", "AML"] {
+                let cand = base.with_extension(ext);
+                if cand.is_file() {
+                    return Some(cand);
+                }
+            }
+            return None;
+        }
+        if base.is_file() {
+            return Some(base);
+        }
+        for ext in ["aml", "AML"] {
+            let cand = base.with_extension(ext);
+            if cand.is_file() {
+                return Some(cand);
+            }
+        }
+        None
+    }
+
+    /// Polls due timers (`settimer`/`setrepeat`/`setalarm`) and fires queued events on `host`.
+    pub fn poll_timers_and_queue(&mut self, host: &mut dyn HostUi) -> usize {
+        let now = Instant::now();
+        let due_ids: Vec<String> = self
+            .timers
+            .iter()
+            .filter(|(_, t)| now >= t.next_fire)
+            .map(|(k, _)| k.clone())
+            .collect();
+        let mut fired = 0usize;
+        for id in due_ids {
+            if let Some(t) = self.timers.get(&id).cloned() {
+                if t.repeat {
+                    if let Some(tm) = self.timers.get_mut(&id) {
+                        tm.next_fire = now + std::time::Duration::from_millis(t.interval_ms.max(10));
+                    }
+                } else {
+                    self.timers.remove(&id);
+                }
+                let _ = self.invoke_on_object(&t.target_obj, &t.event_name, vec![], host);
+                fired += 1;
+            }
+        }
+        while let Some(ev) = self.event_queue.pop_front() {
+            self.event_count += 1;
+            let target = ev.target_obj.unwrap_or_else(|| self.event_obj.clone());
+            let _ = self.invoke_on_object(&target, &ev.name, ev.args, host);
+            fired += 1;
+        }
+        fired
     }
 
     /// Risolve un path AML rispetto al `bootpath` in modo multipiattaforma (`\` -> `/`).
@@ -683,13 +781,16 @@ impl AmlVm {
             }
             Stmt::Databuf { name, lines, .. } => {
                 let bname = self.eval_expr(name, host)?.to_aml_string();
-                let buf_id = self.buffers.create_buf(bname);
+                let existing = self.buffers.find_by_name(&bname);
+                let buf_id = existing.unwrap_or_else(|| self.buffers.create_buf(bname));
                 let mut evaluated = Vec::new();
                 for l in lines {
                     evaluated.push(self.eval_expr(l, host)?.to_aml_string());
                 }
                 if let Some(buf) = self.buffers.get_mut(buf_id) {
-                    buf.lines.clear();
+                    if existing.is_none() {
+                        buf.lines.clear();
+                    }
                     for text in evaluated {
                         buf.lines.push(aurora_buffer::Line::new(text));
                     }
@@ -903,6 +1004,9 @@ impl AmlVm {
                         .unwrap_or(AmlValue::Null));
                 }
                 if let Some(v) = self.try_call_builtin(name, &[], host)? {
+                    return Ok(v);
+                }
+                if let Some(v) = host.call_ui_builtin(name, &[]) {
                     return Ok(v);
                 }
                 Ok(AmlValue::Null)
@@ -1189,6 +1293,9 @@ impl AmlVm {
     }
 
     fn get_var(&self, name: &str) -> Option<AmlValue> {
+        if name.eq_ignore_ascii_case("this") {
+            return Some(AmlValue::Str(self.current_obj.clone()));
+        }
         if let Some(frame) = self.call_stack.last()
             && let Some(v) = frame.locals.get(name) {
                 return Some(v.clone());
@@ -1277,12 +1384,29 @@ impl AmlVm {
                 let val = args.get(1).cloned().unwrap_or(AmlValue::Null);
                 let obj = if args.len() >= 3 { a_str(2) } else { self.current_obj.clone() };
                 self.set_obj_var(&obj, &var, val.clone());
+                // Sync dynamic keywords on syntax objects (`HILITEWD.AML`: `set word attr sobj`)
+                if let Some(o) = self.objects.get_mut(&obj)
+                    && let Some(syn) = o.syntax.as_mut()
+                {
+                    let custom = match &val {
+                        AmlValue::Int(n) => Some(ColorAttr((*n & 0xFF) as u8)),
+                        _ => None,
+                    };
+                    syn.set_dynamic_keyword(&var, custom);
+                }
                 val
             }
             "destroyvar" => {
                 let var = a_str(0);
                 let obj = if args.len() >= 2 { a_str(1) } else { self.current_obj.clone() };
-                let removed = self.objects.get_mut(&obj).and_then(|o| o.vars.remove(&var)).is_some();
+                let removed = if let Some(o) = self.objects.get_mut(&obj) {
+                    if let Some(syn) = o.syntax.as_mut() {
+                        syn.remove_dynamic_keyword(&var);
+                    }
+                    o.vars.remove(&var).is_some()
+                } else {
+                    false
+                };
                 AmlValue::from_bool(removed)
             }
             "variable?" => {
@@ -1386,17 +1510,39 @@ impl AmlVm {
                 self.eval_source("<eval>", &code, host)?
             }
             "getcurrfile" => AmlValue::Str(self.current_file.clone()),
-            "geterror" => AmlValue::Int(self.last_error.0),
+            "geterror" => {
+                let opt = a_str(0).to_ascii_lowercase();
+                match opt.as_str() {
+                    "s" => AmlValue::Str(self.last_error.1.clone()),
+                    "f" => AmlValue::Str(self.current_file.clone()),
+                    "l" => AmlValue::Int(self.last_error.2 as i32),
+                    "k" => AmlValue::Int(self.last_error.3 as i32),
+                    _ => AmlValue::Int(self.last_error.0),
+                }
+            }
             "seterror" => {
                 self.last_error.0 = a_int(0);
                 AmlValue::Int(self.last_error.0)
             }
             "loadobject" | "runmacro" => {
                 let raw = a_str(0);
-                let path = self.resolve_bootpath(&raw);
-                let target = if path.exists() { path } else { path.with_extension("aml") };
-                if target.exists() {
-                    self.eval_file(&target, host)?
+                let obj_arg = args.get(1).map(|v| v.to_aml_string()).unwrap_or_default();
+                let macro_args: Vec<AmlValue> = args.to_vec();
+                if let Some(target) = self.resolve_aml_source(&raw) {
+                    let prev_obj = self.current_obj.clone();
+                    if !obj_arg.is_empty() {
+                        self.objects
+                            .entry(obj_arg.clone())
+                            .or_insert_with(|| AmlObject::new(obj_arg.clone(), vec![self.event_obj.clone()]));
+                        self.current_obj = obj_arg.clone();
+                    }
+                    let val = self.eval_file_with_args(&target, macro_args, host)?;
+                    self.current_obj = prev_obj;
+                    if name == "loadobject" && !obj_arg.is_empty() {
+                        AmlValue::Str(obj_arg)
+                    } else {
+                        val
+                    }
                 } else {
                     AmlValue::Null
                 }
@@ -1557,22 +1703,33 @@ impl AmlVm {
                 AmlValue::Int(idx.map(|i| (i + 1) as i32).unwrap_or(0))
             }
             "sub" => {
+                // Official Aurora `sub`: replaces ALL occurrences (`FUNCTION.DOX`)!
                 let needle = a_str(0);
                 let repl = a_str(1);
-                let haystack = a_str(2);
+                let mut haystack = a_str(2);
                 let opts = SearchOptions::from_aml_flags(&a_str(3));
-                if let Some(m) = search_str(&haystack, &needle, 0, 0, None, opts)? {
-                    let expanded = if opts.regexp {
-                        m.expand_replacement(&haystack, &repl)
-                    } else {
-                        repl
-                    };
-                    let mut out = haystack;
-                    out.replace_range(m.start_byte..m.end_byte, &expanded);
-                    AmlValue::Str(out)
-                } else {
-                    AmlValue::Str(haystack)
+                if !needle.is_empty() {
+                    let mut from_char = 0usize;
+                    let mut guard = 0usize;
+                    while guard < 10_000 {
+                        guard += 1;
+                        let Some(m) = search_str(&haystack, &needle, from_char, 0, None, opts)? else {
+                            break;
+                        };
+                        let expanded = if opts.regexp {
+                            m.expand_replacement(&haystack, &repl)
+                        } else {
+                            repl.clone()
+                        };
+                        let adv = expanded.chars().count().max(1);
+                        haystack.replace_range(m.start_byte..m.end_byte, &expanded);
+                        from_char = m.start_char + adv;
+                        if from_char > haystack.chars().count() {
+                            break;
+                        }
+                    }
                 }
+                AmlValue::Str(haystack)
             }
             "thousands" => {
                 let n = a_int(0);
@@ -1740,6 +1897,7 @@ impl AmlVm {
                 AmlValue::Int(1)
             }
             "delline" => {
+                // Official `delline` returns deleted 1-based row (`DOC/FUNCTION.DOX:1918`, fixes `DELDUP.AML`!)
                 let count = if args.is_empty() { 1 } else { a_int(0).max(1) as usize };
                 let row = if args.len() >= 2 {
                     a_int(1).max(1) as usize
@@ -1747,6 +1905,10 @@ impl AmlVm {
                     self.current_cursor_pos().row
                 };
                 if let Some(b) = self.buffers.current_mut() {
+                    let max_r = b.line_count();
+                    if row > max_r {
+                        return Ok(Some(AmlValue::Int(0)));
+                    }
                     for _ in 0..count {
                         b.delete_line(row);
                     }
@@ -1755,7 +1917,7 @@ impl AmlVm {
                     if cur.row > lines {
                         self.move_current_cursor(lines, cur.col);
                     }
-                    AmlValue::Int(lines as i32)
+                    AmlValue::Int(row as i32)
                 } else {
                     AmlValue::Int(0)
                 }
@@ -1765,8 +1927,13 @@ impl AmlVm {
                 let text = a_str(0);
                 let col = if args.len() >= 2 { a_int(1).max(1) as usize } else { pos.col };
                 let row = if args.len() >= 3 { a_int(2).max(1) as usize } else { pos.row };
+                let char_len = text.chars().count();
                 if let Some(b) = self.buffers.current_mut() {
                     b.insert_text(row, col, &text);
+                }
+                // `writetext` advances cursor past inserted text (`RULER.AML`!)
+                if name == "writetext" {
+                    self.move_current_cursor(row, col + char_len);
                 }
                 AmlValue::Int(1)
             }
@@ -1897,32 +2064,106 @@ impl AmlVm {
             }
             "find" => {
                 let needle = a_str(0);
-                let opts = SearchOptions::from_aml_flags(&a_str(1));
-                let pos = self.current_cursor_pos();
-                let found = self
-                    .buffers
-                    .current()
-                    .map(|b| b.find(&needle, pos, opts, None, false))
-                    .transpose()?
-                    .flatten();
-                if let Some(m) = found {
-                    self.move_current_cursor(m.row, m.col);
-                    AmlValue::Int(m.len_chars as i32)
+                let flags = a_str(1);
+                let low = flags.to_ascii_lowercase();
+                let opts = SearchOptions::from_aml_flags(&flags);
+                let in_block = low.contains('b');
+                let global = low.contains('g');
+                let count_all = low.contains('a');
+                let cur_line_only = low.contains('l');
+                let no_advance = flags.contains('*');
+                let skip_folds = low.contains('s');
+
+                let mark_bound = if in_block {
+                    self.buffers
+                        .current_mark_id()
+                        .and_then(|id| self.buffers.mark(id))
+                        .cloned()
+                } else if cur_line_only {
+                    let r = self.current_cursor_pos().row;
+                    self.buffers.current_buf_id().map(|bid| {
+                        let mut m = aurora_buffer::Mark::new(
+                            MarkId::new(0),
+                            bid,
+                            MarkType::Line,
+                            Position::new(r, 1),
+                        );
+                        m.end = Position::new(r, 1);
+                        m
+                    })
                 } else {
-                    AmlValue::Int(0)
+                    None
+                };
+
+                if count_all {
+                    // `'a'` returns total count of matches (fixes `COUNTWRD.AML`!)
+                    let hits = self
+                        .buffers
+                        .current()
+                        .and_then(|b| b.find_all(&needle, opts, mark_bound.as_ref()).ok())
+                        .unwrap_or_default();
+                    AmlValue::Int(hits.len() as i32)
+                } else {
+                    let pos = self.current_cursor_pos();
+                    let start = if global {
+                        if let Some(m) = &mark_bound {
+                            Position::new(m.top(), m.left())
+                        } else if opts.reverse {
+                            let max_r = self.buffers.current().map(|b| b.line_count()).unwrap_or(1);
+                            Position::new(max_r, 32_000)
+                        } else {
+                            Position::new(1, 1)
+                        }
+                    } else if no_advance {
+                        pos
+                    } else if opts.reverse {
+                        Position::new(pos.row, pos.col.saturating_sub(1).max(1))
+                    } else {
+                        Position::new(pos.row, pos.col)
+                    };
+                    let found = self
+                        .buffers
+                        .current()
+                        .map(|b| b.find(&needle, start, opts, mark_bound.as_ref(), skip_folds))
+                        .transpose()?
+                        .flatten();
+                    if let Some(m) = found {
+                        self.move_current_cursor(m.row, m.col);
+                        AmlValue::Int(m.len_chars as i32)
+                    } else {
+                        AmlValue::Int(0)
+                    }
                 }
             }
             "replace" => {
                 let needle = a_str(0);
                 let repl = a_str(1);
                 let flags = a_str(2);
+                let low = flags.to_ascii_lowercase();
                 let opts = SearchOptions::from_aml_flags(&flags);
-                let all = flags.contains('a');
-                let pos = self.current_cursor_pos();
+                let all = low.contains('a');
+                let in_block = low.contains('b');
+                let global = low.contains('g');
+                let mark_bound = if in_block {
+                    self.buffers
+                        .current_mark_id()
+                        .and_then(|id| self.buffers.mark(id))
+                        .cloned()
+                } else {
+                    None
+                };
+                let start = if global {
+                    mark_bound
+                        .as_ref()
+                        .map(|m| Position::new(m.top(), m.left()))
+                        .unwrap_or(Position::new(1, 1))
+                } else {
+                    self.current_cursor_pos()
+                };
                 let res = self
                     .buffers
                     .current_mut()
-                    .map(|b| b.replace(&needle, &repl, pos, opts, None, all))
+                    .map(|b| b.replace(&needle, &repl, start, opts, mark_bound.as_ref(), all))
                     .transpose()?;
                 if let Some((count, last_pos)) = res {
                     if let Some(p) = last_pos {
@@ -2048,15 +2289,43 @@ impl AmlVm {
                 };
                 let pos = self.current_cursor_pos();
                 if let Some(bid) = self.buffers.current_buf_id() {
+                    // Support explicit coordinate arguments (`FUNCTION.DOX`, fixes COUNTCHR/DRAWBOX/TABS/COMPRESS!):
+                    // markline row1 [row2] | markcolumn/markchar/markstream col1 col2 [row1 row2]
+                    if !args.is_empty() {
+                        let (anchor, end) = match kind {
+                            MarkType::Line => {
+                                let r1 = a_int(0).max(1) as usize;
+                                let r2 = if args.len() >= 2 { a_int(1).max(1) as usize } else { r1 };
+                                (Position::new(r1, 1), Position::new(r2, 1))
+                            }
+                            _ => {
+                                let c1 = a_int(0).max(1) as usize;
+                                let c2 = if args.len() >= 2 { a_int(1).max(1) as usize } else { c1 };
+                                let r1 = if args.len() >= 3 { a_int(2).max(1) as usize } else { pos.row };
+                                let r2 = if args.len() >= 4 { a_int(3).max(1) as usize } else { r1 };
+                                (Position::new(r1, c1), Position::new(r2, c2))
+                            }
+                        };
+                        let slot_key = self.mark_use_mode.clone();
+                        if let Some(old_id) = self.mark_slots.remove(&slot_key) {
+                            self.buffers.destroy_mark(old_id);
+                        }
+                        let mid = self.buffers.start_mark(bid, kind, anchor);
+                        if let Some(m) = self.buffers.mark_mut(mid) {
+                            m.end = end;
+                            m.extending = false;
+                        }
+                        self.mark_slots.insert(slot_key, mid);
+                        return Ok(Some(AmlValue::Int(mid.as_u32() as i32)));
+                    }
+
                     if let Some(mid) = self.buffers.current_mark_id() {
                         if let Some(m) = self.buffers.mark_mut(mid)
                             && m.buf_id == bid && m.kind == kind {
                                 if m.extending {
-                                    // 2nd call closes the open mark (`DOC/FUNCTION.DOX`)
                                     m.end = pos;
                                     m.extending = false;
                                 } else {
-                                    // Already closed -> adjust boundary to cursor
                                     m.end = pos;
                                 }
                                 return Ok(Some(AmlValue::Int(mid.as_u32() as i32)));
@@ -2064,6 +2333,7 @@ impl AmlVm {
                         self.buffers.destroy_mark(mid);
                     }
                     let mid = self.buffers.start_mark(bid, kind, pos);
+                    self.mark_slots.insert(self.mark_use_mode.clone(), mid);
                     AmlValue::Int(mid.as_u32() as i32)
                 } else {
                     AmlValue::Int(0)
@@ -2294,18 +2564,27 @@ impl AmlVm {
                     AmlValue::Null
                 }
             }
-            "sizequeue" => AmlValue::Int(self.event_queue.len() as i32),
+            "sizequeue" => {
+                if !args.is_empty() {
+                    self.event_queue_capacity = a_int(0).clamp(1, 10_000) as usize;
+                }
+                AmlValue::Int(self.event_queue_capacity as i32)
+            }
             "compilemacro" => {
                 let raw = a_str(0);
-                let p = self.resolve_bootpath(&raw);
-                let target = if p.exists() { p } else { p.with_extension("aml") };
-                match std::fs::read(&target).and_then(|b| {
-                    parse_bytes(&target.to_string_lossy(), &b)
-                        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e.to_string()))
+                let target = self.resolve_aml_source(&raw);
+                match target.and_then(|p| {
+                    std::fs::read(&p)
+                        .ok()
+                        .map(|b| parse_bytes(&p.to_string_lossy(), &b))
                 }) {
-                    Ok(_) => AmlValue::Int(1),
-                    Err(e) => {
+                    Some(Ok(_)) => AmlValue::Int(1),
+                    Some(Err(e)) => {
                         self.last_error = (1, e.to_string(), 0, 0);
+                        AmlValue::Int(0)
+                    }
+                    None => {
+                        self.last_error = (2, format!("File not found: {raw}"), 0, 0);
                         AmlValue::Int(0)
                     }
                 }
@@ -2354,17 +2633,29 @@ impl AmlVm {
             }
             "hilitebar" => AmlValue::Int(1),
             "getsyntax" => {
-                let has = self
+                let win = if args.is_empty() { 0 } else { a_int(0) as u32 };
+                if let Some((name, _)) = self.active_syntax_by_win.get(&win) {
+                    AmlValue::Str(name.clone())
+                } else if self
                     .objects
                     .get(&self.current_obj)
                     .and_then(|o| o.syntax.as_ref())
-                    .is_some();
-                AmlValue::from_bool(has)
+                    .is_some()
+                {
+                    AmlValue::Str(self.current_obj.clone())
+                } else {
+                    AmlValue::Str(String::new())
+                }
             }
             "setsyntax" => {
-                let obj_name = a_str(0);
-                let syn = self.objects.get(&obj_name).and_then(|o| o.syntax.clone());
-                if let Some(s) = syn {
+                // Supports both `setsyntax obj` and official `setsyntax [0/1] obj [win]`
+                let (enable, obj_name, win_id) = if args.len() >= 2 && matches!(args[0], AmlValue::Int(_)) {
+                    (a_int(0) != 0, a_str(1), a_int(2) as u32)
+                } else {
+                    (true, a_str(0), 0u32)
+                };
+                self.active_syntax_by_win.insert(win_id, (obj_name.clone(), enable));
+                if let Some(s) = self.objects.get(&obj_name).and_then(|o| o.syntax.clone()) {
                     self.objects
                         .entry(self.current_obj.clone())
                         .or_insert_with(|| AmlObject::new(self.current_obj.clone(), vec![]))
@@ -2497,11 +2788,31 @@ impl AmlVm {
                 }
             }
             "getdisk" => {
-                let cur = std::env::current_dir()
-                    .map(|d| d.to_string_lossy().to_string())
-                    .unwrap_or_default();
-                let disk = cur.chars().take(2).collect::<String>();
-                AmlValue::Str(disk)
+                let opt = a_str(0).to_ascii_lowercase();
+                match opt.as_str() {
+                    "f" | "c" => AmlValue::Int(1_073_741_824), // 1 GB fallback when statvfs unavailable
+                    "m" | "n" => {
+                        if cfg!(windows) {
+                            let mut list = String::new();
+                            for c in b'A'..=b'Z' {
+                                let root = format!("{}:\\", c as char);
+                                if Path::new(&root).exists() {
+                                    list.push(c as char);
+                                }
+                            }
+                            AmlValue::Str(list)
+                        } else {
+                            AmlValue::Str("/".into())
+                        }
+                    }
+                    _ => {
+                        let cur = std::env::current_dir()
+                            .map(|d| d.to_string_lossy().to_string())
+                            .unwrap_or_default();
+                        let disk = cur.chars().take(2).collect::<String>();
+                        AmlValue::Str(disk)
+                    }
+                }
             }
             "qualify" => {
                 let raw = a_str(0);
@@ -2667,8 +2978,46 @@ impl AmlVm {
             }
             "getfileinfo" => {
                 let p = self.resolve_bootpath(&a_str(0));
+                let opt = a_str(1).to_ascii_lowercase();
+                if opt == "e" {
+                    return Ok(Some(AmlValue::from_bool(p.exists())));
+                }
                 if let Ok(m) = std::fs::metadata(&p) {
-                    AmlValue::Int(m.len().min(i32::MAX as u64) as i32)
+                    match opt.as_str() {
+                        "a" => {
+                            let mut a = String::new();
+                            if m.is_dir() { a.push('d'); }
+                            if m.permissions().readonly() { a.push('r'); }
+                            if !m.is_dir() { a.push('a'); }
+                            AmlValue::Str(a)
+                        }
+                        "r" => {
+                            let secs = m
+                                .modified()
+                                .ok()
+                                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                                .map(|d| d.as_secs() as i32)
+                                .unwrap_or(0);
+                            AmlValue::Int(secs)
+                        }
+                        "d" => AmlValue::Str(format_utc_date_simple(
+                            m.modified()
+                                .ok()
+                                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                                .map(|d| d.as_secs())
+                                .unwrap_or(0),
+                        )),
+                        "t" => AmlValue::Str(format_utc_time_simple(
+                            m.modified()
+                                .ok()
+                                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                                .map(|d| d.as_secs())
+                                .unwrap_or(0),
+                        )),
+                        _ => AmlValue::Int(m.len().min(i32::MAX as u64) as i32),
+                    }
+                } else if opt == "a" || opt == "d" || opt == "t" {
+                    AmlValue::Str(String::new())
                 } else {
                     AmlValue::Int(-1)
                 }
@@ -2706,16 +3055,29 @@ impl AmlVm {
             }
             "bufferflag" => {
                 let flag = a_str(0);
+                let low = flag.to_ascii_lowercase();
                 if let Some(b) = self.buffers.current_mut() {
-                    if flag.contains("+r") {
+                    if low.contains('?') {
+                        let mut out = String::new();
+                        if b.readonly { out.push('r'); }
+                        if b.changed { out.push('m'); }
+                        if b.binary_len.is_some() { out.push('b'); }
+                        return Ok(Some(AmlValue::Str(out)));
+                    }
+                    if low.contains("+r") {
                         b.readonly = true;
-                    } else if flag.contains("-r") {
+                    } else if low.contains("-r") {
                         b.readonly = false;
                     }
-                    if flag.contains("+m") {
+                    if low.contains("+m") {
                         b.changed = true;
-                    } else if flag.contains("-m") {
+                    } else if low.contains("-m") {
                         b.changed = false;
+                    }
+                    if low.contains('c') {
+                        for l in &mut b.lines {
+                            l.flags.modified = false;
+                        }
                     }
                     AmlValue::Int(1)
                 } else {
@@ -2876,12 +3238,34 @@ impl AmlVm {
                     .map(|b| format!("{:?}/{:?}", b.encoding, b.line_ending))
                     .unwrap_or_default(),
             ),
-            "undosize" => AmlValue::Int(
-                self.buffers
-                    .current()
-                    .map(|b| b.undo.undo_count() as i32)
-                    .unwrap_or(0),
-            ),
+            "undosize" => {
+                if !args.is_empty() {
+                    let sz = a_int(0).max(0) as usize;
+                    if let Some(b) = self.buffers.current_mut() {
+                        b.undo.set_size(sz);
+                    }
+                    AmlValue::Int(sz as i32)
+                } else {
+                    AmlValue::Int(
+                        self.buffers
+                            .current()
+                            .map(|b| b.undo.undo_count() as i32)
+                            .unwrap_or(0),
+                    )
+                }
+            }
+            "getcursbuf" => {
+                let cid = if args.is_empty() {
+                    self.buffers.current_cursor_id()
+                } else {
+                    Some(CursId::new(a_int(0) as u32))
+                };
+                let bid = cid
+                    .and_then(|c| self.buffers.cursor(c))
+                    .map(|c| c.buf_id.as_u32() as i32)
+                    .unwrap_or(0);
+                AmlValue::Int(bid)
+            }
             "undocursor" => AmlValue::Int(1),
             "printbuf" | "printblock" => AmlValue::Int(1),
 
@@ -3089,7 +3473,14 @@ impl AmlVm {
             "usemark" => {
                 let m = a_str(0);
                 if !m.is_empty() {
-                    self.mark_use_mode = m;
+                    // Save current mark into previous slot, switch active mark to new slot!
+                    if let Some(cur_mid) = self.buffers.current_mark_id() {
+                        self.mark_slots.insert(self.mark_use_mode.clone(), cur_mid);
+                    }
+                    self.mark_use_mode = m.clone();
+                    if let Some(&slot_mid) = self.mark_slots.get(&m) {
+                        self.buffers.set_current_mark(slot_mid);
+                    }
                 }
                 AmlValue::Str(self.mark_use_mode.clone())
             }
@@ -3134,7 +3525,13 @@ impl AmlVm {
                 }
             }
             "tabblock" => {
-                let entab = !a_str(0).to_ascii_lowercase().contains('d');
+                // Official Aurora `tabblock`: signed integer `+N` = detab, `-N` = entab (default 8, fixes TABS.AML!)
+                let raw = a_str(0);
+                let entab = if let Ok(n) = raw.trim().parse::<i32>() {
+                    n < 0
+                } else {
+                    !raw.to_ascii_lowercase().contains('d')
+                };
                 if let Some(m) = self.buffers.current_mark_id().and_then(|id| self.buffers.mark(id)).cloned() {
                     if let Some(b) = self.buffers.get_mut(m.buf_id) {
                         b.tab_block(&m, entab);
@@ -3157,16 +3554,49 @@ impl AmlVm {
                 }
             }
             "foldblock" => {
-                let close = a_str(0).to_ascii_lowercase().contains('c');
+                let opt = a_str(0).to_ascii_lowercase();
+                let all_buf = a_str(1) == "*a";
+                if all_buf {
+                    if let Some(b) = self.buffers.current_mut() {
+                        let act = if opt.contains('d') {
+                            'd'
+                        } else if opt.contains('o') {
+                            'o'
+                        } else {
+                            'c'
+                        };
+                        let n = b.fold_range_action(1, b.line_count(), act);
+                        return Ok(Some(AmlValue::Int(n as i32)));
+                    }
+                    return Ok(Some(AmlValue::Int(0)));
+                }
                 if let Some(m) = self.buffers.current_mark_id().and_then(|id| self.buffers.mark(id)).cloned() {
-                    let ok = self
-                        .buffers
-                        .get_mut(m.buf_id)
-                        .is_some_and(|b| b.create_fold(m.top(), m.bottom(), close));
-                    AmlValue::from_bool(ok)
+                    if let Some(b) = self.buffers.get_mut(m.buf_id) {
+                        if opt.contains('d') {
+                            let n = b.fold_range_action(m.top(), m.bottom(), 'd');
+                            return Ok(Some(AmlValue::Int(n as i32)));
+                        } else if opt.contains('o') {
+                            let n = b.fold_range_action(m.top(), m.bottom(), 'o');
+                            return Ok(Some(AmlValue::Int(n as i32)));
+                        } else {
+                            let ok = b.create_fold(m.top(), m.bottom(), opt.contains('c'));
+                            return Ok(Some(AmlValue::from_bool(ok)));
+                        }
+                    }
+                    AmlValue::Int(0)
                 } else {
                     AmlValue::Int(0)
                 }
+            }
+            "getmousex" => AmlValue::Int(self.last_mouse_x),
+            "getmousey" => AmlValue::Int(self.last_mouse_y),
+            "button?" => {
+                let mask = if args.is_empty() { 7 } else { a_int(0) };
+                AmlValue::from_bool((self.mouse_buttons & mask) != 0)
+            }
+            "gotoscreen" => {
+                self.screen_mode_direct = true;
+                AmlValue::Int(1)
             }
             "fold?" => {
                 let row = if args.is_empty() {
@@ -3295,6 +3725,10 @@ fn utc_ymdhms() -> (i64, u32, u32, u32, u32, u32) {
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
         .unwrap_or(0);
+    utc_ymdhms_from_secs(secs)
+}
+
+fn utc_ymdhms_from_secs(secs: i64) -> (i64, u32, u32, u32, u32, u32) {
     let days = secs.div_euclid(86_400);
     let rem = secs.rem_euclid(86_400) as u32;
     let hh = rem / 3600;
@@ -3312,4 +3746,14 @@ fn utc_ymdhms() -> (i64, u32, u32, u32, u32, u32) {
     let m = (if mp < 10 { mp + 3 } else { mp - 9 }) as u32;
     let year = y + if m <= 2 { 1 } else { 0 };
     (year, m, d, hh, mm, ss)
+}
+
+fn format_utc_date_simple(secs: u64) -> String {
+    let (y, m, d, _, _, _) = utc_ymdhms_from_secs(secs as i64);
+    format!("{:02}-{:02}-{:02}", d, m, y.rem_euclid(100))
+}
+
+fn format_utc_time_simple(secs: u64) -> String {
+    let (_, _, _, hh, mm, ss) = utc_ymdhms_from_secs(secs as i64);
+    format!("{hh:02}:{mm:02}:{ss:02}")
 }

@@ -23,8 +23,10 @@ pub use clipboard::{get_system_clipboard, osc52_sequence, set_system_clipboard};
 pub use default_menus::{default_edit_menubar, default_fmgr_menubar, default_menus};
 pub use dialog::{
     AsciiChartDialog, DiffViewState, FormCheck, FormDialog, FormField, FormFocus, FormKind,
-    PopupEntry, PopupList, render_ascii_chart, render_confirm_dialog, render_diff_view,
-    render_form_dialog, render_popup_list, render_prompt_dialog,
+    PopupEntry, PopupList, PromptHit, hit_test_confirm_dialog, hit_test_form_dialog,
+    hit_test_popup_list, hit_test_prompt_dialog, render_ascii_chart, render_confirm_dialog,
+    render_confirm_dialog_buttons, render_diff_view, render_form_dialog, render_popup_list,
+    render_prompt_dialog, render_prompt_dialog_styled,
 };
 pub use menu::{
     ActiveMenuState, MenuColors, ParsedMenuLabel, UiMenu, UiMenuItem, parse_menu_label,

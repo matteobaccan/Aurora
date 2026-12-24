@@ -9,6 +9,7 @@ pub mod cursor;
 pub mod diff;
 pub mod line;
 pub mod mark;
+pub mod print;
 pub mod undo;
 
 pub use aurora_core::{BookId, BufId, CursId, LineEnding, MarkId, Position, Result, TextEncoding};
@@ -20,6 +21,7 @@ pub use cursor::{Bookmark, Cursor};
 pub use diff::{DiffResult, DiffRow, DiffRowKind, diff_lines};
 pub use line::{Line, LineFlags};
 pub use mark::{Mark, MarkType};
+pub use print::{PrintConfig, format_print_pages};
 pub use undo::{UndoGroup, UndoOp, UndoStack};
 
 use aurora_core::AuroraError;
@@ -398,6 +400,10 @@ impl BufferManager {
         let mut names: Vec<String> = self.bookmarks.keys().cloned().collect();
         names.sort();
         names
+    }
+
+    pub fn all_bookmarks(&self) -> impl Iterator<Item = &Bookmark> {
+        self.bookmarks.values()
     }
 }
 

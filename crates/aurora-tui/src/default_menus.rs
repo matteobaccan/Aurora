@@ -219,6 +219,7 @@ pub fn default_menus() -> HashMap<String, UiMenu> {
                 (" Tile &Vert        <shift f3>  ", None),
                 ("─", None),
                 (" Tool &Bar          <ctrl f8>  ", None),
+                (" &Ruler                        ", None),
                 (" Pr&ompt Style..               ", None),
             ],
         ),
@@ -355,10 +356,12 @@ pub fn default_menus() -> HashMap<String, UiMenu> {
         menu_from(
             "editPrint",
             &[
-                (" Print &Formfeed      ", None),
+                (" &Print               <ctrl p> ", None),
+                (" Print &Block          <alt p> ", None),
+                (" Print &Formfeed               ", None),
                 ("─", None),
-                (" &Header/Footer..     ", None),
-                (" Printer &Settings..  ", None),
+                (" &Header/Footer..              ", None),
+                (" Printer &Settings..           ", None),
             ],
         ),
         menu_from(
