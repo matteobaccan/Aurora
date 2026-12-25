@@ -163,6 +163,7 @@ pub enum ConfirmAction {
     QuitAll,
     ReloadBuffer { buf_id: BufId, path: PathBuf },
     FmgrDelete { targets: Vec<PathBuf> },
+    FmgrTouch { win_id: WinId, targets: Vec<FmgrEntry> },
     FmgrConflict {
         is_move: bool,
         remaining: Vec<(PathBuf, PathBuf)>,
@@ -1200,6 +1201,30 @@ impl AuroraApp {
         // Classic `CONFIG.AML` `DefExt` probing for extensionless filenames
         let resolved_owned = self.config.resolve_with_def_ext(path);
         let path = resolved_owned.as_path();
+
+        // Classic `CONFIG.AML` `MultCopy`: when false, focus existing open window for same file!
+        if !self.config.mult_copy && path.is_file() {
+            let canon = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+            let existing = self.host.wm.z_order_ids().iter().copied().find(|&wid| {
+                self.host
+                    .wm
+                    .get(wid)
+                    .filter(|w| w.kind == WindowKind::Edit)
+                    .and_then(|w| w.buf_id)
+                    .and_then(|bid| self.vm.buffers.get(bid))
+                    .map(|b| {
+                        let bp = PathBuf::from(&b.name);
+                        std::fs::canonicalize(&bp).unwrap_or(bp) == canon
+                    })
+                    .unwrap_or(false)
+            });
+            if let Some(wid) = existing {
+                self.bring_window_to_front_with_focus(wid);
+                self.set_status(&format!("Switched to open file: {}", path.display()));
+                return Ok(wid);
+            }
+        }
+
         let bid = if path.is_file() {
             self.vm
                 .buffers
@@ -1209,9 +1234,14 @@ impl AuroraApp {
                 .buffers
                 .create_binary_buf(path.to_string_lossy().to_string(), blen)
         } else {
-            self.vm
+            let id = self
+                .vm
                 .buffers
-                .create_buf(path.to_string_lossy().to_string())
+                .create_buf(path.to_string_lossy().to_string());
+            if let Some(b) = self.vm.buffers.get_mut(id) {
+                b.line_ending = self.config.default_line_ending();
+            }
+            id
         };
         let cid = self.vm.buffers.create_cursor(bid)?;
         self.vm.buffers.set_current_cursor(cid);
@@ -1287,11 +1317,16 @@ impl AuroraApp {
             } else {
                 aurora_tui::BorderStyle::SINGLE
             };
-            win.title = path.to_string_lossy().to_string();
+            win.title = self.config.format_title_name(&path.to_string_lossy());
             win.has_menubar = false; // Exact match with edit.png: menubar hidden until F10 / Alt+<key>
             win.has_shadow = false;
             win.highlight_modified = self.config.mod_line_high;
-            win.eot_string = String::from("------ End of Text ------");
+            win.highlight_cursor_line = self.config.cur_high;
+            win.eot_string = if self.config.eot_line.is_empty() {
+                String::from("------ End of Text ------")
+            } else {
+                self.config.eot_line.clone()
+            };
             win.settings = win_settings;
             win.mode_flags = win.settings.format_mode_flags("");
             win.buf_id = Some(bid);
@@ -1331,7 +1366,18 @@ impl AuroraApp {
     /// (invocando prima `onsyntax` nella VM per sbloccare tutti i 26 `SYN/*.AML` di `SYNTAX.AML`!),
     /// con fallback automatico ai profili integrati out-of-the-box (`aurora_syntax::builtins`).
     fn resolve_syntax_for_path(&mut self, path: &Path) -> Option<String> {
-        let ext = path.extension()?.to_str()?.to_ascii_lowercase();
+        let ext = match path.extension().and_then(|e| e.to_str()) {
+            Some(e) => e.to_ascii_lowercase(),
+            None => {
+                // Support extensionless `Makefile` / `GNUmakefile`
+                let base = path.file_name()?.to_str()?.to_ascii_lowercase();
+                if base == "makefile" || base == "gnumakefile" {
+                    "makefile".to_string()
+                } else {
+                    return None;
+                }
+            }
+        };
         let fname = path.to_string_lossy().to_string();
 
         // 1. Try VM `onsyntax(filename)` hook from `SYNTAX.AML` (unlocks all 26 SYN/*.AML files!)
@@ -4170,22 +4216,21 @@ impl AuroraApp {
                     .get(&top)
                     .map(|fm| fm.target_entries(row))
                     .unwrap_or_default();
-                let res = self
-                    .fmgr_windows
-                    .get_mut(&top)
-                    .map(|fm| fm.touch_targets(&targets))
-                    .unwrap_or(Ok(0));
-                match res {
-                    Ok(n) => {
-                        if let Some(fm) = self.fmgr_windows.get(&top)
-                            && let Some(bid) = self.host.wm.get(top).and_then(|w| w.buf_id)
-                            && let Some(buf) = self.vm.buffers.get_mut(bid)
-                        {
-                            fm.populate_buffer(buf);
-                        }
-                        self.set_status(&format!("Touched {n} file(s)"));
-                    }
-                    Err(e) => self.set_status(&format!("Touch error: {e}")),
+                if targets.is_empty() {
+                    self.set_status("Nothing to touch");
+                } else if self.config.con_tch {
+                    self.confirm = Some(ConfirmState {
+                        action: ConfirmAction::FmgrTouch {
+                            win_id: top,
+                            targets: targets.clone(),
+                        },
+                        title: "Confirm Touch".into(),
+                        message: format!("Touch {} file(s) to current timestamp?", targets.len()),
+                        buttons: vec!["Yes".into(), "No".into()],
+                        selected_btn: 0,
+                    });
+                } else {
+                    self.fmgr_execute_touch(top, &targets);
                 }
             }
             _ if ch == Some('A') => {
@@ -4965,7 +5010,12 @@ impl AuroraApp {
             }
             "<backspace>" => {
                 if pos.col > 1 {
-                    if let Some(b) = self.vm.buffers.get_mut(bid) {
+                    if !insert_mode && self.config.bak_ovl {
+                        // `CONFIG.AML` `BakOvl`: overstrike backspace replaces previous char with space
+                        if let Some(b) = self.vm.buffers.get_mut(bid) {
+                            b.overlay_text(pos.row, pos.col - 1, " ");
+                        }
+                    } else if let Some(b) = self.vm.buffers.get_mut(bid) {
                         b.delete_chars(pos.row, pos.col - 1, 1);
                     }
                     if let Some(c) = self.vm.buffers.cursor_mut(cid) {
@@ -5317,6 +5367,13 @@ impl AuroraApp {
                 if let Some(mid) = self.vm.buffers.current_mark_id() {
                     let _ = self.vm.buffers.copy_block(mid, bid, pos, false);
                     self.set_status("Block copied");
+                } else if self.config.copy_line {
+                    // `CONFIG.AML` `CopyLine`: copyblock without mark duplicates current line!
+                    if let Some(b) = self.vm.buffers.get_mut(bid) {
+                        let line = b.get_text(pos.row, 1, None);
+                        b.insert_line_after(pos.row, line);
+                    }
+                    self.set_status("Line duplicated (CopyLine)");
                 }
             }
             "<alt m>" => {
@@ -5356,6 +5413,12 @@ impl AuroraApp {
                     }
                     self.vm.buffers.destroy_mark(m.id);
                     self.set_status("Block deleted");
+                } else if self.config.del_line {
+                    // `CONFIG.AML` `DelLine`: deleteblock without mark deletes current line!
+                    if let Some(b) = self.vm.buffers.get_mut(bid) {
+                        b.delete_line(pos.row);
+                    }
+                    self.set_status("Line deleted (DelLine)");
                 }
             }
             "<shift f7>" => {
@@ -6509,6 +6572,13 @@ impl AuroraApp {
                         self.set_status("Delete cancelled");
                     }
                 }
+                ConfirmAction::FmgrTouch { win_id, targets } => {
+                    if btn == 0 {
+                        self.fmgr_execute_touch(win_id, &targets);
+                    } else {
+                        self.set_status("Touch cancelled");
+                    }
+                }
                 ConfirmAction::SaveFileConflict { path, block_only } => match btn {
                     0 => {
                         if block_only {
@@ -6615,8 +6685,15 @@ impl AuroraApp {
             }
         }
         if self.host.wm.top_window().is_none() {
-            self.fire_event_hook("onexit", vec![]);
-            self.should_quit = true;
+            if self.config.exit_open {
+                // `CONFIG.AML` `ExitOpen`: closing last window opens Open Prompt instead of quitting!
+                let dir = self.start_dir.clone();
+                let _ = self.open_file_manager(&dir);
+                self.open_prompt(PromptKind::OpenFile, "[file/ibcenz] Open:", "", "open");
+            } else {
+                self.fire_event_hook("onexit", vec![]);
+                self.should_quit = true;
+            }
         } else {
             self.sync_active_cursor();
         }
@@ -7321,6 +7398,7 @@ impl AuroraApp {
                         w.has_border = has_b;
                         w.border = bstyle;
                         w.highlight_modified = self.config.mod_line_high;
+                        w.highlight_cursor_line = self.config.cur_high;
                     }
                 }
                 if sec == CFG_SEC_FMGR {
@@ -10021,6 +10099,26 @@ impl AuroraApp {
             self.set_status("No marked block to save");
         }
     }
+
+    fn fmgr_execute_touch(&mut self, win_id: WinId, targets: &[FmgrEntry]) {
+        let res = self
+            .fmgr_windows
+            .get_mut(&win_id)
+            .map(|fm| fm.touch_targets(targets))
+            .unwrap_or(Ok(0));
+        match res {
+            Ok(n) => {
+                if let Some(fm) = self.fmgr_windows.get(&win_id)
+                    && let Some(bid) = self.host.wm.get(win_id).and_then(|w| w.buf_id)
+                    && let Some(buf) = self.vm.buffers.get_mut(bid)
+                {
+                    fm.populate_buffer(buf);
+                }
+                self.set_status(&format!("Touched {n} file(s)"));
+            }
+            Err(e) => self.set_status(&format!("Touch error: {e}")),
+        }
+    }
 }
 
 fn leading_whitespace(s: &str) -> String {
@@ -10186,6 +10284,21 @@ fn load_editor_config_from_vm(vm: &AmlVm) -> EditorConfig {
         && n >= 0
     {
         cfg.trunc_length = n as usize;
+    }
+    if let Some(s) = get_s("EOTLine")
+        && !s.is_empty()
+    {
+        cfg.eot_line = s;
+    }
+    if let Some(s) = get_s("LineDlm")
+        && !s.trim().is_empty()
+    {
+        cfg.line_dlm = s.trim().to_ascii_uppercase();
+    }
+    if let Some(s) = get_s("NameStyle")
+        && let Some(c) = s.chars().next()
+    {
+        cfg.name_style = c.to_ascii_lowercase();
     }
     cfg
 }

@@ -221,6 +221,12 @@ pub struct EditorConfig {
     pub language: u8,
     /// Long date format template (`CONFIG.AML` `LDateOpt`, e.g. `"$D $d $M $y"`).
     pub ldate_opt: String,
+    /// Custom End-Of-Text display string (`CONFIG.AML` `EOTLine`, empty = default).
+    pub eot_line: String,
+    /// Default hex line delimiter (`CONFIG.AML` `LineDlm`, e.g. `"0D0A"`, `"0A"`, `"0D"`, or custom 1-2 byte hex).
+    pub line_dlm: String,
+    /// Filename display case in window titles (`CONFIG.AML` `NameStyle`: `' '` as-is, `'l'`, `'u'`, `'c'`).
+    pub name_style: char,
 }
 
 impl Default for EditorConfig {
@@ -280,6 +286,9 @@ impl Default for EditorConfig {
             mod_line_high: true,
             language: 4,
             ldate_opt: "$D, $M $d, $y".into(),
+            eot_line: String::new(),
+            line_dlm: if cfg!(windows) { "0D0A".into() } else { "0A".into() },
+            name_style: ' ',
         }
     }
 }
@@ -343,6 +352,53 @@ impl EditorConfig {
         ((cur_col_1 - 2) / tw) * tw + 1
     }
 
+    /// Decodes `self.line_dlm` hex (`"0D0A"`, `"0A"`, `"0D"`, or custom 1-2 byte hex) into `LineEnding`.
+    pub fn default_line_ending(&self) -> crate::LineEnding {
+        let clean = self.line_dlm.trim().to_ascii_uppercase();
+        match clean.as_str() {
+            "0D0A" => crate::LineEnding::CrLf,
+            "0A" => crate::LineEnding::Lf,
+            "0D" => crate::LineEnding::Cr,
+            s if s.len() == 2 => u8::from_str_radix(s, 16)
+                .map(crate::LineEnding::Custom1)
+                .unwrap_or(crate::LineEnding::Lf),
+            s if s.len() == 4 => {
+                if let (Ok(a), Ok(b)) = (u8::from_str_radix(&s[..2], 16), u8::from_str_radix(&s[2..], 16)) {
+                    crate::LineEnding::Custom2(a, b)
+                } else {
+                    crate::LineEnding::Lf
+                }
+            }
+            _ => {
+                if cfg!(windows) {
+                    crate::LineEnding::CrLf
+                } else {
+                    crate::LineEnding::Lf
+                }
+            }
+        }
+    }
+
+    /// Formats a displayed title/filename according to `self.name_style` (`' '` as-is, `'l'`, `'u'`, `'c'`).
+    pub fn format_title_name(&self, name: &str) -> String {
+        match self.name_style.to_ascii_lowercase() {
+            'l' => name.to_lowercase(),
+            'u' => name.to_uppercase(),
+            'c' => {
+                let mut chars = name.chars();
+                match chars.next() {
+                    Some(first) => {
+                        let mut out = first.to_uppercase().to_string();
+                        out.push_str(&chars.as_str().to_lowercase());
+                        out
+                    }
+                    None => String::new(),
+                }
+            }
+            _ => name.to_string(),
+        }
+    }
+
     /// If `path` has no file extension and does not exist verbatim on disk, probes
     /// `<path>.<ext>` across `self.def_ext` (`CONFIG.AML` `DefExt`) and returns the first match.
     pub fn resolve_with_def_ext(&self, path: &std::path::Path) -> std::path::PathBuf {
@@ -390,6 +446,17 @@ impl EditorConfig {
              BinaryLength={}\n\
              DelJoin={}\n\
              BakJoin={}\n\
+             BakOvl={}\n\
+             CopyLine={}\n\
+             DelLine={}\n\
+             ClipLine={}\n\
+             CurHigh={}\n\
+             MultCopy={}\n\
+             ExitOpen={}\n\
+             ConTch={}\n\
+             EOTLine={}\n\
+             LineDlm={}\n\
+             NameStyle={}\n\
              UndoSize={}\n\
              ClipName={}\n\
              FoldSign={}\n\
@@ -431,6 +498,17 @@ impl EditorConfig {
             self.binary_length,
             u8::from(self.del_join),
             u8::from(self.bak_join),
+            u8::from(self.bak_ovl),
+            u8::from(self.copy_line),
+            u8::from(self.del_line),
+            u8::from(self.clip_line),
+            u8::from(self.cur_high),
+            u8::from(self.mult_copy),
+            u8::from(self.exit_open),
+            u8::from(self.con_tch),
+            self.eot_line,
+            self.line_dlm,
+            self.name_style,
             self.undo_size,
             self.clip_name,
             self.fold_sign,
@@ -497,6 +575,17 @@ impl EditorConfig {
                 "BinaryLength" => { if let Ok(n) = val.parse::<usize>() { self.binary_length = n.max(1); } }
                 "DelJoin" => self.del_join = as_bool(val),
                 "BakJoin" => self.bak_join = as_bool(val),
+                "BakOvl" => self.bak_ovl = as_bool(val),
+                "CopyLine" => self.copy_line = as_bool(val),
+                "DelLine" => self.del_line = as_bool(val),
+                "ClipLine" => self.clip_line = as_bool(val),
+                "CurHigh" => self.cur_high = as_bool(val),
+                "MultCopy" => self.mult_copy = as_bool(val),
+                "ExitOpen" => self.exit_open = as_bool(val),
+                "ConTch" => self.con_tch = as_bool(val),
+                "EOTLine" => self.eot_line = v.to_string(),
+                "LineDlm" if !val.is_empty() => self.line_dlm = val.to_ascii_uppercase(),
+                "NameStyle" => { if let Some(c) = v.chars().next() { self.name_style = c.to_ascii_lowercase(); } }
                 "UndoSize" => { if let Ok(n) = val.parse::<usize>() { self.undo_size = n.max(16); } }
                 "ClipName" if !val.is_empty() => self.clip_name = val.to_string(),
                 "FoldSign" if !v.is_empty() => self.fold_sign = v.to_string(),

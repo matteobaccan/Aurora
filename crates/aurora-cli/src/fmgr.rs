@@ -46,7 +46,7 @@ impl FmgrSort {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FmgrEntry {
     pub name: String,
     pub path: PathBuf,

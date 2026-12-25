@@ -2006,4 +2006,114 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&tmp);
     }
+
+    #[test]
+    fn m19_v100_seven_styles_22_syntaxes_and_config_aml_behaviors() {
+        let tmp = std::env::temp_dir().join("aurora_rs_m19_test");
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+
+        // 1. Verify all 7/7 classic STYLE/*.AML keyboard profiles & 22 built-in syntax languages!
+        assert_eq!(crate::macros::EditorKeyStyle::all().len(), 7);
+        assert_eq!(
+            crate::macros::EditorKeyStyle::from_name("MultiEdit"),
+            Some(crate::macros::EditorKeyStyle::MultiEdit)
+        );
+        assert_eq!(
+            crate::macros::EditorKeyStyle::from_name("WordPerfect"),
+            Some(crate::macros::EditorKeyStyle::WordPerfect)
+        );
+        assert_eq!(aurora_syntax::builtins::supported_languages().len(), 22);
+        assert!(aurora_syntax::builtins::for_extension("asm").is_some());
+        assert!(aurora_syntax::builtins::for_extension("pas").is_some());
+        assert!(aurora_syntax::builtins::for_extension("cbl").is_some());
+        assert!(aurora_syntax::builtins::for_extension("f90").is_some());
+        assert!(aurora_syntax::builtins::for_extension("lsp").is_some());
+        assert!(aurora_syntax::builtins::for_extension("makefile").is_some());
+
+        // 2. `CONFIG.AML` / `aurora.cfg` full behavior flags:
+        //    MultCopy=0, CurHigh=0, CopyLine=1, DelLine=1, BakOvl=1, EOTLine, ExitOpen=1, ConTch=1, LineDlm=1E, NameStyle=u
+        let cfg = aurora_core::EditorConfig {
+            mult_copy: false,
+            cur_high: false,
+            copy_line: true,
+            del_line: true,
+            bak_ovl: true,
+            eot_line: "=== FIN ===".into(),
+            exit_open: true,
+            con_tch: true,
+            line_dlm: "1E".into(),
+            name_style: 'u',
+            ..Default::default()
+        };
+        assert_eq!(cfg.default_line_ending(), aurora_core::LineEnding::Custom1(0x1E));
+        cfg.save_config_file(&tmp.join("aurora.cfg")).unwrap();
+
+        let f1 = tmp.join("alpha.asm");
+        std::fs::write(&f1, "MOV AX, 1\nRET\n").unwrap();
+
+        let mut app = AuroraApp::boot(&tmp, &tmp, std::slice::from_ref(&f1), 96, 28).unwrap();
+        app.host.use_os_clipboard = false;
+        let w1 = app.host.wm.top_window().unwrap();
+
+        // Check EOTLine, CurHigh=false, NameStyle='u' (UPPERCASE title), and Assembly syntax loaded!
+        assert_eq!(app.host.wm.get(w1).unwrap().eot_string, "=== FIN ===");
+        assert!(!app.host.wm.get(w1).unwrap().highlight_cursor_line);
+        assert!(app.host.wm.get(w1).unwrap().title.ends_with("ALPHA.ASM"));
+        assert!(app.host.wm.get(w1).unwrap().syntax_obj.is_some());
+
+        // 3. `MultCopy=false`: opening `f1` again reuses `w1` instead of creating a duplicate!
+        let w1_again = app.open_edit_file(&f1).unwrap();
+        assert_eq!(w1_again, w1, "MultCopy=false must focus existing open window!");
+
+        // 4. `CopyLine` (`<alt c>` without mark duplicates line) & `DelLine` (`<alt d>` without mark deletes line)
+        app.handle_event(key("<ctrl pgup>"));
+        app.handle_event(key("<alt c>"));
+        assert_eq!(app.vm.buffers.current().unwrap().line_count(), 3);
+        assert_eq!(app.vm.buffers.current().unwrap().get_text(2, 1, None), "MOV AX, 1");
+        app.handle_event(key("<alt d>"));
+        assert_eq!(app.vm.buffers.current().unwrap().line_count(), 2);
+
+        // 5. `BakOvl=true` in Overstrike mode replaces previous char with space without shifting left!
+        app.handle_event(key("<ins>")); // Overstrike mode
+        app.handle_event(key("<ctrl pgup>"));
+        app.handle_event(key("<right>")); // col 2 (on 'O')
+        app.handle_event(key("<backspace>")); // replaces col 1 ('M') with ' ' -> " OV AX, 1"
+        assert_eq!(app.vm.buffers.current().unwrap().get_text(1, 1, None), " OV AX, 1");
+
+        // 6. Custom 1-byte `LineDlm` (`0x1E`) applied to newly created buffers!
+        let w_new = app.open_new_edit().unwrap();
+        let b_new = app.host.wm.get(w_new).unwrap().buf_id.unwrap();
+        assert_eq!(app.vm.buffers.get(b_new).unwrap().line_ending, aurora_core::LineEnding::Custom1(0x1E));
+        app.handle_event(key("<alt q>")); // close new.txt
+
+        // 7. `ExitOpen=true`: closing the last window opens FMGR + Open Prompt instead of quitting!
+        app.handle_event(key("<alt q>"));
+        if app.confirm.is_some() {
+            app.handle_event(ch_key('n')); // discard edits to alpha.asm
+        }
+        assert!(!app.should_quit, "ExitOpen=true must NOT quit when last window closes!");
+        assert!(app.prompt.is_some(), "ExitOpen=true must open the Open Prompt!");
+        app.handle_event(key("<esc>")); // close Open Prompt -> now on FMGR!
+
+        // 8. `ConTch=true`: FMGR `Shift+T` opens Touch confirmation dialog!
+        let fmgr_w = app.host.wm.top_window().unwrap();
+        let row_asm = app
+            .fmgr_windows
+            .get(&fmgr_w)
+            .unwrap()
+            .entries
+            .iter()
+            .position(|e| e.name.eq_ignore_ascii_case("alpha.asm"))
+            .unwrap()
+            + 1;
+        let fmgr_cid = app.host.wm.get(fmgr_w).unwrap().cursor_id.unwrap();
+        app.vm.buffers.cursor_mut(fmgr_cid).unwrap().move_to(row_asm, 1);
+        app.handle_event(ch_key('T'));
+        assert!(app.confirm.is_some(), "ConTch=true must prompt before Touch!");
+        app.handle_event(ch_key('y'));
+        assert!(app.status_hint.contains("Touched 1 file(s)"), "Got: {}", app.status_hint);
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
 }

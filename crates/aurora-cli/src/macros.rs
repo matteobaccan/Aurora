@@ -29,6 +29,8 @@ pub enum EditorKeyStyle {
     Brief,
     WordStar,
     QEdit,
+    MultiEdit,
+    WordPerfect,
 }
 
 impl EditorKeyStyle {
@@ -39,6 +41,8 @@ impl EditorKeyStyle {
             (Self::Brief, "Brief", "Classic Brief (Alt+W Save, Alt+M LineMark, Alt+C ColMark, Alt+D DelLine)"),
             (Self::WordStar, "WordStar", "Classic WordStar (Ctrl+Y DelLine, Ctrl+K S Save, Ctrl+Q F Find)"),
             (Self::QEdit, "QEdit", "Classic QEdit/TSE (F2 Save, Ctrl+Y DelLine, Alt+L/K/C/M Block)"),
+            (Self::MultiEdit, "MultiEdit", "Classic Multi-Edit MEKBD.AML (F2 Save, F7 Find, Shift+F7 Repl, Ctrl+Y Del)"),
+            (Self::WordPerfect, "WordPerfect", "Classic WordPerfect WPKBD.AML (F10 Save, F7 Close, F2 Find, Alt+F4 Mark)"),
         ]
     }
 
@@ -49,6 +53,8 @@ impl EditorKeyStyle {
             Self::Brief => "Brief",
             Self::WordStar => "WordStar",
             Self::QEdit => "QEdit",
+            Self::MultiEdit => "MultiEdit",
+            Self::WordPerfect => "WordPerfect",
         }
     }
 
@@ -59,6 +65,8 @@ impl EditorKeyStyle {
             "brief" => Some(Self::Brief),
             "wordstar" | "ws" => Some(Self::WordStar),
             "qedit" | "tse" => Some(Self::QEdit),
+            "multiedit" | "multi-edit" | "me" => Some(Self::MultiEdit),
+            "wordperfect" | "wp" => Some(Self::WordPerfect),
             _ => None,
         }
     }
@@ -94,6 +102,23 @@ impl EditorKeyStyle {
                 "<f2>" => Some("<f3>"),                 // Save
                 "<ctrl y>" => Some("<ctrl backspace>"), // Delete Line
                 "<alt k>" => Some("<alt b>"),           // Column Mark
+                _ => None,
+            },
+            Self::MultiEdit => match key {
+                "<f2>" => Some("<f3>"),                 // Save
+                "<ctrl y>" => Some("<ctrl backspace>"), // Delete Line
+                "<f7>" => Some("<ctrl f>"),             // Find
+                "<shift f7>" => Some("<ctrl g>"),       // Replace
+                "<alt backspace>" => Some("<ctrl u>"),  // Undo
+                _ => None,
+            },
+            Self::WordPerfect => match key {
+                "<f10>" => Some("<f3>"),                // Save
+                "<f7>" => Some("<alt q>"),              // Close Window
+                "<f2>" => Some("<ctrl f>"),             // Find
+                "<alt f2>" => Some("<ctrl g>"),         // Replace
+                "<alt f4>" => Some("<alt l>"),          // Mark Line
+                "<ctrl f4>" => Some("<grey->"),         // Cut
                 _ => None,
             },
         }
@@ -137,6 +162,12 @@ impl EditorKeyStyle {
                 ),
                 Self::QEdit => out.push_str(
                     "  <f2> Save  |  <ctrl y> Delete Line  |  <alt k> Column Mark\n\n",
+                ),
+                Self::MultiEdit => out.push_str(
+                    "  <f2> Save  |  <f7> Find  |  <shift f7> Replace  |  <ctrl y> Delete Line  |  <alt backspace> Undo\n\n",
+                ),
+                Self::WordPerfect => out.push_str(
+                    "  <f10> Save  |  <f7> Close  |  <f2> Find  |  <alt f2> Replace  |  <alt f4> Mark  |  <ctrl f4> Cut\n\n",
                 ),
                 Self::Aurora => {}
             }

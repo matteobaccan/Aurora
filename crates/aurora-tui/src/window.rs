@@ -141,6 +141,8 @@ pub struct Window {
     pub vcursor_highlight: bool,
     /// Highlight modified lines using `modified_attr` / `cursor_modified_attr` (`FEATURES.DOC`)
     pub highlight_modified: bool,
+    /// Highlight the active cursor line (`CONFIG.AML` `CurHigh`)
+    pub highlight_cursor_line: bool,
     /// Optional live `HH:MM` clock shown in Edit Row 0 (`MACRO/WINCLOCK.AML`)
     pub win_clock: Option<String>,
     pub event_obj: String,
@@ -210,6 +212,7 @@ impl Window {
             title_controls: String::new(),
             vcursor_highlight: false,
             highlight_modified: true,
+            highlight_cursor_line: true,
             win_clock: None,
             event_obj: String::from(match kind {
                 WindowKind::Edit => "edit",
@@ -1357,11 +1360,12 @@ fn render_buffer_client(
         let is_fold_top = line.flags.fold_open;
         let is_fold_bot = !line.flags.fold_closed && buf.is_open_fold_bottom(row_1);
         let is_mod = win.highlight_modified && line.flags.modified;
+        let show_curs = is_curs_row && win.highlight_cursor_line;
         let base_attr = if line.flags.fold_closed {
             win.closed_fold_attr
-        } else if is_curs_row && is_mod {
+        } else if show_curs && is_mod {
             win.cursor_modified_attr
-        } else if is_curs_row {
+        } else if show_curs {
             win.cursor_line_attr
         } else if is_fold_top {
             win.open_fold_top_attr

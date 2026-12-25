@@ -27,6 +27,7 @@
 | 14 | [14-EXT-COMMANDS-BEAUTIFIER-FMGR-SPEC.md](./14-EXT-COMMANDS-BEAUTIFIER-FMGR-SPEC.md) | Spec for Complete `EXT.AML` Commands (`askrepkey`/`openword`/`caseword`/`quote`/`joinfixed`/`askcomplete`/`askasave`/`killhist`), `BeautyCode` & `Slang`, Live Syntax Switcher + Clipper/xBase, FMGR Formatting & Live Alarms (**M16 / v0.7.0**) |
 | 15 | [15-CONFIG-KBD-PROMPT-INTNL-MODLINES-SPEC.md](./15-CONFIG-KBD-PROMPT-INTNL-MODLINES-SPEC.md) | Spec for `DefExt` Probing, Modified-Line Highlighting, Prompt Clipboard & Erase, `KBD.AML` Scroll/Line/AML Keys, `BootOpt`, `aurora.hst` Persistence, 11-Language `Longdate` & FMGR Sweep Mark (**M17 / v0.8.0**) |
 | 16 | [16-TRAN-MOUSE-RAC-SAVEMAC-TRUNC-SPEC.md](./16-TRAN-MOUSE-RAC-SAVEMAC-TRUNC-SPEC.md) | Spec for Complete `TRAN.AML` Engine (Immediate/`*`-Delimited/Hot-Reload), Full `MOUSE.AML` (`MouMarkD`/`<ltriple>`/FMGR), `Replace/Append/Cancel` Save Dialog, `SaveMac` (`aurora.mac`), `TruncLength` & `<shift f12>`/`<ctrl f1>` (**M18 / v0.9.0**) |
+| 17 | [17-V100-FINAL-PARITY-SPEC.md](./17-V100-FINAL-PARITY-SPEC.md) | Spec for Final Aurora/32 v3.3 Parity: All 7 `STYLE/*.AML` Keyboard Profiles, 22 Built-In Syntax Languages, Complete `CONFIG.AML` Behavior Flags (`MultCopy`/`CurHigh`/`CopyLine`/`DelLine`/`ClipLine`/`BakOvl`/`EOTLine`/`ExitOpen`/`ConTch`/`LineDlm`/`NameStyle`) (**M19 / v1.0.0**) |
 
 ---
 
@@ -148,8 +149,13 @@ Each milestone produces **compilable, tested, and independently verifiable** sof
 - `BootOpt` (`f`/`n`/`d`/`o`/`t`) startup behavior + persistent `aurora.hst` prompt history across sessions.
 - 11-language international `Longdate` (`Language = 1..11`, including Italian `7`) + FMGR `<ctrl enter>` (`fopen 'q'`) and `<shift up>`/`<shift down>` sweep marking.
 
-### Milestone M18 — Full `TRAN.AML` Engine, Complete `MOUSE.AML`, `Replace/Append/Cancel`, `SaveMac` & `TruncLength` *(v0.9.0, spec [16](./16-TRAN-MOUSE-RAC-SAVEMAC-TRUNC-SPEC.md))*
+### Milestone M18 — Full `TRAN.AML` Engine, Complete `MOUSE.AML`, `Replace/Append/Cancel`, `SaveMac` & `TruncLength` *(completed in v0.9.0, spec [16](./16-TRAN-MOUSE-RAC-SAVEMAC-TRUNC-SPEC.md))*
 - Complete `TRAN.AML` engine distinguishing immediate vs `*`-delimited word translations, macro translations (`dt`/`bip*`), built-in standalone defaults, and `Set -> Edit Translations..` with hot-reload on save.
 - Full `MOUSE.AML` parity: `MouMarkD` double-click marking (`l`/`k`/`s`), `<ltriple>` word marking, background double-click `Window List`, FMGR double-click open/enter, and `<ctrl lbutton>` mark toggle.
 - Classic `Replace / Append / Cancel` (`rac`) confirmation dialog for `Save As..` and `Block -> Save..` on existing files.
 - `SaveMac` (`aurora.mac`) key macro persistence across sessions + `TruncLength` long-line wrapping on load + `<shift f12>` (`pickmacro`) and `<ctrl f1>` (`togglemode`).
+
+### Milestone M19 — Final Aurora/32 v3.3 Parity (`v1.0.0`, spec [17](./17-V100-FINAL-PARITY-SPEC.md))
+- All 7/7 classic `STYLE/*.AML` keyboard profiles (`Aurora`, `CUA`, `Brief`, `WordStar`, `QEdit`, `MultiEdit`, `WordPerfect`).
+- 22 built-in standalone syntax languages (adding Assembly, Pascal/Delphi, COBOL, Fortran, Lisp/Scheme, Makefile) + complete `SYNTAX.AML` extension mapping.
+- Complete live `CONFIG.AML` editing behavior flags (`MultCopy`, `CurHigh`, `CopyLine`, `DelLine`, `ClipLine`, `BakOvl`, `EOTLine`, `ExitOpen`, `ConTch`, custom `LineDlm`, `NameStyle`).

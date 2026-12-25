@@ -4,6 +4,22 @@ All notable changes to **Aurora-RS** ([https://github.com/matteobaccan/Aurora](h
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.0] - 2026-12-25
+
+### Added (Milestone M19 — Complete Aurora/32 v3.3 Parity Release)
+- **All 7/7 Classic `STYLE/*.AML` Keyboard Emulation Profiles**: added **MultiEdit** (`MEKBD.AML`) and **WordPerfect** (`WPKBD.AML`) alongside Aurora, CUA, Brief, WordStar, and QEdit.
+- **22 Built-In Standalone Syntax Languages (`aurora-syntax`)**: added **Assembly** (`.asm`/`.inc`/`.s`), **Pascal/Delphi** (`.pas`/`.dpr`), **COBOL** (`.cbl`/`.cob`), **Fortran** (`.for`/`.f90`), **Lisp/Scheme** (`.lsp`/`.el`/`.scm`), and **Makefile** (`Makefile`/`.mak`/`.rmk`), plus all custom `SYNTAX.AML` extension mappings (`php`, `jsp`, `cxx`, `hxx`, `src`, `yac`, `lex`, `ch`, `tpl`, `properties`), exceeding `FEATURES.DOC`'s 20+ languages even standalone.
+- **Complete Live `CONFIG.AML` Editing Behavior Flags**:
+  - `MultCopy`: when disabled, opening an already-open file switches to its existing window instead of creating a duplicate buffer.
+  - `CurHigh`: toggles active cursor-line highlighting (`win.highlight_cursor_line`).
+  - `CopyLine` / `DelLine` / `ClipLine`: when unmarked, `<alt c>` duplicates, `<alt d>` deletes, and `<grey+>`/`<grey->` copy/cut the current line.
+  - `BakOvl`: overstrike-mode backspace replaces the preceding character with a space without shifting text left.
+  - `EOTLine`: customizable End-Of-Text banner string.
+  - `ExitOpen`: closing the last window opens the `Alt+E` Open Prompt instead of exiting immediately.
+  - `ConTch`: optional confirmation prompt before FMGR `Shift+T` (`Touch`).
+  - `LineDlm`: custom 1-or-2-byte hex line delimiter (`0D0A`, `0A`, `0D`, or arbitrary `Custom1`/`Custom2`) applied to new buffers.
+  - `NameStyle`: configurable filename case (`' '`/`'l'`/`'u'`/`'c'`) in Edit window titles.
+
 ## [0.9.0] - 2026-12-25
 
 ### Added (Milestone M18 — Full `TRAN.AML` Engine, Complete `MOUSE.AML`, `Replace/Append/Cancel`, `SaveMac` & `TruncLength`)
