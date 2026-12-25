@@ -4,6 +4,16 @@ All notable changes to **Aurora-RS** ([https://github.com/matteobaccan/Aurora](h
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.0] - 2026-12-25
+
+### Added (Milestone M20 — Paired `oncomment`, `EnterIns`/`EnterOvl`, `<>` Match, Auto-Paragraph Reformat, `OpenOpt` & Real/Visible Tabs)
+- **Paired Comment Delimiters (`EXT.AML` `oncomment` / `commentline`, `<alt f1>`)**: supports paired prefix+suffix comments (`<!-- ... -->` for HTML/XML/SVG, `{...}` for Pascal, `/* ... */` for CSS) as well as single-prefix (`//`, `#`, `;`, `::`, `--`), operates on marked blocks or single lines (advancing the cursor down 1 row on single-line toggle) in an atomic undo group.
+- **Exact `EnterIns` / `EnterOvl` Modes & EOL Translation (`EXT.AML` `enter`)**: supports `'s'` (Split), `'i'` (Insert blank line without splitting trailing text), and `'n'` (Move to next line without editing), plus `*`-delimited `TRAN.AML` flush on `<enter>` at end-of-line.
+- **Unmarked Auto-Paragraph Reformat (`EXT.AML` `formatblock2`, `<alt r>` / `<alt y>`)**: when no block is marked, automatically locates and reformats the enclosing paragraph to `LMargin..RMargin` (left- or right-justified).
+- **`OpenOpt` Window Placement (`CONFIG.AML`)**: honors `'h'` (horizontal tile), `'v'` (vertical tile), `'c'` (cascade), and `'z'`/`'e'` (maximized) when opening additional Edit windows.
+- **`TabOpt` Real Tabs (`'r'`) & Visible Tab Glyph (`'a'`)**: inserts genuine `\t` characters when `'r'` is set and renders ASCII 9 tabs with the classic CP437 `'○'` glyph when `'a'` is set.
+- **Angle-Bracket `gotomatch` (`(){}[]<>`)**: verified matching for HTML/XML tags and Rust/C++ generics alongside `()`, `[]`, `{}`.
+
 ## [1.0.0] - 2026-12-25
 
 ### Added (Milestone M19 — Complete Aurora/32 v3.3 Parity Release)

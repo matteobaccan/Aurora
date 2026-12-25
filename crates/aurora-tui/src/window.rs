@@ -143,6 +143,8 @@ pub struct Window {
     pub highlight_modified: bool,
     /// Highlight the active cursor line (`CONFIG.AML` `CurHigh`)
     pub highlight_cursor_line: bool,
+    /// Display ASCII 9 tab characters using the CP437 `'○'` glyph (`CONFIG.AML` `TabOpt` `'a'`)
+    pub show_tab_glyph: bool,
     /// Optional live `HH:MM` clock shown in Edit Row 0 (`MACRO/WINCLOCK.AML`)
     pub win_clock: Option<String>,
     pub event_obj: String,
@@ -213,6 +215,7 @@ impl Window {
             vcursor_highlight: false,
             highlight_modified: true,
             highlight_cursor_line: true,
+            show_tab_glyph: false,
             win_clock: None,
             event_obj: String::from(match kind {
                 WindowKind::Edit => "edit",
@@ -1470,7 +1473,27 @@ fn render_buffer_client(
                 screen.set_cell(cr.x1 + dx as i32, sy, ch, attr);
             }
         } else {
-            let expanded = aurora_buffer::detab_string(&line.text, buf.tab_width);
+            let expanded = if win.show_tab_glyph && line.text.contains('\t') {
+                let tw = buf.tab_width.max(1);
+                let mut out = String::with_capacity(line.text.len() + 8);
+                let mut col = 0usize;
+                for ch in line.text.chars() {
+                    if ch == '\t' {
+                        let step = tw - (col % tw);
+                        out.push('○');
+                        for _ in 1..step {
+                            out.push(' ');
+                        }
+                        col += step;
+                    } else {
+                        out.push(ch);
+                        col += 1;
+                    }
+                }
+                out
+            } else {
+                aurora_buffer::detab_string(&line.text, buf.tab_width)
+            };
             let spans = if let Some(syn) = eff_syntax {
                 let (sp, next_st) = syn.highlight_line(&expanded, lex_state, base_attr);
                 lex_state = next_st;

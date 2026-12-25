@@ -227,6 +227,8 @@ pub struct EditorConfig {
     pub line_dlm: String,
     /// Filename display case in window titles (`CONFIG.AML` `NameStyle`: `' '` as-is, `'l'`, `'u'`, `'c'`).
     pub name_style: char,
+    /// Default window placement when opening files (`CONFIG.AML` `OpenOpt`: `'e'`/`'z'` max, `'c'` cascade, `'h'` horz, `'v'` vert).
+    pub open_opt: char,
 }
 
 impl Default for EditorConfig {
@@ -289,6 +291,7 @@ impl Default for EditorConfig {
             eot_line: String::new(),
             line_dlm: if cfg!(windows) { "0D0A".into() } else { "0A".into() },
             name_style: ' ',
+            open_opt: 'e',
         }
     }
 }
@@ -447,6 +450,9 @@ impl EditorConfig {
              DelJoin={}\n\
              BakJoin={}\n\
              BakOvl={}\n\
+             EnterIns={}\n\
+             EnterOvl={}\n\
+             OpenOpt={}\n\
              CopyLine={}\n\
              DelLine={}\n\
              ClipLine={}\n\
@@ -499,6 +505,9 @@ impl EditorConfig {
             u8::from(self.del_join),
             u8::from(self.bak_join),
             u8::from(self.bak_ovl),
+            self.enter_ins,
+            self.enter_ovl,
+            self.open_opt,
             u8::from(self.copy_line),
             u8::from(self.del_line),
             u8::from(self.clip_line),
@@ -576,6 +585,9 @@ impl EditorConfig {
                 "DelJoin" => self.del_join = as_bool(val),
                 "BakJoin" => self.bak_join = as_bool(val),
                 "BakOvl" => self.bak_ovl = as_bool(val),
+                "EnterIns" => { if let Some(c) = val.chars().next() { self.enter_ins = c.to_ascii_lowercase(); } }
+                "EnterOvl" => { if let Some(c) = val.chars().next() { self.enter_ovl = c.to_ascii_lowercase(); } }
+                "OpenOpt" => { if let Some(c) = val.chars().next() { self.open_opt = c.to_ascii_lowercase(); } }
                 "CopyLine" => self.copy_line = as_bool(val),
                 "DelLine" => self.del_line = as_bool(val),
                 "ClipLine" => self.clip_line = as_bool(val),

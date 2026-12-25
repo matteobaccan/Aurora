@@ -1322,6 +1322,7 @@ impl AuroraApp {
             win.has_shadow = false;
             win.highlight_modified = self.config.mod_line_high;
             win.highlight_cursor_line = self.config.cur_high;
+            win.show_tab_glyph = self.config.tab_opt.to_ascii_lowercase().contains('a');
             win.eot_string = if self.config.eot_line.is_empty() {
                 String::from("------ End of Text ------")
             } else {
@@ -1336,6 +1337,23 @@ impl AuroraApp {
             win.view_left = 1;
         }
         self.vm.event_obj = "edit".into();
+        // Classic `CONFIG.AML` `OpenOpt` window placement when multiple Edit windows are open
+        let edit_count = self
+            .host
+            .wm
+            .z_order_ids()
+            .iter()
+            .filter(|&&id| self.host.wm.get(id).is_some_and(|w| w.kind == WindowKind::Edit))
+            .count();
+        if edit_count > 1 {
+            let desk = self.desktop_rect();
+            match self.config.open_opt {
+                'h' => self.host.wm.tile(desk, true),
+                'v' => self.host.wm.tile(desk, false),
+                'c' => self.host.wm.cascade(desk),
+                _ => {}
+            }
+        }
         self.push_prompt_history("open", &path.to_string_lossy());
         if is_large {
             let lc = self.vm.buffers.get(bid).map(|b| b.line_count()).unwrap_or(0);
@@ -4986,6 +5004,23 @@ impl AuroraApp {
                 }
             }
             "<enter>" => {
+                // `EXT.AML` L1768-1773: terminate word for `*`-delimited translation at EOL on Enter
+                let line_len = self
+                    .vm
+                    .buffers
+                    .get(bid)
+                    .and_then(|b| b.line(pos.row))
+                    .map(|l| l.char_len())
+                    .unwrap_or(0);
+                if settings.translate && !self.translations.is_empty() && line_len > 0 && pos.col > line_len {
+                    self.try_expand_translation(bid, cid, pos, true);
+                }
+                let pos = self.vm.buffers.cursor(cid).map(|c| c.pos).unwrap_or(pos);
+                let enter_mode = if insert_mode {
+                    self.config.enter_ins
+                } else {
+                    self.config.enter_ovl
+                };
                 let indent = if settings.autoindent {
                     self.vm
                         .buffers
@@ -4994,18 +5029,55 @@ impl AuroraApp {
                         .map(|l| leading_whitespace(&l.text))
                         .unwrap_or_default()
                 } else {
-                    String::new()
+                    " ".repeat(self.config.lmargin.saturating_sub(1))
                 };
-                if let Some(b) = self.vm.buffers.get_mut(bid) {
-                    b.undo.begin_group();
-                    b.split_line(pos.row, pos.col);
-                    if !indent.is_empty() {
-                        b.insert_text(pos.row + 1, 1, &indent);
+                match enter_mode {
+                    'i' => {
+                        // Insert blank line below without splitting trailing text on current line
+                        if let Some(b) = self.vm.buffers.get_mut(bid) {
+                            b.insert_line_after(pos.row, &indent);
+                        }
+                        if let Some(c) = self.vm.buffers.cursor_mut(cid) {
+                            c.move_to(pos.row + 1, 1 + indent.chars().count());
+                        }
                     }
-                    b.undo.end_group();
-                }
-                if let Some(c) = self.vm.buffers.cursor_mut(cid) {
-                    c.move_to(pos.row + 1, 1 + indent.chars().count());
+                    'n' => {
+                        // Move down to start of next line without modifying text (append only at EOF)
+                        let next_row = pos.row + 1;
+                        let total = self.vm.buffers.get(bid).map(|b| b.line_count()).unwrap_or(1);
+                        if next_row > total
+                            && let Some(b) = self.vm.buffers.get_mut(bid)
+                        {
+                            b.insert_line_after(pos.row, "");
+                        }
+                        let target_col = self
+                            .vm
+                            .buffers
+                            .get(bid)
+                            .and_then(|b| b.line(next_row))
+                            .map(|l| {
+                                let nb = l.first_non_blank_col();
+                                if nb > 0 { nb } else { self.config.lmargin.max(1) }
+                            })
+                            .unwrap_or(1);
+                        if let Some(c) = self.vm.buffers.cursor_mut(cid) {
+                            c.move_to(next_row, target_col);
+                        }
+                    }
+                    _ => {
+                        // `'s'` Split line at cursor with AutoIndent / LMargin
+                        if let Some(b) = self.vm.buffers.get_mut(bid) {
+                            b.undo.begin_group();
+                            b.split_line(pos.row, pos.col);
+                            if !indent.is_empty() {
+                                b.insert_text(pos.row + 1, 1, &indent);
+                            }
+                            b.undo.end_group();
+                        }
+                        if let Some(c) = self.vm.buffers.cursor_mut(cid) {
+                            c.move_to(pos.row + 1, 1 + indent.chars().count());
+                        }
+                    }
                 }
             }
             "<backspace>" => {
@@ -5060,16 +5132,28 @@ impl AuroraApp {
                     self.ensure_cursor_visible();
                     return;
                 }
-                let next_col = self.compute_next_tab_col(bid, pos.row, pos.col, &settings);
-                let delta = next_col.saturating_sub(pos.col).max(1);
-                if insert_mode {
-                    let spaces = " ".repeat(delta);
-                    if let Some(b) = self.vm.buffers.get_mut(bid) {
-                        b.insert_text(pos.row, pos.col, &spaces);
+                if self.config.tab_opt.to_ascii_lowercase().contains('r') {
+                    // `CONFIG.AML` `TabOpt` `'r'`: insert genuine ASCII 9 (`\t`) character
+                    if insert_mode
+                        && let Some(b) = self.vm.buffers.get_mut(bid)
+                    {
+                        b.insert_text(pos.row, pos.col, "\t");
                     }
-                }
-                if let Some(c) = self.vm.buffers.cursor_mut(cid) {
-                    c.move_to(pos.row, pos.col + delta);
+                    if let Some(c) = self.vm.buffers.cursor_mut(cid) {
+                        c.move_to(pos.row, pos.col + 1);
+                    }
+                } else {
+                    let next_col = self.compute_next_tab_col(bid, pos.row, pos.col, &settings);
+                    let delta = next_col.saturating_sub(pos.col).max(1);
+                    if insert_mode {
+                        let spaces = " ".repeat(delta);
+                        if let Some(b) = self.vm.buffers.get_mut(bid) {
+                            b.insert_text(pos.row, pos.col, &spaces);
+                        }
+                    }
+                    if let Some(c) = self.vm.buffers.cursor_mut(cid) {
+                        c.move_to(pos.row, pos.col + delta);
+                    }
                 }
             }
             "<shift tab>" => {
@@ -8190,6 +8274,54 @@ impl AuroraApp {
             } else {
                 "Reformatted block"
             });
+            return;
+        }
+        // `EXT.AML` `formatblock2` L1412-1417: when unmarked, auto-reformat enclosing paragraph!
+        self.sync_active_cursor();
+        let Some(top_win) = self.host.wm.top_window() else { return };
+        let Some((bid, cid)) = self
+            .host
+            .wm
+            .get(top_win)
+            .and_then(|w| Some((w.buf_id?, w.cursor_id?)))
+        else {
+            return;
+        };
+        let cur_row = self.vm.buffers.cursor(cid).map(|c| c.pos.row).unwrap_or(1);
+        if let Some(b) = self.vm.buffers.get_mut(bid) {
+            let total = b.line_count();
+            if total == 0
+                || b.line(cur_row)
+                    .map(|l| l.text.trim().is_empty())
+                    .unwrap_or(true)
+            {
+                self.set_status("No paragraph at cursor to reformat");
+                return;
+            }
+            let mut r1 = cur_row;
+            while r1 > 1
+                && !b
+                    .line(r1 - 1)
+                    .map(|l| l.text.trim().is_empty())
+                    .unwrap_or(true)
+            {
+                r1 -= 1;
+            }
+            let mut r2 = cur_row;
+            while r2 < total
+                && !b
+                    .line(r2 + 1)
+                    .map(|l| l.text.trim().is_empty())
+                    .unwrap_or(true)
+            {
+                r2 += 1;
+            }
+            b.format_block_with_opts(r1, r2, self.config.lmargin, self.config.rmargin, &opts);
+            self.set_status(if right_justify {
+                "Reformatted & right-justified paragraph"
+            } else {
+                "Reformatted paragraph"
+            });
         }
     }
 
@@ -8215,35 +8347,116 @@ impl AuroraApp {
         }
     }
 
+    /// Exact `EXT.AML` `oncomment` / `commentline` (L1606-1626 & L2896-2913):
+    /// Supports both single-prefix and paired `(c1, c2)` comments (`<!-- -->`, `{}`, `/* */`),
+    /// operates on a marked block if present or the current line (advancing cursor down 1 row).
     fn toggle_comment_line(&mut self, top: WinId, bid: BufId, row: usize) {
-        let prefix = self
-            .host
-            .wm
-            .get(top)
-            .and_then(|w| w.syntax_obj.as_deref())
-            .and_then(|name| {
-                self.vm
-                    .objects
-                    .get(name)
-                    .and_then(|o| o.syntax.as_ref())
-                    .or_else(|| self.builtin_syntaxes.get(name))
-            })
-            .map(|s| s.eol_comment_1.clone())
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| "//".into());
-        let with_sp = format!("{prefix} ");
-        if let Some(line) = self.vm.buffers.get(bid).and_then(|b| b.line(row)).map(|l| l.text.clone()) {
-            let lead = leading_whitespace(&line);
-            let rest = &line[lead.len()..];
-            let col1 = lead.chars().count() + 1;
-            if let Some(b) = self.vm.buffers.get_mut(bid) {
-                if rest.starts_with(&with_sp) {
-                    b.delete_chars(row, col1, with_sp.chars().count());
-                } else if rest.starts_with(&prefix) {
-                    b.delete_chars(row, col1, prefix.chars().count());
-                } else {
-                    b.insert_text(row, col1, &with_sp);
+        let ext = self
+            .vm
+            .buffers
+            .get(bid)
+            .and_then(|b| Path::new(&b.name).extension().and_then(|e| e.to_str()))
+            .map(|e| e.to_ascii_lowercase())
+            .unwrap_or_default();
+        let (c1, c2): (String, String) = match ext.as_str() {
+            "htm" | "html" | "xml" | "svg" => ("<!-- ".into(), " -->".into()),
+            "pas" | "dpr" | "pp" => ("{".into(), "}".into()),
+            "css" | "scss" | "less" => ("/* ".into(), " */".into()),
+            "asm" | "inc" | "s" | "sys" | "ini" | "lsp" | "el" | "scm" => (";".into(), String::new()),
+            "bat" | "btm" | "cmd" => ("::".into(), String::new()),
+            "sh" | "bash" | "zsh" | "py" | "yml" | "yaml" | "toml" | "mak" | "rmk" | "mk"
+            | "properties" | "lnk" => ("#".into(), String::new()),
+            "sql" => ("--".into(), String::new()),
+            _ => {
+                let syn_c1 = self
+                    .host
+                    .wm
+                    .get(top)
+                    .and_then(|w| w.syntax_obj.as_deref())
+                    .and_then(|name| {
+                        self.vm
+                            .objects
+                            .get(name)
+                            .and_then(|o| o.syntax.as_ref())
+                            .or_else(|| self.builtin_syntaxes.get(name))
+                    })
+                    .map(|s| s.eol_comment_1.clone())
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| "//".into());
+                (syn_c1, String::new())
+            }
+        };
+
+        let mark_range = self
+            .vm
+            .buffers
+            .current_mark_id()
+            .and_then(|id| self.vm.buffers.mark(id))
+            .filter(|m| m.buf_id == bid)
+            .map(|m| (m.top(), m.bottom()));
+        let (r1, r2, advance_down) = match mark_range {
+            Some((t, b)) => (t, b, false),
+            None => (row, row, true),
+        };
+
+        let c1_trim = c1.trim_end();
+        let c2_trim = c2.trim_start();
+        let with_sp = if c2.is_empty() && !c1.ends_with(' ') {
+            format!("{c1} ")
+        } else {
+            c1.clone()
+        };
+
+        if let Some(b) = self.vm.buffers.get_mut(bid) {
+            let max_r = b.line_count();
+            b.undo.begin_group();
+            for r in r1..=r2.min(max_r) {
+                let Some(line) = b.line(r).map(|l| l.text.clone()) else {
+                    continue;
+                };
+                if line.trim().is_empty() {
+                    continue;
                 }
+                let lead = leading_whitespace(&line);
+                let rest = &line[lead.len()..];
+                let col1 = lead.chars().count() + 1;
+                if !c2.is_empty() {
+                    let rest_trim = rest.trim_end();
+                    if (rest_trim.starts_with(&c1) && rest_trim.ends_with(&c2))
+                        || (rest_trim.starts_with(c1_trim) && rest_trim.ends_with(c2_trim))
+                    {
+                        let inner = rest_trim
+                            .strip_prefix(&c1)
+                            .or_else(|| rest_trim.strip_prefix(c1_trim))
+                            .unwrap_or(rest_trim);
+                        let inner = inner
+                            .strip_suffix(&c2)
+                            .or_else(|| inner.strip_suffix(c2_trim))
+                            .unwrap_or(inner);
+                        let old_len = line.chars().count();
+                        b.delete_chars(r, 1, old_len);
+                        b.insert_text(r, 1, &format!("{lead}{inner}"));
+                    } else {
+                        let old_len = line.chars().count();
+                        b.delete_chars(r, 1, old_len);
+                        b.insert_text(r, 1, &format!("{lead}{c1}{rest}{c2}"));
+                    }
+                } else if rest.starts_with(&with_sp) {
+                    b.delete_chars(r, col1, with_sp.chars().count());
+                } else if rest.starts_with(&c1) {
+                    b.delete_chars(r, col1, c1.chars().count());
+                } else {
+                    b.insert_text(r, col1, &with_sp);
+                }
+            }
+            b.undo.end_group();
+        }
+        if advance_down
+            && let Some(cid) = self.host.wm.get(top).and_then(|w| w.cursor_id)
+        {
+            let max_r = self.vm.buffers.get(bid).map(|b| b.line_count()).unwrap_or(1);
+            if let Some(c) = self.vm.buffers.cursor_mut(cid) {
+                c.move_rel(1, 0, max_r);
             }
         }
     }
@@ -10299,6 +10512,21 @@ fn load_editor_config_from_vm(vm: &AmlVm) -> EditorConfig {
         && let Some(c) = s.chars().next()
     {
         cfg.name_style = c.to_ascii_lowercase();
+    }
+    if let Some(s) = get_s("OpenOpt")
+        && let Some(c) = s.chars().next()
+    {
+        cfg.open_opt = c.to_ascii_lowercase();
+    }
+    if let Some(s) = get_s("EnterIns")
+        && let Some(c) = s.chars().next()
+    {
+        cfg.enter_ins = c.to_ascii_lowercase();
+    }
+    if let Some(s) = get_s("EnterOvl")
+        && let Some(c) = s.chars().next()
+    {
+        cfg.enter_ovl = c.to_ascii_lowercase();
     }
     cfg
 }

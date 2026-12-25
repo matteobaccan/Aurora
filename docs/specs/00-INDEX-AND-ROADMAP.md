@@ -28,6 +28,7 @@
 | 15 | [15-CONFIG-KBD-PROMPT-INTNL-MODLINES-SPEC.md](./15-CONFIG-KBD-PROMPT-INTNL-MODLINES-SPEC.md) | Spec for `DefExt` Probing, Modified-Line Highlighting, Prompt Clipboard & Erase, `KBD.AML` Scroll/Line/AML Keys, `BootOpt`, `aurora.hst` Persistence, 11-Language `Longdate` & FMGR Sweep Mark (**M17 / v0.8.0**) |
 | 16 | [16-TRAN-MOUSE-RAC-SAVEMAC-TRUNC-SPEC.md](./16-TRAN-MOUSE-RAC-SAVEMAC-TRUNC-SPEC.md) | Spec for Complete `TRAN.AML` Engine (Immediate/`*`-Delimited/Hot-Reload), Full `MOUSE.AML` (`MouMarkD`/`<ltriple>`/FMGR), `Replace/Append/Cancel` Save Dialog, `SaveMac` (`aurora.mac`), `TruncLength` & `<shift f12>`/`<ctrl f1>` (**M18 / v0.9.0**) |
 | 17 | [17-V100-FINAL-PARITY-SPEC.md](./17-V100-FINAL-PARITY-SPEC.md) | Spec for Final Aurora/32 v3.3 Parity: All 7 `STYLE/*.AML` Keyboard Profiles, 22 Built-In Syntax Languages, Complete `CONFIG.AML` Behavior Flags (`MultCopy`/`CurHigh`/`CopyLine`/`DelLine`/`ClipLine`/`BakOvl`/`EOTLine`/`ExitOpen`/`ConTch`/`LineDlm`/`NameStyle`) (**M19 / v1.0.0**) |
+| 18 | [18-EXT-ENTER-COMMENT-FORMAT-OPENOPT-TABOPT-SPEC.md](./18-EXT-ENTER-COMMENT-FORMAT-OPENOPT-TABOPT-SPEC.md) | Spec for Paired `oncomment` (`<!-- -->`/`{}`/`/* */`), `EnterIns`/`EnterOvl` (`s`/`i`/`n`) + EOL Translation, `<>` `gotomatch`, Auto-Paragraph Reformat, `OpenOpt` Placement & Real/Visible Tabs (**M20 / v1.1.0**) |
 
 ---
 
@@ -155,7 +156,14 @@ Each milestone produces **compilable, tested, and independently verifiable** sof
 - Classic `Replace / Append / Cancel` (`rac`) confirmation dialog for `Save As..` and `Block -> Save..` on existing files.
 - `SaveMac` (`aurora.mac`) key macro persistence across sessions + `TruncLength` long-line wrapping on load + `<shift f12>` (`pickmacro`) and `<ctrl f1>` (`togglemode`).
 
-### Milestone M19 — Final Aurora/32 v3.3 Parity (`v1.0.0`, spec [17](./17-V100-FINAL-PARITY-SPEC.md))
+### Milestone M19 — Final Aurora/32 v3.3 Parity *(completed in v1.0.0, spec [17](./17-V100-FINAL-PARITY-SPEC.md))*
 - All 7/7 classic `STYLE/*.AML` keyboard profiles (`Aurora`, `CUA`, `Brief`, `WordStar`, `QEdit`, `MultiEdit`, `WordPerfect`).
 - 22 built-in standalone syntax languages (adding Assembly, Pascal/Delphi, COBOL, Fortran, Lisp/Scheme, Makefile) + complete `SYNTAX.AML` extension mapping.
 - Complete live `CONFIG.AML` editing behavior flags (`MultCopy`, `CurHigh`, `CopyLine`, `DelLine`, `ClipLine`, `BakOvl`, `EOTLine`, `ExitOpen`, `ConTch`, custom `LineDlm`, `NameStyle`).
+
+### Milestone M20 — Exact `EXT.AML` Comment Pairs, `EnterIns`/`EnterOvl`, `<>` Match, Auto-Paragraph Reformat, `OpenOpt` & Real/Visible Tabs *(v1.1.0, spec [18](./18-EXT-ENTER-COMMENT-FORMAT-OPENOPT-TABOPT-SPEC.md))*
+- Paired `oncomment` / `commentline` (`<!-- -->`, `{}`, `/* */`, `//`, `#`, `;`, `::`, `--`) on single lines or marked blocks with auto-advance.
+- Exact `EnterIns`/`EnterOvl` (`s` Split / `i` Insert / `n` Next) + `TRAN.AML` EOL flush on `<enter>`.
+- Angle-bracket `<>` support in `gotomatch2` (`<alt f3>` / `<ctrl ]>`).
+- Automatic enclosing-paragraph reformat on `<alt r>` / `<alt y>` when unmarked.
+- `OpenOpt` (`z`/`c`/`h`/`v`/`e`) window layout on file open + `TabOpt` real `\t` insertion (`'r'`) and CP437 ASCII-9 visible tab glyph (`'a'`).

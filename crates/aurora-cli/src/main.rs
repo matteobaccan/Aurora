@@ -2116,4 +2116,117 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&tmp);
     }
+
+    #[test]
+    fn m20_paired_comments_enter_modes_angle_match_auto_reformat_openopt_and_tabs() {
+        let tmp = std::env::temp_dir().join("aurora_rs_m20_test");
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+
+        // Configure `OpenOpt='h'` (horz tile), `TabOpt="ar"` (visible ASCII-9 glyph + real `\t`), `EnterIns='i'`, `EnterOvl='n'`
+        let cfg = aurora_core::EditorConfig {
+            open_opt: 'h',
+            tab_opt: "ar".into(),
+            enter_ins: 'i',
+            enter_ovl: 'n',
+            rmargin: 20,
+            ..Default::default()
+        };
+        cfg.save_config_file(&tmp.join("aurora.cfg")).unwrap();
+
+        let html_f = tmp.join("page.html");
+        std::fs::write(
+            &html_f,
+            "<div>hello</div>\n<p>world</p>\n\nalpha beta gamma delta epsilon zeta\n",
+        )
+        .unwrap();
+        let pas_f = tmp.join("unit.pas");
+        std::fs::write(&pas_f, "writeln('ok');\nsecond line\n").unwrap();
+
+        let mut app = AuroraApp::boot(&tmp, &tmp, std::slice::from_ref(&html_f), 96, 28).unwrap();
+        app.host.use_os_clipboard = false;
+
+        // 1. Paired `oncomment` (`<!-- ... -->`) on HTML + auto-advance down + untoggle!
+        app.handle_event(key("<ctrl pgup>"));
+        app.handle_event(key("<alt f1>"));
+        assert_eq!(
+            app.vm.buffers.current().unwrap().get_text(1, 1, None),
+            "<!-- <div>hello</div> -->"
+        );
+        assert_eq!(
+            app.vm.buffers.cursor(app.vm.buffers.current_cursor_id().unwrap()).unwrap().pos.row,
+            2,
+            "Single-line <alt f1> must advance cursor down 1 row!"
+        );
+        app.handle_event(key("<up>"));
+        app.handle_event(key("<alt f1>")); // uncomment!
+        assert_eq!(
+            app.vm.buffers.current().unwrap().get_text(1, 1, None),
+            "<div>hello</div>"
+        );
+
+        // 2. Angle-bracket `gotomatch` (`<alt f3>` on `<` of `<div>` jumps to `>` at col 5!)
+        app.handle_event(key("<ctrl pgup>"));
+        app.handle_event(key("<alt f3>"));
+        assert_eq!(
+            app.vm.buffers.cursor(app.vm.buffers.current_cursor_id().unwrap()).unwrap().pos.col,
+            5
+        );
+
+        // 3. Auto-paragraph reformat (`<alt r>`) WITHOUT mark (RMargin=20 wraps line 4 into multiple lines!)
+        let top = app.host.wm.top_window().unwrap();
+        app.goto_line_in_window(top, 4);
+        let before_lines = app.vm.buffers.current().unwrap().line_count();
+        app.handle_event(key("<alt r>"));
+        assert!(
+            app.vm.buffers.current().unwrap().line_count() > before_lines,
+            "Unmarked <alt r> must auto-reformat enclosing paragraph to RMargin=20!"
+        );
+
+        // 4. `TabOpt="ar"`: `<tab>` inserts genuine `\t` AND renders CP437 `'○'` glyph on screen!
+        app.handle_event(key("<ctrl pgup>"));
+        app.handle_event(key("<tab>"));
+        assert!(
+            app.vm.buffers.current().unwrap().get_text(1, 1, None).starts_with('\t'),
+            "TabOpt 'r' must insert genuine '\\t'!"
+        );
+        app.render();
+        let snap = app.host.screen.snapshot_text();
+        assert!(
+            snap.iter().any(|l| l.contains('○')),
+            "TabOpt 'a' must render visible CP437 '○' tab glyph!"
+        );
+
+        // 5. `EnterIns='i'` (insert blank line without splitting trailing text!) & `EnterOvl='n'` (move down without modifying!)
+        app.handle_event(key("<ctrl pgup>"));
+        app.handle_event(key("<right>")); // col 2, right before `<div>hello</div>`
+        app.handle_event(key("<enter>")); // EnterIns='i': does NOT split line 1!
+        assert_eq!(
+            app.vm.buffers.current().unwrap().get_text(1, 1, None),
+            "\t<div>hello</div>"
+        );
+        assert_eq!(app.vm.buffers.current().unwrap().get_text(2, 1, None), "\t");
+
+        // 6. `OpenOpt='h'` tiles horizontally when opening a 2nd Edit window (`unit.pas`) + Pascal `{...}` comment!
+        let w2 = app.open_edit_file(&pas_f).unwrap();
+        assert!(!app.host.wm.get(w2).unwrap().maximized, "OpenOpt='h' must tile instead of maximizing!");
+        app.handle_event(key("<ctrl pgup>"));
+        app.handle_event(key("<alt f1>"));
+        assert_eq!(
+            app.vm.buffers.current().unwrap().get_text(1, 1, None),
+            "{writeln('ok');}"
+        );
+        // EnterOvl='n': in Overstrike mode, Enter moves to line 2 without adding/splitting!
+        app.handle_event(key("<ins>"));
+        app.handle_event(key("<ctrl pgup>"));
+        let lc_pas = app.vm.buffers.current().unwrap().line_count();
+        app.handle_event(key("<enter>"));
+        assert_eq!(app.vm.buffers.current().unwrap().line_count(), lc_pas);
+        assert_eq!(
+            app.vm.buffers.cursor(app.vm.buffers.current_cursor_id().unwrap()).unwrap().pos.row,
+            2
+        );
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
 }
