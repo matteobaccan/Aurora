@@ -1755,4 +1755,123 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&tmp);
     }
+
+    #[test]
+    fn m17_defext_modlines_prompt_clip_i18n_history_and_fmgr_keys() {
+        let tmp = std::env::temp_dir().join("aurora_rs_m17_test");
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+
+        // 1. `DefExt` probing + `BootOpt='n'` + `aurora.hst` persistence + `Language=7` (Italiano) via `aurora.cfg`!
+        let prg = tmp.join("demo.prg");
+        std::fs::write(&prg, "say 40 + 2\n").unwrap();
+        let cfg = aurora_core::EditorConfig {
+            boot_opt: 'n',
+            language: 7, // Italiano (CONFIG.AML default!)
+            ldate_opt: "$D $d $M $y".into(),
+            mod_line_high: true,
+            save_history: true,
+            ..Default::default()
+        };
+        cfg.save_config_file(&tmp.join("aurora.cfg")).unwrap();
+
+        // Pre-seed `aurora.hst` and verify auto-load on boot!
+        let mut seed_hist = std::collections::HashMap::new();
+        seed_hist.insert("search".into(), vec!["needle_one".into(), "needle_two".into()]);
+        crate::extras::save_prompt_history_file(&seed_hist, &tmp.join("aurora.hst")).unwrap();
+
+        // Boot with no files -> BootOpt='n' opens an Edit window directly (not FMGR)!
+        let mut app = AuroraApp::boot(&tmp, &tmp, &[], 96, 28).unwrap();
+        app.host.use_os_clipboard = false;
+        let boot_top = app.host.wm.top_window().unwrap();
+        assert_eq!(app.host.wm.get(boot_top).unwrap().kind, aurora_tui::WindowKind::Edit);
+        assert_eq!(app.prompt_history.get("search").unwrap().len(), 2);
+
+        // 2. `DefExt`: opening extensionless `demo` resolves to `demo.prg`!
+        let bare = tmp.join("demo");
+        let wid_prg = app.open_edit_file(&bare).unwrap();
+        assert!(
+            app.host.wm.get(wid_prg).unwrap().title.ends_with("demo.prg"),
+            "DefExt must resolve bare `demo` -> `demo.prg`!"
+        );
+
+        // 3. `<shift f10>` Compile Active AML Buffer & `<shift f11>` Run Active AML Buffer!
+        app.handle_event(key("<shift f10>"));
+        assert!(app.status_hint.contains("AML syntax OK"), "Got: {}", app.status_hint);
+        app.handle_event(key("<shift f11>"));
+        assert!(app.status_hint.contains("42"), "AML run must print 42, got: {}", app.status_hint);
+
+        // 4. Modified-line tracking + highlighting toggle (`mod_line_high`) + `<ctrl f9>`/`<ctrl f10>`/`<center>`
+        app.handle_event(key("<end>"));
+        app.handle_event(ch_key(' '));
+        let bid_prg = app.host.wm.get(wid_prg).unwrap().buf_id.unwrap();
+        assert!(app.vm.buffers.get(bid_prg).unwrap().line(1).unwrap().flags.modified);
+        assert!(app.host.wm.get(wid_prg).unwrap().highlight_modified);
+        // Add lines so viewport scroll commands move `view_top`
+        for i in 0..35 {
+            app.vm.buffers.get_mut(bid_prg).unwrap().insert_line_after(1, format!("line {i}"));
+        }
+        app.goto_line_in_window(wid_prg, 25);
+        app.handle_event(key("<ctrl f9>"));
+        assert_eq!(app.host.wm.get(wid_prg).unwrap().view_top, 25);
+        app.handle_event(key("<center>"));
+        assert!(app.host.wm.get(wid_prg).unwrap().view_top < 25);
+        app.handle_event(key("<ctrl f10>"));
+        assert!(app.host.wm.get(wid_prg).unwrap().view_top <= 25);
+
+        // 5. Prompt Clipboard (`<alt c>` copy mark into prompt, `<grey+>` copy prompt, `<alt .>` ASCII chart)
+        app.goto_line_in_window(wid_prg, 1);
+        app.handle_event(key("<alt l>"));
+        app.handle_event(key("<alt l>"));
+        app.handle_event(key("<alt e>"));
+        app.handle_event(key("<alt c>")); // inserts marked line 1 ("say 40 + 2 ") into prompt!
+        assert!(app.prompt.as_ref().unwrap().input.starts_with("say 40 + 2"));
+        app.handle_event(key("<grey+>")); // copies prompt input to clipboard
+        assert!(app.vm.clipboards.get("").unwrap().starts_with("say 40 + 2"));
+        app.handle_event(key("<alt .>")); // opens ASCII chart from prompt!
+        assert!(app.ascii_chart.is_some());
+        app.handle_event(key("<esc>"));
+        app.handle_event(key("<esc>"));
+        app.handle_event(key("<alt u>"));
+
+        // 6. `<ctrl q><q>` classic `KBD.AML` alias for `askrepkey`!
+        app.handle_event(key("<ctrl q>"));
+        app.handle_event(ch_key('q'));
+        assert!(app.repkey_recording);
+        app.handle_event(key("<esc>"));
+
+        // 7. 11-Language International `Longdate` (Italian Language=7 vs English default)
+        let it_date = crate::macros::format_long_date_i18n(7, "$D $d $M $y");
+        let en_date = crate::macros::format_long_date();
+        let it_months = [
+            "Gennaio", "Febbraio", "Marzo", "Aprile", "Maggio", "Giugno",
+            "Luglio", "Agosto", "Settembre", "Ottobre", "Novembre", "Dicembre",
+        ];
+        assert!(
+            it_months.iter().any(|m| it_date.contains(m)),
+            "Italian Longdate must contain Italian month name: {it_date}"
+        );
+        assert!(!en_date.is_empty());
+
+        // 8. File Manager `<ctrl enter>` (`fopen 'q'`) opens file AND closes File Manager window!
+        let fmgr_wid = app.open_file_manager(&tmp).unwrap();
+        let row_prg = app
+            .fmgr_windows
+            .get(&fmgr_wid)
+            .unwrap()
+            .entries
+            .iter()
+            .position(|e| e.name.eq_ignore_ascii_case("demo.prg"))
+            .unwrap()
+            + 1;
+        let fmgr_cid = app.host.wm.get(fmgr_wid).unwrap().cursor_id.unwrap();
+        app.vm.buffers.cursor_mut(fmgr_cid).unwrap().move_to(row_prg, 1);
+        app.handle_event(key("<ctrl enter>"));
+        assert!(
+            !app.fmgr_windows.contains_key(&fmgr_wid),
+            "FMGR <ctrl enter> (fopen 'q') must close the File Manager window!"
+        );
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
 }

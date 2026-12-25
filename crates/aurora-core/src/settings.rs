@@ -207,6 +207,14 @@ pub struct EditorConfig {
     pub fmgr_name_case: char,
     /// Automatically reconstruct folds from `FoldSign` markers when opening files.
     pub auto_load_folds: bool,
+    /// Default file extensions probed when opening extensionless filenames (`CONFIG.AML` `DefExt`).
+    pub def_ext: String,
+    /// Highlight modified lines in Edit windows (`FEATURES.DOC` / `COLOR.AML` `EDIT_MOD_TEXT`).
+    pub mod_line_high: bool,
+    /// International language ID (`CONFIG.AML` `Language = 1..11`; 4=English, 7=Italiano).
+    pub language: u8,
+    /// Long date format template (`CONFIG.AML` `LDateOpt`, e.g. `"$D $d $M $y"`).
+    pub ldate_opt: String,
 }
 
 impl Default for EditorConfig {
@@ -259,6 +267,10 @@ impl Default for EditorConfig {
             win_border: '1',
             fmgr_name_case: 'o',
             auto_load_folds: true,
+            def_ext: "prg c h cpp doc aml dox txt asm pas inc bat hpp htm html java rs py js ts md toml json".into(),
+            mod_line_high: true,
+            language: 4,
+            ldate_opt: "$D, $M $d, $y".into(),
         }
     }
 }
@@ -322,6 +334,29 @@ impl EditorConfig {
         ((cur_col_1 - 2) / tw) * tw + 1
     }
 
+    /// If `path` has no file extension and does not exist verbatim on disk, probes
+    /// `<path>.<ext>` across `self.def_ext` (`CONFIG.AML` `DefExt`) and returns the first match.
+    pub fn resolve_with_def_ext(&self, path: &std::path::Path) -> std::path::PathBuf {
+        if path.exists() || path.extension().is_some() {
+            return path.to_path_buf();
+        }
+        let raw = path.to_string_lossy();
+        if raw.is_empty() || raw.ends_with(['/', '\\']) {
+            return path.to_path_buf();
+        }
+        for ext in self.def_ext.split_whitespace() {
+            let clean = ext.trim_start_matches('.');
+            if clean.is_empty() {
+                continue;
+            }
+            let cand = std::path::PathBuf::from(format!("{raw}.{clean}"));
+            if cand.is_file() {
+                return cand;
+            }
+        }
+        path.to_path_buf()
+    }
+
     /// Saves all `EditorConfig` fields to a portable plain-text `aurora.cfg` file.
     pub fn save_config_file(&self, path: &std::path::Path) -> std::io::Result<()> {
         let vt = self
@@ -354,6 +389,8 @@ impl EditorConfig {
              HistSize={}\n\
              SaveHistory={}\n\
              SavePosition={}\n\
+             BootOpt={}\n\
+             FmgrOpt={}\n\
              FmgrSort={}\n\
              FmgrQuit={}\n\
              FmgrNameCase={}\n\
@@ -361,6 +398,10 @@ impl EditorConfig {
              ConRpl={}\n\
              MouMark={}\n\
              WinBorder={}\n\
+             DefExt={}\n\
+             ModLineHigh={}\n\
+             Language={}\n\
+             LDateOpt={}\n\
              DateOpt={}\n\
              DateSep={}\n\
              TimeOpt={}\n\
@@ -386,6 +427,8 @@ impl EditorConfig {
             self.hist_size,
             u8::from(self.save_history),
             u8::from(self.save_position),
+            self.boot_opt,
+            self.fmgr_opt,
             self.fmgr_sort,
             u8::from(self.fmgr_quit),
             self.fmgr_name_case,
@@ -393,6 +436,10 @@ impl EditorConfig {
             u8::from(self.con_rpl),
             self.mou_mark,
             self.win_border,
+            self.def_ext,
+            u8::from(self.mod_line_high),
+            self.language,
+            self.ldate_opt,
             self.date_opt,
             self.date_sep,
             self.time_opt,
@@ -443,6 +490,8 @@ impl EditorConfig {
                 "HistSize" => { if let Ok(n) = val.parse::<usize>() { self.hist_size = n.max(4); } }
                 "SaveHistory" => self.save_history = as_bool(val),
                 "SavePosition" => self.save_position = as_bool(val),
+                "BootOpt" => { if let Some(c) = val.chars().next() { self.boot_opt = c.to_ascii_lowercase(); } }
+                "FmgrOpt" if !val.is_empty() => self.fmgr_opt = val.to_ascii_lowercase(),
                 "FmgrSort" => { if let Some(c) = val.chars().next() { self.fmgr_sort = c.to_ascii_lowercase(); } }
                 "FmgrQuit" => self.fmgr_quit = as_bool(val),
                 "FmgrNameCase" => { if let Some(c) = val.chars().next() { self.fmgr_name_case = c.to_ascii_lowercase(); } }
@@ -450,6 +499,10 @@ impl EditorConfig {
                 "ConRpl" => self.con_rpl = as_bool(val),
                 "MouMark" => { if let Some(c) = val.chars().next() { self.mou_mark = c.to_ascii_lowercase(); } }
                 "WinBorder" => { if let Some(c) = val.chars().next() { self.win_border = c.to_ascii_lowercase(); } }
+                "DefExt" => self.def_ext = val.to_string(),
+                "ModLineHigh" => self.mod_line_high = as_bool(val),
+                "Language" => { if let Ok(n) = val.parse::<u8>() { self.language = n.clamp(1, 11); } }
+                "LDateOpt" if !val.is_empty() => self.ldate_opt = val.to_string(),
                 "DateOpt" if !val.is_empty() => self.date_opt = val.to_ascii_lowercase(),
                 "DateSep" => { if let Some(c) = val.chars().next() { self.date_sep = c; } }
                 "TimeOpt" if !val.is_empty() => self.time_opt = val.to_ascii_lowercase(),

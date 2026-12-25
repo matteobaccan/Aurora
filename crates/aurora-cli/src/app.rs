@@ -18,8 +18,9 @@ use crate::config_hub::{
 };
 use crate::extras::{
     FileStamp, SessionState, SessionWindow, complete_path, extract_error_location, file_stamp,
-    format_datetime_stamp, load_macro_catalog, load_session_file, load_translations,
-    parse_open_spec_full, save_macro_catalog, save_session_file, scan_directory,
+    format_datetime_stamp, load_macro_catalog, load_prompt_history_file, load_session_file,
+    load_translations, parse_open_spec_full, save_macro_catalog, save_prompt_history_file,
+    save_session_file, scan_directory,
 };
 use crate::fmgr::{
     FileManagerState, FmgrEntry, FmgrFormatOptions, FmgrSort, build_directory_tree, detect_drives,
@@ -33,7 +34,7 @@ use crate::macros::{
     collect_word_completions, compress_buffer, count_chars, count_lines_recursive, count_words,
     current_hhmm, cycle_word_case, delete_blank_lines, delete_duplicate_lines,
     draw_box_around_mark, expand_code_template, extract_word_path_at_cursor, fill_numbers,
-    find_longest_line, find_next_paragraph, find_prev_paragraph, format_long_date,
+    find_longest_line, find_next_paragraph, find_prev_paragraph, format_long_date_i18n,
     global_replace_directory, insert_ruler_line, join_line_fixed, load_bookmarks_file,
     quote_lines_or_paragraph, run_sieve_benchmark, save_bookmarks_file, slang_transform,
     sort_string_text, sum_block_numbers, sweep_subdirs, tabs_transform, trim_trailing_lines,
@@ -985,6 +986,16 @@ impl AuroraApp {
         let translations_enabled = config.default_set.to_ascii_lowercase().contains('t');
         let active_clip_name = config.clip_name.clone();
         let macro_catalog = load_macro_catalog(bootpath);
+        let prompt_history = if config.save_history {
+            let hst_start = start_dir.join("aurora.hst");
+            if hst_start.is_file() {
+                load_prompt_history_file(&hst_start, config.hist_size)
+            } else {
+                load_prompt_history_file(&bootpath.join("aurora.hst"), config.hist_size)
+            }
+        } else {
+            HashMap::new()
+        };
 
         let mut app = Self {
             vm,
@@ -997,7 +1008,7 @@ impl AuroraApp {
             form_dialog: None,
             ascii_chart: None,
             diff_view: None,
-            prompt_history: HashMap::new(),
+            prompt_history,
             builtin_syntaxes: HashMap::new(),
             file_stamps: HashMap::new(),
             last_watch_check: Instant::now(),
@@ -1046,9 +1057,30 @@ impl AuroraApp {
             word_complete_state: None,
         };
 
-        // 3. Comportamento classico Aurora: senza argomenti parte nel File Manager della cartella corrente!
+        // 3. Comportamento classico Aurora (`CONFIG.AML` `BootOpt`: f=fmgr, n=new, d=desk, o=open, t=tree)!
         if initial_files.is_empty() {
-            app.open_file_manager(start_dir)?;
+            match app.config.boot_opt {
+                'n' => {
+                    app.open_new_edit()?;
+                }
+                'd' => {
+                    let prj = start_dir.join("default.prj");
+                    if !prj.is_file() || app.load_desktop(&prj).unwrap_or(0) == 0 {
+                        app.open_file_manager(start_dir)?;
+                    }
+                }
+                'o' => {
+                    app.open_file_manager(start_dir)?;
+                    app.open_prompt(PromptKind::OpenFile, "[file/ibcenz] Open:", "", "open");
+                }
+                't' => {
+                    app.open_file_manager(start_dir)?;
+                    app.open_directory_tree_popup();
+                }
+                _ => {
+                    app.open_file_manager(start_dir)?;
+                }
+            }
         } else {
             for f in initial_files {
                 let raw = f.to_string_lossy();
@@ -1150,6 +1182,9 @@ impl AuroraApp {
     }
 
     pub fn open_edit_file_with_options(&mut self, path: &Path, binary_len: Option<usize>) -> Result<WinId> {
+        // Classic `CONFIG.AML` `DefExt` probing for extensionless filenames
+        let resolved_owned = self.config.resolve_with_def_ext(path);
+        let path = resolved_owned.as_path();
         let bid = if path.is_file() {
             self.vm
                 .buffers
@@ -1219,6 +1254,7 @@ impl AuroraApp {
             win.title = path.to_string_lossy().to_string();
             win.has_menubar = false; // Exact match with edit.png: menubar hidden until F10 / Alt+<key>
             win.has_shadow = false;
+            win.highlight_modified = self.config.mod_line_high;
             win.eot_string = String::from("------ End of Text ------");
             win.settings = win_settings;
             win.mode_flags = win.settings.format_mode_flags("");
@@ -2013,7 +2049,42 @@ impl AuroraApp {
                     pr.cursor = pos + n;
                 }
             }
-            "<alt =>" | "<ctrl f11>" => {
+            "<grey+>" | "<ctrl ins>" | "<ctrl c>" => {
+                // Copy current prompt text to clipboard (`KBD.AML` L164-165)
+                if let Some(pr) = &self.prompt {
+                    let txt = pr.input.clone();
+                    self.vm.clipboards.insert(String::new(), txt.clone());
+                    self.host.set_system_clipboard(&txt);
+                    self.set_status("Copied prompt text to clipboard");
+                }
+            }
+            "<alt c>" => {
+                // Copy active buffer's marked text into prompt at cursor (`KBD.AML` L149-152)
+                let mark_txt = self
+                    .vm
+                    .buffers
+                    .current_mark_id()
+                    .and_then(|id| self.vm.buffers.mark(id).cloned())
+                    .and_then(|m| {
+                        self.vm
+                            .buffers
+                            .get(m.buf_id)
+                            .map(|b| b.extract_mark_lines(&m).into_iter().next().unwrap_or_default())
+                    })
+                    .unwrap_or_default();
+                if !mark_txt.is_empty()
+                    && let Some(pr) = &mut self.prompt
+                {
+                    let mut chars: Vec<char> = pr.input.chars().collect();
+                    let pos = pr.cursor.min(chars.len());
+                    let ins: Vec<char> = mark_txt.chars().collect();
+                    let n = ins.len();
+                    chars.splice(pos..pos, ins);
+                    pr.input = chars.into_iter().collect();
+                    pr.cursor = pos + n;
+                }
+            }
+            "<alt =>" | "<alt .>" | "<ctrl f11>" => {
                 self.ascii_chart = Some(AsciiChartDialog::default());
             }
             "<up>" => {
@@ -3116,6 +3187,9 @@ impl AuroraApp {
                 let cfg_p = self.start_dir.join("aurora.cfg");
                 let prj_p = self.start_dir.join("default.prj");
                 let _ = self.config.save_config_file(&cfg_p);
+                if self.config.save_history {
+                    let _ = save_prompt_history_file(&self.prompt_history, &self.start_dir.join("aurora.hst"));
+                }
                 match self.save_desktop(&prj_p) {
                     Ok(n) => self.set_status(&format!("Saved aurora.cfg & session ({n} win)")),
                     Err(e) => self.set_status(&format!("Saved aurora.cfg (session error: {e})")),
@@ -3375,6 +3449,7 @@ impl AuroraApp {
                 (_, Some('d')) => self.handle_edit_key("<end>", None),
                 (_, Some('y')) => self.handle_edit_key("<f6>", None),
                 (_, Some('p')) => self.handle_normal_key("<ctrl ->", None),
+                (_, Some('q')) | ("<ctrl q>", _) => self.start_repkey_capture(),
                 _ => self.set_status(&format!("Unknown chord <ctrl q>{key}")),
             },
             _ => {}
@@ -3821,7 +3896,8 @@ impl AuroraApp {
                 }
                 return;
             }
-            "<enter>" => {
+            "<enter>" | "<ctrl enter>" => {
+                let close_fmgr = key == "<ctrl enter>" || self.config.fmgr_quit;
                 let row = self.vm.buffers.cursor(cid).map(|c| c.pos.row).unwrap_or(1);
                 let target = self
                     .fmgr_windows
@@ -3833,6 +3909,10 @@ impl AuroraApp {
                         self.fmgr_enter_dir(top, &entry.path);
                     } else {
                         let _ = self.open_edit_file(&entry.path);
+                        if close_fmgr {
+                            self.fmgr_windows.remove(&top);
+                            self.host.wm.destroy_window(top);
+                        }
                         return;
                     }
                 }
@@ -4642,6 +4722,36 @@ impl AuroraApp {
                 if let Some(w) = self.host.wm.get_mut(top) {
                     w.view_top = (w.view_top + 1).min(max_row);
                 }
+            }
+            "<ctrl f9>" => {
+                // `KBD.AML` L15: adjustrow 1 — scroll cursor line to top of viewport
+                if let Some(w) = self.host.wm.get_mut(top) {
+                    w.view_top = pos.row.max(1);
+                }
+            }
+            "<ctrl f10>" => {
+                // `KBD.AML` L16: adjustrow (getviewrows) — scroll cursor line to bottom of viewport
+                if let Some(w) = self.host.wm.get_mut(top) {
+                    let vis_rows = w.client_rect().height().max(1) as usize;
+                    w.view_top = pos.row.saturating_sub(vis_rows.saturating_sub(1)).max(1);
+                }
+            }
+            "<center>" | "<ctrl alt c>" => {
+                // `KBD.AML` L14: adjustrow — center cursor line vertically in viewport
+                if let Some(w) = self.host.wm.get_mut(top) {
+                    let vis_rows = w.client_rect().height().max(1) as usize;
+                    w.view_top = pos.row.saturating_sub(vis_rows / 2).max(1);
+                }
+            }
+            "<shift f10>" => {
+                // `KBD.AML` L350: compilemacro2 (getbufname) — syntax-check active AML buffer
+                self.compile_active_buffer_aml();
+                return;
+            }
+            "<shift f11>" => {
+                // `KBD.AML` L351: runmacro2 (getbufname) — run active AML buffer
+                self.run_active_buffer_aml();
+                return;
             }
             "<shift left>" | "<shift right>" | "<shift up>" | "<shift down>" | "<shift home>"
             | "<shift end>" => {
@@ -6592,6 +6702,9 @@ impl AuroraApp {
         };
 
         let _ = backend.leave();
+        if self.config.save_history && !self.prompt_history.is_empty() {
+            let _ = save_prompt_history_file(&self.prompt_history, &self.start_dir.join("aurora.hst"));
+        }
         loop_res
     }
 
@@ -7040,6 +7153,7 @@ impl AuroraApp {
                     if let Some(w) = self.host.wm.get_mut(wid) {
                         w.has_border = has_b;
                         w.border = bstyle;
+                        w.highlight_modified = self.config.mod_line_high;
                     }
                 }
                 if sec == CFG_SEC_FMGR {
@@ -8761,7 +8875,7 @@ impl AuroraApp {
             }
             "hilitewd" => self.highlight_word_at_cursor(),
             "longdate" => {
-                let stamp = format_long_date();
+                let stamp = format_long_date_i18n(self.config.language, &self.config.ldate_opt);
                 self.insert_text_at_active_cursor(&stamp);
                 self.set_status(&stamp);
             }
@@ -9579,6 +9693,80 @@ impl AuroraApp {
         }
         fired
     }
+
+    /// `KBD.AML` `<shift f10>`: syntax-checks the active buffer as AML and jumps to any error line.
+    pub fn compile_active_buffer_aml(&mut self) {
+        self.sync_active_cursor();
+        let Some(top) = self.host.wm.top_window() else { return };
+        let Some((name, src)) = self
+            .host
+            .wm
+            .get(top)
+            .and_then(|w| w.buf_id)
+            .and_then(|bid| self.vm.buffers.get(bid))
+            .map(|b| {
+                let text = b
+                    .lines
+                    .iter()
+                    .map(|l| l.text.as_str())
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                (b.name.clone(), text)
+            })
+        else {
+            return;
+        };
+        match aurora_aml::parse_source(&name, &src) {
+            Ok(ast) => self.set_status(&format!(
+                "AML syntax OK: {name} ({} top-level statement(s))",
+                ast.stmts.len()
+            )),
+            Err(e) => {
+                let msg = e.to_string();
+                if let Some((_, line)) = extract_error_location(&msg, &self.start_dir) {
+                    self.goto_line_in_window(top, line);
+                }
+                self.set_status(&format!("AML compile error: {msg}"));
+            }
+        }
+    }
+
+    /// `KBD.AML` `<shift f11>`: executes the active buffer directly as an AML macro.
+    pub fn run_active_buffer_aml(&mut self) {
+        self.sync_active_cursor();
+        let Some(top) = self.host.wm.top_window() else { return };
+        let Some((name, src)) = self
+            .host
+            .wm
+            .get(top)
+            .and_then(|w| w.buf_id)
+            .and_then(|bid| self.vm.buffers.get(bid))
+            .map(|b| {
+                let text = b
+                    .lines
+                    .iter()
+                    .map(|l| l.text.as_str())
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                (b.name.clone(), text)
+            })
+        else {
+            return;
+        };
+        let msg_before = self.host.messages.len();
+        match self.vm.eval_source(&name, &src, &mut self.host) {
+            Ok(val) => {
+                if self.host.messages.len() > msg_before
+                    && let Some(last_say) = self.host.messages.last().cloned()
+                {
+                    self.set_status(&last_say);
+                } else {
+                    self.set_status(&format!("AML result: {}", val.to_aml_string()));
+                }
+            }
+            Err(e) => self.set_status(&format!("AML run error: {e}")),
+        }
+    }
 }
 
 fn leading_whitespace(s: &str) -> String {
@@ -9711,6 +9899,26 @@ fn load_editor_config_from_vm(vm: &AmlVm) -> EditorConfig {
         && let Some(c) = s.chars().next()
     {
         cfg.time_sep = c;
+    }
+    if let Some(s) = get_s("DefExt")
+        && !s.trim().is_empty()
+    {
+        cfg.def_ext = s;
+    }
+    if let Some(n) = get_i("Language")
+        && (1..=11).contains(&n)
+    {
+        cfg.language = n as u8;
+    }
+    if let Some(s) = get_s("LDateOpt")
+        && !s.trim().is_empty()
+    {
+        cfg.ldate_opt = s;
+    }
+    if let Some(s) = get_s("BootOpt")
+        && let Some(c) = s.chars().next()
+    {
+        cfg.boot_opt = c.to_ascii_lowercase();
     }
     cfg
 }

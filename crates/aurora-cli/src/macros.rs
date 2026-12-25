@@ -958,12 +958,75 @@ const DAY_NAMES: [&str; 7] = [
     "Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday",
 ];
 
-/// `Longdate`: Returns e.g. `"Thursday, December 24, 2026  20:32:00"`.
+/// `Longdate`: Returns e.g. `"Thursday, December 24, 2026  20:32:00"` (English default).
 pub fn format_long_date() -> String {
+    format_long_date_i18n(4, "$D, $M $d, $y")
+}
+
+/// 11-language international `Longdate` matching `D:\a\CONFIG.AML` (`Language = 1..11` + `LDateOpt`).
+/// 1=Norsk, 2=Dansk, 3=Deutsch, 4=English, 5=Español, 6=Français, 7=Italiano, 8=Nederlands, 9=Português, 10=Suomi, 11=Svenska.
+pub fn format_long_date_i18n(language: u8, ldate_opt: &str) -> String {
     let (y, m, d, hh, mm, ss, dow) = current_utc_parts();
-    let dname = DAY_NAMES[(dow as usize) % 7];
-    let mname = MONTH_NAMES[(m.saturating_sub(1) as usize) % 12];
-    format!("{dname}, {mname} {d}, {y:04}  {hh:02}:{mm:02}:{ss:02}")
+    let (days, months) = i18n_calendar_names(language);
+    let dname = days[(dow as usize) % 7];
+    let mname = months[(m.saturating_sub(1) as usize) % 12];
+    let tpl = if ldate_opt.trim().is_empty() {
+        "$D $d $M $y"
+    } else {
+        ldate_opt
+    };
+    let date_part = tpl
+        .replace("$D", dname)
+        .replace("$d", &d.to_string())
+        .replace("$M", mname)
+        .replace("$y", &format!("{y:04}"));
+    format!("{date_part}  {hh:02}:{mm:02}:{ss:02}")
+}
+
+fn i18n_calendar_names(language: u8) -> ([&'static str; 7], [&'static str; 12]) {
+    match language {
+        1 => (
+            ["Søndag", "Mandag", "Tirsdag", "Onsdag", "Torsdag", "Fredag", "Lørdag"],
+            ["Januar", "Februar", "Mars", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Desember"],
+        ),
+        2 => (
+            ["Søndag", "Mandag", "Tirsdag", "Onsdag", "Torsdag", "Fredag", "Lørdag"],
+            ["Januar", "Februar", "Marts", "April", "Maj", "Juni", "Juli", "August", "September", "Oktober", "November", "December"],
+        ),
+        3 => (
+            ["Sonntag", "Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag"],
+            ["Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Dezember"],
+        ),
+        5 => (
+            ["Domingo", "Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado"],
+            ["Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio", "Julio", "Agosto", "Septiembre", "Octubre", "Noviembre", "Diciembre"],
+        ),
+        6 => (
+            ["Dimanche", "Lundi", "Mardi", "Mercredi", "Jeudi", "Vendredi", "Samedi"],
+            ["Janvier", "Février", "Mars", "Avril", "Mai", "Juin", "Juillet", "Août", "Septembre", "Octobre", "Novembre", "Décembre"],
+        ),
+        7 => (
+            ["Domenica", "Lunedì", "Martedì", "Mercoledì", "Giovedì", "Venerdì", "Sabato"],
+            ["Gennaio", "Febbraio", "Marzo", "Aprile", "Maggio", "Giugno", "Luglio", "Agosto", "Settembre", "Ottobre", "Novembre", "Dicembre"],
+        ),
+        8 => (
+            ["Zondag", "Maandag", "Dinsdag", "Woensdag", "Donderdag", "Vrijdag", "Zaterdag"],
+            ["Januari", "Februari", "Maart", "April", "Mei", "Juni", "Juli", "Augustus", "September", "Oktober", "November", "December"],
+        ),
+        9 => (
+            ["Domingo", "Segunda", "Terça", "Quarta", "Quinta", "Sexta", "Sábado"],
+            ["Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho", "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro"],
+        ),
+        10 => (
+            ["Sunnuntai", "Maanantai", "Tiistai", "Keskiviikko", "Torstai", "Perjantai", "Lauantai"],
+            ["Tammikuu", "Helmikuu", "Maaliskuu", "Huhtikuu", "Toukokuu", "Kesäkuu", "Heinäkuu", "Elokuu", "Syyskuu", "Lokakuu", "Marraskuu", "Joulukuu"],
+        ),
+        11 => (
+            ["Söndag", "Måndag", "Tisdag", "Onsdag", "Torsdag", "Fredag", "Lördag"],
+            ["Januari", "Februari", "Mars", "April", "Maj", "Juni", "Juli", "Augusti", "September", "Oktober", "November", "December"],
+        ),
+        _ => (DAY_NAMES, MONTH_NAMES),
+    }
 }
 
 pub fn current_hhmm() -> String {

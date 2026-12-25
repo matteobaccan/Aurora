@@ -825,3 +825,61 @@ pub fn file_stamp(path: &Path) -> Option<FileStamp> {
         len: meta.len(),
     })
 }
+
+/// Persists all prompt histories to a plain-text `aurora.hst` file (`CONFIG.AML` `SaveHistory`).
+pub fn save_prompt_history_file(
+    history: &HashMap<String, Vec<String>>,
+    path: &Path,
+) -> std::io::Result<usize> {
+    let mut keys: Vec<&String> = history.keys().collect();
+    keys.sort();
+    let mut out = String::from("# Aurora-RS Prompt History (aurora.hst)\n");
+    let mut total = 0usize;
+    for k in keys {
+        if let Some(entries) = history.get(k)
+            && !entries.is_empty()
+        {
+            out.push_str(&format!("[{k}]\n"));
+            for item in entries {
+                let clean = item.replace(['\r', '\n'], " ");
+                if !clean.is_empty() {
+                    out.push_str(&clean);
+                    out.push('\n');
+                    total += 1;
+                }
+            }
+        }
+    }
+    fs::write(path, out)?;
+    Ok(total)
+}
+
+/// Loads persisted prompt histories from `aurora.hst`.
+pub fn load_prompt_history_file(path: &Path, max_per_bucket: usize) -> HashMap<String, Vec<String>> {
+    let mut map: HashMap<String, Vec<String>> = HashMap::new();
+    let Ok(content) = fs::read_to_string(path) else {
+        return map;
+    };
+    let cap = max_per_bucket.max(4);
+    let mut cur_key: Option<String> = None;
+    for raw in content.lines() {
+        let line = raw.trim_end_matches('\r');
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if line.starts_with('[') && line.ends_with(']') && line.len() > 2 {
+            cur_key = Some(line[1..line.len() - 1].to_string());
+            continue;
+        }
+        if let Some(ref k) = cur_key {
+            let bucket = map.entry(k.clone()).or_default();
+            bucket.retain(|h| h != line);
+            bucket.push(line.to_string());
+            if bucket.len() > cap {
+                let excess = bucket.len() - cap;
+                bucket.drain(0..excess);
+            }
+        }
+    }
+    map
+}

@@ -139,6 +139,8 @@ pub struct Window {
     pub title_controls: String,
     /// Vertical cursor column highlight (`MACRO/VCURSOR.AML`)
     pub vcursor_highlight: bool,
+    /// Highlight modified lines using `modified_attr` / `cursor_modified_attr` (`FEATURES.DOC`)
+    pub highlight_modified: bool,
     /// Optional live `HH:MM` clock shown in Edit Row 0 (`MACRO/WINCLOCK.AML`)
     pub win_clock: Option<String>,
     pub event_obj: String,
@@ -207,6 +209,7 @@ impl Window {
             resizable: true,
             title_controls: String::new(),
             vcursor_highlight: false,
+            highlight_modified: true,
             win_clock: None,
             event_obj: String::from(match kind {
                 WindowKind::Edit => "edit",
@@ -1353,9 +1356,10 @@ fn render_buffer_client(
         let is_curs_row = row_1 == cursor_pos.row;
         let is_fold_top = line.flags.fold_open;
         let is_fold_bot = !line.flags.fold_closed && buf.is_open_fold_bottom(row_1);
+        let is_mod = win.highlight_modified && line.flags.modified;
         let base_attr = if line.flags.fold_closed {
             win.closed_fold_attr
-        } else if is_curs_row && line.flags.modified {
+        } else if is_curs_row && is_mod {
             win.cursor_modified_attr
         } else if is_curs_row {
             win.cursor_line_attr
@@ -1363,7 +1367,7 @@ fn render_buffer_client(
             win.open_fold_top_attr
         } else if is_fold_bot {
             win.open_fold_bot_attr
-        } else if line.flags.modified {
+        } else if is_mod {
             win.modified_attr
         } else {
             win.text_attr

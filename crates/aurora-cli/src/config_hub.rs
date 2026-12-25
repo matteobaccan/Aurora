@@ -78,6 +78,7 @@ pub fn build_config_section_dialog(section: u8, cfg: &EditorConfig) -> FormDialo
                 FormCheck { label: "Del joins lines".into(), checked: cfg.del_join, hotkey: 'd' },
                 FormCheck { label: "BkSp joins lines".into(), checked: cfg.bak_join, hotkey: 'b' },
                 FormCheck { label: "Auto-load folds".into(), checked: cfg.auto_load_folds, hotkey: 'f' },
+                FormCheck { label: "Highlight modified lines".into(), checked: cfg.mod_line_high, hotkey: 'm' },
             ],
             focus: FormFocus::Field(0),
         },
@@ -101,11 +102,13 @@ pub fn build_config_section_dialog(section: u8, cfg: &EditorConfig) -> FormDialo
             fields: vec![
                 FormField { label: "Sort(nesdo):".into(), value: cfg.fmgr_sort.to_string() },
                 FormField { label: "Case(oluc):".into(), value: cfg.fmgr_name_case.to_string() },
+                FormField { label: "BootOpt(fndot):".into(), value: cfg.boot_opt.to_string() },
             ],
             checks: vec![
                 FormCheck { label: "Confirm Delete".into(), checked: cfg.con_del, hotkey: 'd' },
                 FormCheck { label: "Confirm Replace".into(), checked: cfg.con_rpl, hotkey: 'r' },
                 FormCheck { label: "Quit on Open".into(), checked: cfg.fmgr_quit, hotkey: 'q' },
+                FormCheck { label: "Variable format".into(), checked: cfg.fmgr_opt.to_ascii_lowercase().contains('v'), hotkey: 'v' },
             ],
             focus: FormFocus::Field(0),
         },
@@ -131,7 +134,7 @@ pub fn build_config_section_dialog(section: u8, cfg: &EditorConfig) -> FormDialo
                 FormField { label: "Date(dmy/mdy):".into(), value: cfg.date_opt.clone() },
                 FormField { label: "DateSep:".into(), value: cfg.date_sep.to_string() },
                 FormField { label: "Time(24/12):".into(), value: cfg.time_opt.clone() },
-                FormField { label: "TimeSep:".into(), value: cfg.time_sep.to_string() },
+                FormField { label: "Lang(1-11,7=IT):".into(), value: cfg.language.to_string() },
             ],
             checks: vec![],
             focus: FormFocus::Field(0),
@@ -173,6 +176,7 @@ pub fn apply_config_section_dialog(section: u8, form: &FormDialog, cfg: &mut Edi
             cfg.del_join = form.checks.first().is_some_and(|c| c.checked);
             cfg.bak_join = form.checks.get(1).is_some_and(|c| c.checked);
             cfg.auto_load_folds = form.checks.get(2).is_some_and(|c| c.checked);
+            cfg.mod_line_high = form.checks.get(3).is_some_and(|c| c.checked);
             "Updated editing behavior settings".into()
         }
         CFG_SEC_SAVING => {
@@ -200,9 +204,21 @@ pub fn apply_config_section_dialog(section: u8, form: &FormDialog, cfg: &mut Edi
             if let Some(c) = form.fields.get(1).and_then(|f| f.value.trim().chars().next()) {
                 cfg.fmgr_name_case = c.to_ascii_lowercase();
             }
+            if let Some(c) = form.fields.get(2).and_then(|f| f.value.trim().chars().next()) {
+                let lc = c.to_ascii_lowercase();
+                if matches!(lc, 'f' | 'n' | 'd' | 'o' | 't') {
+                    cfg.boot_opt = lc;
+                }
+            }
             cfg.con_del = form.checks.first().is_some_and(|c| c.checked);
             cfg.con_rpl = form.checks.get(1).is_some_and(|c| c.checked);
             cfg.fmgr_quit = form.checks.get(2).is_some_and(|c| c.checked);
+            let var_fmt = form.checks.get(3).is_some_and(|c| c.checked);
+            let mut opt: String = cfg.fmgr_opt.chars().filter(|c| !c.eq_ignore_ascii_case(&'v')).collect();
+            if var_fmt {
+                opt.insert(0, 'v');
+            }
+            cfg.fmgr_opt = opt;
             "Updated File Manager configuration".into()
         }
         CFG_SEC_MOUSE_PROMPT => {
@@ -248,10 +264,10 @@ pub fn apply_config_section_dialog(section: u8, form: &FormDialog, cfg: &mut Edi
             {
                 cfg.time_opt = f.value.trim().to_ascii_lowercase();
             }
-            if let Some(c) = form.fields.get(3).and_then(|f| f.value.chars().next()) {
-                cfg.time_sep = c;
+            if let Some(v) = form.fields.get(3).and_then(|f| f.value.trim().parse::<u8>().ok()) {
+                cfg.language = v.clamp(1, 11);
             }
-            format!("Updated Date={} Time={}", cfg.date_opt, cfg.time_opt)
+            format!("Updated Date={} Time={} Lang={}", cfg.date_opt, cfg.time_opt, cfg.language)
         }
     }
 }

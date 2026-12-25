@@ -4,6 +4,17 @@ All notable changes to **Aurora-RS** ([https://github.com/matteobaccan/Aurora](h
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.0] - 2026-12-24
+
+### Added (Milestone M17 — Classic `CONFIG.AML`, `KBD.AML`, Prompt Clipboard, Modified-Line Highlighting, 11-Language Dates & History Persistence)
+- **`DefExt` Default File Extension Probing (`CONFIG.AML`)**: opening an extensionless filename (e.g., `demo`) automatically probes `DefExt` extensions (`prg`, `c`, `h`, `cpp`, `aml`, `rs`, `py`, `md`, ...) and opens the first matching file.
+- **Modified-Line Highlighting (`LineFlags::modified` + `ModLineHigh`)**: tracks edited lines per buffer, highlights modified lines in Edit windows when enabled (toggleable in Config Hub `Editing Behavior`), and clears modified markers on save.
+- **Full `KBD.AML` Prompt Editing & Clipboard**: inside any floating Prompt, `<alt c>` inserts marked block text from the active buffer, `<grey+>` / `<ctrl ins>` / `<ctrl c>` copies prompt text to clipboard, and `<alt .>` opens the CP437 ASCII Chart for direct character insertion.
+- **Classic `KBD.AML` Scroll, Window & AML Keys**: `<ctrl f9>` / `<ctrl f10>` / `<center>` (`<ctrl alt c>`) align the cursor line to viewport top/bottom/center, `<ctrl q><q>` triggers `askrepkey`, `<shift f10>` compiles/syntax-checks the active AML buffer (jumping to errors), and `<shift f11>` runs the active AML buffer live.
+- **Classic `BootOpt` (`f`/`n`/`d`/`o`/`t`) & Persistent Prompt History (`aurora.hst`)**: launching without file arguments now honors `BootOpt` (File Manager, New Edit, Last Desktop, Open Prompt, or Directory Tree), and prompt histories persist automatically across sessions in `aurora.hst` when `SaveHistory` is enabled.
+- **11-Language International `Longdate` (`CONFIG.AML` `Language = 1..11`)**: authentic localized weekday and month names for Norwegian, Danish, German, English, Spanish, French, Italian (`7`), Dutch, Portuguese, Finnish, and Swedish (configurable in Config Hub `International Date & Time`).
+- **File Manager `<ctrl enter>` (`fopen 'q'`)**: opens the selected file and automatically closes the File Manager window (also honored on `<enter>` when `FmgrQuit` is enabled).
+
 ## [0.7.0] - 2026-12-24
 
 ### Added (Milestone M16 — Complete `EXT.AML` Commands, Custom Extensions, Live Syntax Switcher, FMGR Formatting & Live Alarms)
