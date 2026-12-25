@@ -201,6 +201,12 @@ pub struct EditorConfig {
     pub thousand_sep: char,
     /// Default mouse drag mark mode (`'s'` Stream, `'k'` Column, `'l'` Line — `MOUSE.AML` `_MouMark`).
     pub mou_mark: char,
+    /// Default mouse double-click mark mode (`'l'` Line, `'k'` Column, `'s'` Stream — `MOUSE.AML` `_MouMarkD`).
+    pub mou_mark_d: char,
+    /// Save & reload key macros (`aurora.mac`) automatically (`CONFIG.AML` `SaveMac`).
+    pub save_mac: bool,
+    /// Maximum line length at file load (`0` = unlimited, `CONFIG.AML` `TruncLength`).
+    pub trunc_length: usize,
     /// Restored MDI window border style (`'1'` Single, `'2'` Double, `'n'` None).
     pub win_border: char,
     /// File Manager filename display case (`'o'` Original, `'l'` lower, `'u'` UPPER, `'c'` Capitalized).
@@ -264,6 +270,9 @@ impl Default for EditorConfig {
             time_sep: ':',
             thousand_sep: '.',
             mou_mark: 's',
+            mou_mark_d: 'l',
+            save_mac: false,
+            trunc_length: 0,
             win_border: '1',
             fmgr_name_case: 'o',
             auto_load_folds: true,
@@ -397,6 +406,9 @@ impl EditorConfig {
              ConDel={}\n\
              ConRpl={}\n\
              MouMark={}\n\
+             MouMarkD={}\n\
+             SaveMac={}\n\
+             TruncLength={}\n\
              WinBorder={}\n\
              DefExt={}\n\
              ModLineHigh={}\n\
@@ -435,6 +447,9 @@ impl EditorConfig {
             u8::from(self.con_del),
             u8::from(self.con_rpl),
             self.mou_mark,
+            self.mou_mark_d,
+            u8::from(self.save_mac),
+            self.trunc_length,
             self.win_border,
             self.def_ext,
             u8::from(self.mod_line_high),
@@ -498,6 +513,9 @@ impl EditorConfig {
                 "ConDel" => self.con_del = as_bool(val),
                 "ConRpl" => self.con_rpl = as_bool(val),
                 "MouMark" => { if let Some(c) = val.chars().next() { self.mou_mark = c.to_ascii_lowercase(); } }
+                "MouMarkD" => { if let Some(c) = val.chars().next() { self.mou_mark_d = c.to_ascii_lowercase(); } }
+                "SaveMac" => self.save_mac = as_bool(val),
+                "TruncLength" => { if let Ok(n) = val.parse::<usize>() { self.trunc_length = n; } }
                 "WinBorder" => { if let Some(c) = val.chars().next() { self.win_border = c.to_ascii_lowercase(); } }
                 "DefExt" => self.def_ext = val.to_string(),
                 "ModLineHigh" => self.mod_line_high = as_bool(val),

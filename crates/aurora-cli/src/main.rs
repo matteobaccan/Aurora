@@ -716,7 +716,7 @@ mod tests {
         assert_eq!(hits[0].line, 1);
 
         // 8. As-you-type translations (`TRAN.AML`)
-        app.translations.insert("teh".into(), "the".into());
+        app.translations.immediate.insert("teh".into(), "the".into());
         app.translations_enabled = true;
         app.handle_event(key("<ctrl home>"));
         for c in "teh ".chars() {
@@ -1871,6 +1871,138 @@ mod tests {
             !app.fmgr_windows.contains_key(&fmgr_wid),
             "FMGR <ctrl enter> (fopen 'q') must close the File Manager window!"
         );
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn m18_tran_mouse_rac_savemac_trunclength_and_keys() {
+        let tmp = std::env::temp_dir().join("aurora_rs_m18_test");
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+
+        // 1. Custom `TRAN.AML` (immediate `teh` -> `the`, delimited `ian*` -> `AURORA`, macro `dt`)
+        //    + `SaveMac` (`aurora.mac`) + `TruncLength=10` + `MouMarkD='k'` (Column)
+        std::fs::write(
+            tmp.join("TRAN.AML"),
+            "set \"teh\" \"the\"\nset \"ian*\" \"AURORA\"\nfunction dt\nend\n",
+        )
+        .unwrap();
+        let cfg = aurora_core::EditorConfig {
+            mou_mark_d: 'k',
+            save_mac: true,
+            trunc_length: 10,
+            con_rpl: true,
+            ..Default::default()
+        };
+        cfg.save_config_file(&tmp.join("aurora.cfg")).unwrap();
+
+        // Pre-seed `aurora.mac` and verify auto-load on boot!
+        let mut assigned = std::collections::HashMap::new();
+        assigned.insert("<alt f10>".into(), vec![ch_key('Z')]);
+        crate::extras::save_key_macros_file(&[ch_key('Q')], &assigned, &tmp.join("aurora.mac")).unwrap();
+
+        // Long single-line file (25 chars) -> `TruncLength=10` must split into 3 lines (10 + 10 + 5)!
+        let long_f = tmp.join("long.txt");
+        std::fs::write(&long_f, "0123456789ABCDEFGHIJKLMNO\n").unwrap();
+        let existing_f = tmp.join("existing.txt");
+        std::fs::write(&existing_f, "FIRST LINE\n").unwrap();
+
+        let mut app = AuroraApp::boot(&tmp, &tmp, std::slice::from_ref(&long_f), 96, 28).unwrap();
+        app.host.use_os_clipboard = false;
+        assert_eq!(app.recorded_macro.len(), 1);
+        assert!(app.key_assigned_macros.contains_key("<alt f10>"));
+
+        // Verify TruncLength=10 split 25-char line cleanly without marking dirty!
+        let b_long = app.vm.buffers.current().unwrap();
+        assert_eq!(b_long.line_count(), 3);
+        assert_eq!(b_long.get_text(1, 1, None), "0123456789");
+        assert_eq!(b_long.get_text(2, 1, None), "ABCDEFGHIJ");
+        assert_eq!(b_long.get_text(3, 1, None), "KLMNO");
+        assert!(!b_long.changed);
+
+        // 2. Full `TRAN.AML` engine: immediate expansion (`teh` -> `the` right on `h`),
+        //    `*`-delimited (`ian` stays `ian` until space -> `AURORA `)!
+        let top = app.host.wm.top_window().unwrap();
+        app.host.wm.get_mut(top).unwrap().settings.translate = true;
+        app.handle_event(key("<ctrl pgdn>"));
+        app.handle_event(key("<end>"));
+        app.handle_event(key("<enter>")); // new empty line 4
+        for c in "teh".chars() {
+            app.handle_event(ch_key(c));
+        }
+        assert_eq!(
+            app.vm.buffers.current().unwrap().get_text(4, 1, None),
+            "the",
+            "Immediate TRAN.AML rule `teh` must expand immediately without waiting for space!"
+        );
+        app.handle_event(ch_key(' '));
+        for c in "ian".chars() {
+            app.handle_event(ch_key(c));
+        }
+        assert_eq!(
+            app.vm.buffers.current().unwrap().get_text(4, 1, None),
+            "the ian",
+            "Delimited TRAN.AML rule `ian*` must NOT expand before delimiter!"
+        );
+        app.handle_event(ch_key(' '));
+        assert_eq!(
+            app.vm.buffers.current().unwrap().get_text(4, 1, None),
+            "the AURORA ",
+            "Delimited TRAN.AML rule `ian*` must expand on space!"
+        );
+
+        // 3. `MOUSE.AML`: `<ldouble>` respects `MouMarkD='k'` (Column), `<ltriple>` marks word!
+        app.render();
+        let cr = app.host.wm.get(top).unwrap().client_rect();
+        app.handle_event(aurora_tui::InputEvent::Mouse {
+            aml_name: "<ldouble>".into(),
+            x: (cr.x1 + 1) as u16,
+            y: cr.y1 as u16,
+        });
+        let mid_d = app.vm.buffers.current_mark_id().unwrap();
+        assert_eq!(app.vm.buffers.mark(mid_d).unwrap().kind, aurora_buffer::MarkType::Column);
+        app.handle_event(aurora_tui::InputEvent::Mouse {
+            aml_name: "<ltriple>".into(),
+            x: (cr.x1 + 1) as u16,
+            y: cr.y1 as u16,
+        });
+        let mid_t = app.vm.buffers.current_mark_id().unwrap();
+        assert_eq!(app.vm.buffers.mark(mid_t).unwrap().kind, aurora_buffer::MarkType::Char);
+        app.handle_event(key("<alt u>"));
+
+        // 4. `Replace / Append / Cancel` (`rac`) Save Block conflict dialog -> choose `Append` ('a')!
+        app.handle_event(key("<ctrl pgup>"));
+        app.handle_event(key("<alt l>"));
+        app.handle_event(key("<alt l>")); // mark line 1 ("0123456789")
+        app.open_prompt(
+            crate::app::PromptKind::SaveBlockAs,
+            "Save block:",
+            &existing_f.to_string_lossy(),
+            "save",
+        );
+        app.handle_event(key("<enter>"));
+        assert!(app.confirm.is_some(), "Saving block onto existing file must open Replace/Append/Cancel!");
+        assert_eq!(app.confirm.as_ref().unwrap().buttons, vec!["Replace", "Append", "Cancel"]);
+        app.handle_event(ch_key('a')); // Append!
+        let appended = std::fs::read_to_string(&existing_f).unwrap();
+        assert!(
+            appended.contains("FIRST LINE") && appended.contains("0123456789"),
+            "Append must preserve existing content and append block! Got: {appended:?}"
+        );
+
+        // 5. `<shift f12>` (`pickmacro`) & `<ctrl f1>` (`togglemode`) & `TranEdit` hot-reload!
+        app.handle_event(key("<shift f12>"));
+        assert!(app.popup.is_some());
+        app.handle_event(key("<esc>"));
+        app.handle_event(key("<ctrl f1>"));
+        assert!(app.host.wm.get(top).unwrap().has_toolbar);
+        assert!(app.host.wm.get(top).unwrap().settings.show_ruler);
+
+        app.run_named_macro_entry("TranEdit");
+        assert!(app.vm.buffers.current().unwrap().name.ends_with("TRAN.AML"));
+        app.handle_event(key("<f3>")); // Save triggers hot-reload!
+        assert!(app.status_hint.contains("reloaded TRAN.AML"), "Got: {}", app.status_hint);
 
         let _ = std::fs::remove_dir_all(&tmp);
     }

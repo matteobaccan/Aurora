@@ -17,9 +17,10 @@ use crate::config_hub::{
     lookup_aml_word_help,
 };
 use crate::extras::{
-    FileStamp, SessionState, SessionWindow, complete_path, extract_error_location, file_stamp,
-    format_datetime_stamp, load_macro_catalog, load_prompt_history_file, load_session_file,
-    load_translations, parse_open_spec_full, save_macro_catalog, save_prompt_history_file,
+    FileStamp, SessionState, SessionWindow, TranslationTable, complete_path,
+    extract_error_location, file_stamp, format_datetime_stamp, load_key_macros_file,
+    load_macro_catalog, load_prompt_history_file, load_session_file, load_translation_table,
+    parse_open_spec_full, save_key_macros_file, save_macro_catalog, save_prompt_history_file,
     save_session_file, scan_directory,
 };
 use crate::fmgr::{
@@ -165,6 +166,10 @@ pub enum ConfirmAction {
     FmgrConflict {
         is_move: bool,
         remaining: Vec<(PathBuf, PathBuf)>,
+    },
+    SaveFileConflict {
+        path: PathBuf,
+        block_only: bool,
     },
     ReplaceConfirm {
         pattern: String,
@@ -926,7 +931,7 @@ pub struct AuroraApp {
     pub recording_macro: bool,
     pub recorded_macro: Vec<InputEvent>,
     /// As-you-type translations loaded from `TRAN.AML` (`Alt+F4` toggle).
-    pub translations: HashMap<String, String>,
+    pub translations: TranslationTable,
     pub translations_enabled: bool,
     /// Active interactive VGA macro widget (`Calcpad`, `Calendar`, `Clock`, `Clrchart`, `Stopwtch`, `Keycodes`, `Scrsaver`, `ZapEm`).
     pub active_tool: Option<InteractiveTool>,
@@ -978,14 +983,24 @@ impl AuroraApp {
         }
         sync_vm_to_tui(&vm, &mut host.wm);
 
-        let translations = load_translations(bootpath);
         let mut config = load_editor_config_from_vm(&vm);
         // Auto-load persisted `aurora.cfg` from bootpath / start_dir (M15)
         config.apply_config_file(&bootpath.join("aurora.cfg"));
         config.apply_config_file(&start_dir.join("aurora.cfg"));
+        let translations = load_translation_table(bootpath, start_dir);
         let translations_enabled = config.default_set.to_ascii_lowercase().contains('t');
         let active_clip_name = config.clip_name.clone();
         let macro_catalog = load_macro_catalog(bootpath);
+        let (recorded_macro, key_assigned_macros) = if config.save_mac {
+            let mac_start = start_dir.join("aurora.mac");
+            if mac_start.is_file() {
+                load_key_macros_file(&mac_start)
+            } else {
+                load_key_macros_file(&bootpath.join("aurora.mac"))
+            }
+        } else {
+            (Vec::new(), HashMap::new())
+        };
         let prompt_history = if config.save_history {
             let hst_start = start_dir.join("aurora.hst");
             if hst_start.is_file() {
@@ -1036,10 +1051,10 @@ impl AuroraApp {
             fmgr_drive_focus: None,
             last_fmgr_click_row: None,
             macro_catalog,
-            key_assigned_macros: HashMap::new(),
+            key_assigned_macros,
             bookmark_cycle_idx: 0,
             recording_macro: false,
-            recorded_macro: Vec::new(),
+            recorded_macro,
             translations,
             translations_enabled,
             active_tool: None,
@@ -1214,6 +1229,27 @@ impl AuroraApp {
             }
             if self.config.auto_load_folds && binary_len.is_none() {
                 b.load_folds_from_markers(&self.config.fold_sign);
+            }
+            if self.config.trunc_length > 0 && binary_len.is_none() {
+                let max_len = self.config.trunc_length;
+                let mut wrapped = Vec::with_capacity(b.lines.len());
+                let mut did_split = false;
+                for line in &b.lines {
+                    if line.text.chars().count() <= max_len {
+                        wrapped.push(line.clone());
+                    } else {
+                        did_split = true;
+                        let chars: Vec<char> = line.text.chars().collect();
+                        for chunk in chars.chunks(max_len) {
+                            let s: String = chunk.iter().collect();
+                            wrapped.push(aurora_buffer::Line::new(s));
+                        }
+                    }
+                }
+                if did_split {
+                    b.lines = wrapped;
+                    b.changed = false;
+                }
             }
         }
         let max_r = self.vm.buffers.get(bid).map(|b| b.line_count()).unwrap_or(1);
@@ -1695,7 +1731,7 @@ impl AuroraApp {
         }
     }
 
-    fn open_prompt(&mut self, kind: PromptKind, label: &str, initial: &str, history_key: &str) {
+    pub fn open_prompt(&mut self, kind: PromptKind, label: &str, initial: &str, history_key: &str) {
         let origin_pos = self
             .host
             .wm
@@ -2274,36 +2310,47 @@ impl AuroraApp {
                 if !val.is_empty() {
                     let p = PathBuf::from(&val);
                     let full = if p.is_absolute() { p } else { base_dir.join(p) };
-                    if let Some(b) = self.vm.buffers.current_mut() {
-                        b.name = full.to_string_lossy().to_string();
+                    let cur_name = self
+                        .vm
+                        .buffers
+                        .current()
+                        .map(|b| PathBuf::from(&b.name))
+                        .unwrap_or_default();
+                    if self.config.con_rpl && full.is_file() && full != cur_name {
+                        self.confirm = Some(ConfirmState {
+                            action: ConfirmAction::SaveFileConflict {
+                                path: full.clone(),
+                                block_only: false,
+                            },
+                            title: "File Already Exists".into(),
+                            message: format!("{} exists. Replace or Append?", full.display()),
+                            buttons: vec!["Replace".into(), "Append".into(), "Cancel".into()],
+                            selected_btn: 0,
+                        });
+                    } else {
+                        self.perform_save_as(&full, false);
                     }
-                    if let Some(top) = self.host.wm.top_window()
-                        && let Some(w) = self.host.wm.get_mut(top)
-                    {
-                        w.title = full.to_string_lossy().to_string();
-                    }
-                    self.save_current_buffer();
                 }
             }
             PromptKind::SaveBlockAs => {
                 if !val.is_empty() {
                     let p = PathBuf::from(&val);
                     let full = if p.is_absolute() { p } else { base_dir.join(p) };
-                    if let Some(m) = self
-                        .vm
-                        .buffers
-                        .current_mark_id()
-                        .and_then(|id| self.vm.buffers.mark(id))
-                        .cloned()
-                        && let Some(b) = self.vm.buffers.get(m.buf_id)
-                    {
-                        let lines = b.extract_mark_lines(&m);
-                        match std::fs::write(&full, lines.join("\n")) {
-                            Ok(_) => self.set_status(&format!("Saved block to {}", full.display())),
-                            Err(e) => self.set_status(&format!("Save block error: {e}")),
-                        }
-                    } else {
+                    if self.vm.buffers.current_mark_id().is_none() {
                         self.set_status("No marked block to save");
+                    } else if self.config.con_rpl && full.is_file() {
+                        self.confirm = Some(ConfirmState {
+                            action: ConfirmAction::SaveFileConflict {
+                                path: full.clone(),
+                                block_only: true,
+                            },
+                            title: "File Already Exists".into(),
+                            message: format!("{} exists. Replace or Append block?", full.display()),
+                            buttons: vec!["Replace".into(), "Append".into(), "Cancel".into()],
+                            selected_btn: 0,
+                        });
+                    } else {
+                        self.perform_save_block(&full, false);
                     }
                 }
             }
@@ -3159,6 +3206,7 @@ impl AuroraApp {
                     "asave",
                 );
             }
+            MenuAction::EditTranslations => self.open_edit_translations(),
             MenuAction::LineDelimiterCycle => {
                 if let Some(b) = self.vm.buffers.current_mut() {
                     b.line_ending = match b.line_ending {
@@ -3189,6 +3237,13 @@ impl AuroraApp {
                 let _ = self.config.save_config_file(&cfg_p);
                 if self.config.save_history {
                     let _ = save_prompt_history_file(&self.prompt_history, &self.start_dir.join("aurora.hst"));
+                }
+                if self.config.save_mac {
+                    let _ = save_key_macros_file(
+                        &self.recorded_macro,
+                        &self.key_assigned_macros,
+                        &self.start_dir.join("aurora.mac"),
+                    );
                 }
                 match self.save_desktop(&prj_p) {
                     Ok(n) => self.set_status(&format!("Saved aurora.cfg & session ({n} win)")),
@@ -3686,8 +3741,19 @@ impl AuroraApp {
                 self.reopen_last_closed_file();
                 return;
             }
-            "<ctrl f12>" => {
+            "<ctrl f12>" | "<shift f12>" => {
                 self.open_macro_list_popup();
+                return;
+            }
+            "<ctrl f1>" => {
+                // Classic `KBD.AML` `togglemode`: toggle Toolbar + Ruler extended UI mode
+                self.toggle_toolbar();
+                if let Some(top) = self.host.wm.top_window()
+                    && let Some(w) = self.host.wm.get_mut(top)
+                    && w.kind == WindowKind::Edit
+                {
+                    w.settings.show_ruler = w.has_toolbar;
+                }
                 return;
             }
             "<ctrl a>" => {
@@ -5309,13 +5375,16 @@ impl AuroraApp {
             "<alt h>" => self.toggle_window_setting('H'),
             _ => {
                 if let Some(c_char) = ch {
-                    // As-you-type translation (`TRAN.AML`) when typing space after an abbreviation
-                    if c_char == ' ' && settings.translate && !self.translations.is_empty()
-                        && self.try_expand_translation(bid, cid, pos)
+                    let is_delim = c_char.is_whitespace()
+                        || matches!(c_char, ',' | '.' | ';' | ':' | '!' | '?' | ')' | ']' | '}');
+                    // 1. Delimiter-triggered `TRAN.AML` (`word*` suffix) BEFORE inserting delimiter
+                    if is_delim && settings.translate && !self.translations.is_empty()
+                        && self.try_expand_translation(bid, cid, pos, true)
                     {
                         let new_pos = self.vm.buffers.cursor(cid).map(|c| c.pos).unwrap_or(pos);
+                        let s = c_char.to_string();
                         if let Some(b) = self.vm.buffers.get_mut(bid) {
-                            b.insert_text(new_pos.row, new_pos.col, " ");
+                            b.insert_text(new_pos.row, new_pos.col, &s);
                         }
                         if let Some(c) = self.vm.buffers.cursor_mut(cid) {
                             c.move_to(new_pos.row, new_pos.col + 1);
@@ -5347,6 +5416,11 @@ impl AuroraApp {
                     }
                     if let Some(c) = self.vm.buffers.cursor_mut(cid) {
                         c.move_to(pos.row, pos.col + 1);
+                    }
+                    // 2. Immediate `TRAN.AML` expansion (entries without `*` suffix) right after typing final char!
+                    if !is_delim && settings.translate && !self.translations.is_empty() {
+                        let after_pos = Position::new(pos.row, pos.col + 1);
+                        self.try_expand_translation(bid, cid, after_pos, false);
                     }
                     // Word Wrap (`W`) and Live Word Wrap (`L`) at `RMargin`
                     if settings.word_wrap || settings.live_word_wrap {
@@ -5384,7 +5458,13 @@ impl AuroraApp {
         }
     }
 
-    fn try_expand_translation(&mut self, bid: aurora_core::BufId, cid: aurora_core::CursId, pos: Position) -> bool {
+    fn try_expand_translation(
+        &mut self,
+        bid: aurora_core::BufId,
+        cid: aurora_core::CursId,
+        pos: Position,
+        on_delim: bool,
+    ) -> bool {
         let Some(line_text) = self.vm.buffers.get(bid).and_then(|b| b.line(pos.row)).map(|l| l.text.clone()) else {
             return false;
         };
@@ -5395,7 +5475,19 @@ impl AuroraApp {
             start -= 1;
         }
         let word: String = chars[start..end].iter().collect();
-        if let Some(replacement) = self.translations.get(&word).cloned() {
+        if word.is_empty() {
+            return false;
+        }
+        let replacement = if on_delim {
+            self.translations
+                .delimited
+                .get(&word)
+                .or_else(|| self.translations.immediate.get(&word))
+                .cloned()
+        } else {
+            self.translations.immediate.get(&word).cloned()
+        };
+        if let Some(replacement) = replacement {
             let word_len = end - start;
             if let Some(b) = self.vm.buffers.get_mut(bid) {
                 b.undo.begin_group();
@@ -5407,6 +5499,31 @@ impl AuroraApp {
                 c.move_to(pos.row, start + 1 + replacement.chars().count());
             }
             return true;
+        }
+        // Built-in `TRAN.AML` macro translations (`dt` -> timestamp, `bip*` -> beep)
+        let macro_key = if on_delim {
+            format!("{word}*")
+        } else {
+            word.clone()
+        };
+        if self.translations.macro_funcs.contains(&macro_key) {
+            let word_len = end - start;
+            if word.eq_ignore_ascii_case("dt") {
+                let stamp = format_datetime_stamp(&self.config);
+                if let Some(b) = self.vm.buffers.get_mut(bid) {
+                    b.undo.begin_group();
+                    b.delete_chars(pos.row, start + 1, word_len);
+                    b.insert_text(pos.row, start + 1, &stamp);
+                    b.undo.end_group();
+                }
+                if let Some(c) = self.vm.buffers.cursor_mut(cid) {
+                    c.move_to(pos.row, start + 1 + stamp.chars().count());
+                }
+                return true;
+            } else if word.eq_ignore_ascii_case("bip") {
+                self.set_status("Beep! (TRAN.AML bip*)");
+                return true;
+            }
         }
         false
     }
@@ -5920,7 +6037,7 @@ impl AuroraApp {
         }
         if !matches!(
             event,
-            "<lbutton>" | "<ldouble>" | "<ctrl lbutton>" | "<shift lbutton>"
+            "<lbutton>" | "<ldouble>" | "<ltriple>" | "<ctrl lbutton>" | "<shift lbutton>"
         ) {
             return;
         }
@@ -6088,8 +6205,24 @@ impl AuroraApp {
                     if win.kind == WindowKind::Edit
                         && let Some(bid) = win.buf_id
                     {
-                        if event == "<ldouble>" {
+                        if event == "<ltriple>" {
+                            // `MOUSE.AML` L156-162: triple-click marks word
                             self.mark_word_at_cursor(bid, Position::new(clamped_row, click_col));
+                        } else if event == "<ldouble>" {
+                            // `MOUSE.AML` L138-150: double-click marks according to `MouMarkD` (`l`/`k`/`s`)
+                            if let Some(old_mid) = self.vm.buffers.current_mark_id() {
+                                self.vm.buffers.destroy_mark(old_mid);
+                            }
+                            let mtype = match self.config.mou_mark_d {
+                                'k' => MarkType::Column,
+                                's' => MarkType::Stream,
+                                _ => MarkType::Line,
+                            };
+                            let p = Position::new(clamped_row, click_col);
+                            let mid = self.vm.buffers.start_mark(bid, mtype, p);
+                            if let Some(m) = self.vm.buffers.mark_mut(mid) {
+                                m.extending = false;
+                            }
                         } else if event == "<lbutton>" {
                             self.drag_state = Some(MouseDrag::Mark {
                                 win_id: wid,
@@ -6175,6 +6308,16 @@ impl AuroraApp {
         if let Some((bid, p)) = saved {
             if let Some(st) = file_stamp(&p) {
                 self.file_stamps.insert(bid, st);
+            }
+            if p.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.eq_ignore_ascii_case("TRAN.AML"))
+            {
+                self.translations = load_translation_table(&self.vm.bootpath, &self.start_dir);
+                self.set_status(&format!(
+                    "Saved & reloaded TRAN.AML ({} rules)",
+                    self.translations.immediate.len() + self.translations.delimited.len()
+                ));
             }
             self.fire_event_hook("onsave", vec![AmlValue::Str(p.to_string_lossy().to_string())]);
         }
@@ -6366,6 +6509,23 @@ impl AuroraApp {
                         self.set_status("Delete cancelled");
                     }
                 }
+                ConfirmAction::SaveFileConflict { path, block_only } => match btn {
+                    0 => {
+                        if block_only {
+                            self.perform_save_block(&path, false);
+                        } else {
+                            self.perform_save_as(&path, false);
+                        }
+                    }
+                    1 => {
+                        if block_only {
+                            self.perform_save_block(&path, true);
+                        } else {
+                            self.perform_save_as(&path, true);
+                        }
+                    }
+                    _ => self.set_status("Save cancelled"),
+                },
                 ConfirmAction::FmgrConflict { is_move, mut remaining } => {
                     match btn {
                         0 => {
@@ -6704,6 +6864,13 @@ impl AuroraApp {
         let _ = backend.leave();
         if self.config.save_history && !self.prompt_history.is_empty() {
             let _ = save_prompt_history_file(&self.prompt_history, &self.start_dir.join("aurora.hst"));
+        }
+        if self.config.save_mac && (!self.recorded_macro.is_empty() || !self.key_assigned_macros.is_empty()) {
+            let _ = save_key_macros_file(
+                &self.recorded_macro,
+                &self.key_assigned_macros,
+                &self.start_dir.join("aurora.mac"),
+            );
         }
         loop_res
     }
@@ -8994,6 +9161,7 @@ impl AuroraApp {
             }
             "killhist" => self.clear_prompt_history(),
             "syntaxlang" => self.open_syntax_language_picker(),
+            "tranedit" => self.open_edit_translations(),
 
             // --- File, Multi-File Search & Project Macros (Group B) ---
             "compare" => self.open_prompt(PromptKind::CompareWith, "Compare with file:", "", "open"),
@@ -9767,6 +9935,92 @@ impl AuroraApp {
             Err(e) => self.set_status(&format!("AML run error: {e}")),
         }
     }
+
+    /// Opens `TRAN.AML` for editing (creating a starter template if missing); saving hot-reloads translations.
+    pub fn open_edit_translations(&mut self) {
+        let local_tran = self.start_dir.join("TRAN.AML");
+        let boot_tran = self.vm.bootpath.join("TRAN.AML");
+        let path = if local_tran.is_file() {
+            local_tran
+        } else if boot_tran.is_file() {
+            boot_tran
+        } else {
+            let starter = "// Aurora-RS Translation Table (TRAN.AML)\n\
+                           // Immediate: set \"abbr\" \"expansion\"\n\
+                           // Delimiter-triggered: set \"abbr*\" \"expansion\"\n\
+                           set \"adn\"       \"and\"\n\
+                           set \"teh\"       \"the\"\n\
+                           set \"asap\"      \"as soon as possible\"\n\
+                           set \"aurora\"    \"The Aurora Editor\"\n";
+            let _ = std::fs::write(&local_tran, starter);
+            local_tran
+        };
+        let _ = self.open_edit_file(&path);
+    }
+
+    fn perform_save_as(&mut self, full: &Path, append: bool) {
+        if append {
+            if let Some(b) = self.vm.buffers.current() {
+                let text: String = b
+                    .lines
+                    .iter()
+                    .map(|l| format!("{}\n", l.text))
+                    .collect();
+                match std::fs::OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(full)
+                    .and_then(|mut f| std::io::Write::write_all(&mut f, text.as_bytes()))
+                {
+                    Ok(_) => self.set_status(&format!("Appended buffer to {}", full.display())),
+                    Err(e) => self.set_status(&format!("Append error: {e}")),
+                }
+            }
+            return;
+        }
+        if let Some(b) = self.vm.buffers.current_mut() {
+            b.name = full.to_string_lossy().to_string();
+        }
+        if let Some(top) = self.host.wm.top_window()
+            && let Some(w) = self.host.wm.get_mut(top)
+        {
+            w.title = full.to_string_lossy().to_string();
+        }
+        self.save_current_buffer();
+    }
+
+    fn perform_save_block(&mut self, full: &Path, append: bool) {
+        if let Some(m) = self
+            .vm
+            .buffers
+            .current_mark_id()
+            .and_then(|id| self.vm.buffers.mark(id))
+            .cloned()
+            && let Some(b) = self.vm.buffers.get(m.buf_id)
+        {
+            let mut body = b.extract_mark_lines(&m).join("\n");
+            body.push('\n');
+            let res = if append {
+                std::fs::OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(full)
+                    .and_then(|mut f| std::io::Write::write_all(&mut f, body.as_bytes()))
+            } else {
+                std::fs::write(full, body)
+            };
+            match res {
+                Ok(_) => self.set_status(&format!(
+                    "{} block to {}",
+                    if append { "Appended" } else { "Saved" },
+                    full.display()
+                )),
+                Err(e) => self.set_status(&format!("Save block error: {e}")),
+            }
+        } else {
+            self.set_status("No marked block to save");
+        }
+    }
 }
 
 fn leading_whitespace(s: &str) -> String {
@@ -9920,6 +10174,19 @@ fn load_editor_config_from_vm(vm: &AmlVm) -> EditorConfig {
     {
         cfg.boot_opt = c.to_ascii_lowercase();
     }
+    if let Some(s) = get_s("MouMarkD")
+        && let Some(c) = s.chars().next()
+    {
+        cfg.mou_mark_d = c.to_ascii_lowercase();
+    }
+    if let Some(b) = get_b("SaveMac") {
+        cfg.save_mac = b;
+    }
+    if let Some(n) = get_i("TruncLength")
+        && n >= 0
+    {
+        cfg.trunc_length = n as usize;
+    }
     cfg
 }
 
@@ -9983,6 +10250,7 @@ pub fn sync_vm_to_tui(vm: &AmlVm, wm: &mut WindowManager) {
                 "editSet" => {
                     append_if_missing(&mut ui, "syntax language", " Syntax &Language..              ");
                     append_if_missing(&mut ui, "autosave interval", " Auto&Save Interval..            ");
+                    append_if_missing(&mut ui, "edit translations", " Edit &Translations..            ");
                     append_if_missing(&mut ui, "color palette", " Color &Palette..                ");
                 }
                 "fmgrSet" => {

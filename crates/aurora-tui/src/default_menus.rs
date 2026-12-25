@@ -391,6 +391,7 @@ pub fn default_menus() -> HashMap<String, UiMenu> {
                 (" Mar&gins and Tabs..             ", None),
                 (" Syntax &Language..              ", None),
                 (" Auto&Save Interval..            ", None),
+                (" Edit &Translations..            ", None),
                 (" L&ine Delimiter Options..       ", None),
                 (" Color &Palette..                ", None),
                 (" Video &Options..                ", None),

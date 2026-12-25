@@ -124,6 +124,7 @@ pub fn build_config_section_dialog(section: u8, cfg: &EditorConfig) -> FormDialo
             checks: vec![
                 FormCheck { label: "Save History".into(), checked: cfg.save_history, hotkey: 'h' },
                 FormCheck { label: "Save Position".into(), checked: cfg.save_position, hotkey: 'p' },
+                FormCheck { label: "Save Key Macros".into(), checked: cfg.save_mac, hotkey: 'm' },
             ],
             focus: FormFocus::Field(0),
         },
@@ -245,6 +246,7 @@ pub fn apply_config_section_dialog(section: u8, form: &FormDialog, cfg: &mut Edi
             }
             cfg.save_history = form.checks.first().is_some_and(|c| c.checked);
             cfg.save_position = form.checks.get(1).is_some_and(|c| c.checked);
+            cfg.save_mac = form.checks.get(2).is_some_and(|c| c.checked);
             format!(
                 "Updated Mouse='{}' Border='{}' Prompt='{}'",
                 cfg.mou_mark, cfg.win_border, cfg.prompt_style

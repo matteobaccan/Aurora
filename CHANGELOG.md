@@ -4,6 +4,21 @@ All notable changes to **Aurora-RS** ([https://github.com/matteobaccan/Aurora](h
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.9.0] - 2026-12-25
+
+### Added (Milestone M18 — Full `TRAN.AML` Engine, Complete `MOUSE.AML`, `Replace/Append/Cancel`, `SaveMac` & `TruncLength`)
+- **Complete `TRAN.AML` Translation Engine (`extras.rs`, `app.rs`)**:
+  - Parses real classic `TRAN.AML` `set "abbr" "expansion"` and `function <name>` directives with CP437 decoding, plus built-in standalone defaults (`adn`, `asap`, `aurora`, `btw`, `don;t`, `etc`, `imho`, `incl`, `occurence`, `recieve`, `teh`).
+  - Faithfully distinguishes **immediate** translations (expanded as soon as the final letter is typed) from **`*`-delimited** translations (expanded only on a word delimiter like space/punctuation), plus built-in `dt` (timestamp) and `bip*` macro translations.
+  - Added `Set -> Edit Translations..` (`TranEdit`) with automatic live hot-reload whenever `TRAN.AML` is saved (`F3`).
+- **Complete `MOUSE.AML` Parity**:
+  - Edit `<ldouble>` now respects `MouMarkD` (`'l'` Line, `'k'` Column, `'s'` Stream) and `<ltriple>` marks the word under the cursor (`markword`).
+  - Desktop background `<ldouble>` opens `Window List`, File Manager `<ldouble>` opens/enters, and `<ctrl lbutton>` toggles file marks.
+- **Classic `Replace / Append / Cancel` (`rac`) Save Conflict Dialog**: `Save As..` and `Block -> Save..` onto an existing file now prompt with **Replace**, **Append** (appending buffer/block to disk), or **Cancel** when `ConRpl` is enabled.
+- **Key Macro Persistence (`SaveMac` / `aurora.mac`)**: auto-saves and reloads scrap and key-assigned macros across sessions (configurable in Config Hub & `aurora.cfg`).
+- **`TruncLength` Maximum Line Length at Load (`CONFIG.AML`)**: splits overly long lines automatically on file load when `TruncLength > 0`.
+- **Classic `KBD.AML` `<shift f12>` (`pickmacro`) & `<ctrl f1>` (`togglemode`)**: quick macro picklist and compact/extended UI (Toolbar + Ruler) toggle.
+
 ## [0.8.0] - 2026-12-24
 
 ### Added (Milestone M17 — Classic `CONFIG.AML`, `KBD.AML`, Prompt Clipboard, Modified-Line Highlighting, 11-Language Dates & History Persistence)

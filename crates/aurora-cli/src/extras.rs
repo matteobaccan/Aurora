@@ -97,39 +97,136 @@ fn scan_dir_rec(
     }
 }
 
-/// Loads `word -> replacement` abbreviations from a classic `TRAN.AML` file.
-/// Supports simple `when "abbr" ... "expansion"` or `case "abbr" ...` and `abbr=expansion` entries.
-pub fn load_translations(bootpath: &Path) -> HashMap<String, String> {
-    let mut map = HashMap::new();
-    let tran_path = bootpath.join("TRAN.AML");
-    let Ok(bytes) = fs::read(&tran_path) else {
-        return map;
-    };
-    let text = String::from_utf8_lossy(&bytes);
-    let mut current_key: Option<String> = None;
+/// Full Aurora/32 `TRAN.AML` translation table supporting:
+/// - `immediate`: words without trailing `*` (expanded immediately when the final char is typed)
+/// - `delimited`: words defined with trailing `*` (expanded only on a word delimiter like space)
+/// - `macro_funcs`: AML macro translations (`dt`, `bip*`, or custom `function <name>` in `TRAN.AML`).
+#[derive(Debug, Clone, Default)]
+pub struct TranslationTable {
+    pub immediate: HashMap<String, String>,
+    pub delimited: HashMap<String, String>,
+    pub macro_funcs: std::collections::HashSet<String>,
+}
 
-    for raw_line in text.lines() {
-        let line = raw_line.trim();
-        if line.is_empty() || line.starts_with("//") {
-            continue;
-        }
-        let lower = line.to_ascii_lowercase();
-        if let Some(rest) = lower.strip_prefix("when ") {
-            let orig_rest = &line[5..];
-            if let Some(k) = extract_quoted(orig_rest) {
-                current_key = Some(k);
-            } else {
-                let _ = rest;
-                current_key = None;
-            }
-        } else if let Some(key) = &current_key
-            && (lower.contains("instext") || lower.contains("writetext") || lower.contains("ovltext"))
-                && let Some(val) = extract_quoted(line) {
-                    map.insert(key.clone(), val);
-                    current_key = None;
-                }
+impl TranslationTable {
+    pub fn is_empty(&self) -> bool {
+        self.immediate.is_empty() && self.delimited.is_empty() && self.macro_funcs.is_empty()
     }
-    map
+
+    pub fn parse_aml_bytes(&mut self, bytes: &[u8]) {
+        let text = aurora_core::decode_cp437(bytes);
+        let mut current_when: Option<String> = None;
+        let mut in_block_comment = false;
+
+        for raw_line in text.lines() {
+            let mut line = raw_line.trim();
+            if in_block_comment {
+                if let Some(end) = line.find("*/") {
+                    line = line[end + 2..].trim();
+                    in_block_comment = false;
+                } else {
+                    continue;
+                }
+            }
+            if line.is_empty() || line.starts_with("//") {
+                continue;
+            }
+            if let Some(bc) = line.find("/*") {
+                if !line[bc + 2..].contains("*/") {
+                    in_block_comment = true;
+                }
+                line = line[..bc].trim();
+                if line.is_empty() {
+                    continue;
+                }
+            }
+            let lower = line.to_ascii_lowercase();
+            // 1. Classic `TRAN.AML` syntax: `set "abbr" "expansion"`
+            if lower.starts_with("set ") || lower.starts_with("set\t") {
+                let rest = line[3..].trim();
+                if let Some((k, after)) = extract_quoted_with_rest(rest)
+                    && let Some((v, _)) = extract_quoted_with_rest(after)
+                    && !k.is_empty()
+                {
+                    if let Some(base) = k.strip_suffix('*') {
+                        self.delimited.insert(base.to_string(), v);
+                    } else {
+                        self.immediate.insert(k, v);
+                    }
+                }
+                continue;
+            }
+            // 2. Macro translation: `function dt` or `function "bip*"`
+            if lower.starts_with("function ") || lower.starts_with("function\t") {
+                let rest = line[8..].trim();
+                let fname = if let Some((q, _)) = extract_quoted_with_rest(rest) {
+                    q
+                } else {
+                    rest.split_whitespace().next().unwrap_or("").to_string()
+                };
+                if !fname.is_empty() {
+                    self.macro_funcs.insert(fname);
+                }
+                continue;
+            }
+            // 3. Legacy `when "abbr"` + `instext "expansion"`
+            if lower.starts_with("when ") {
+                current_when = extract_quoted(&line[5..]);
+            } else if let Some(key) = &current_when
+                && (lower.contains("instext") || lower.contains("writetext") || lower.contains("ovltext"))
+                && let Some(val) = extract_quoted(line)
+            {
+                if let Some(base) = key.strip_suffix('*') {
+                    self.delimited.insert(base.to_string(), val);
+                } else {
+                    self.immediate.insert(key.clone(), val);
+                }
+                current_when = None;
+            }
+        }
+    }
+}
+
+/// Loads `TranslationTable` with built-in classic `TRAN.AML` defaults merged with `bootpath/TRAN.AML` and `start_dir/TRAN.AML`.
+pub fn load_translation_table(bootpath: &Path, start_dir: &Path) -> TranslationTable {
+    let mut table = TranslationTable::default();
+    const DEFAULTS: &[(&str, &str)] = &[
+        ("adn", "and"),
+        ("asap", "as soon as possible"),
+        ("aurora", "The Aurora Editor"),
+        ("btw", "by the way,"),
+        ("don;t", "don't"),
+        ("etc", "et cetera"),
+        ("imho", "In my humble opinion,"),
+        ("incl", "include"),
+        ("occurence", "occurrence"),
+        ("recieve", "receive"),
+        ("teh", "the"),
+    ];
+    for &(k, v) in DEFAULTS {
+        table.immediate.insert(k.to_string(), v.to_string());
+    }
+    table.macro_funcs.insert("dt".into());
+    table.macro_funcs.insert("bip*".into());
+
+    for dir in [bootpath, start_dir] {
+        let p = dir.join("TRAN.AML");
+        if let Ok(bytes) = fs::read(&p) {
+            table.parse_aml_bytes(&bytes);
+        }
+    }
+    table
+}
+
+fn extract_quoted_with_rest(s: &str) -> Option<(String, &str)> {
+    let trimmed = s.trim_start();
+    let quote = trimmed.chars().next()?;
+    if quote != '"' && quote != '\'' {
+        return None;
+    }
+    let after = &trimmed[quote.len_utf8()..];
+    let end = after.find(quote)?;
+    Some((after[..end].to_string(), &after[end + quote.len_utf8()..]))
 }
 
 fn extract_quoted(s: &str) -> Option<String> {
@@ -796,6 +893,7 @@ pub fn load_macro_catalog(bootpath: &Path) -> Vec<(String, String)> {
         ("Tabs", "Detab a file or block"),
         ("Tabs e", "Entab a file or block"),
         ("Template", "Template Editing install or remove"),
+        ("TranEdit", "Edit as-you-type translations table (TRAN.AML)"),
         ("Tree", "Directory Tree"),
         ("Trimline", "Trim trailing blanks and tabs"),
         ("Vcursor", "Vertical cursor line install or remove"),
@@ -882,4 +980,86 @@ pub fn load_prompt_history_file(path: &Path, max_per_bucket: usize) -> HashMap<S
         }
     }
     map
+}
+
+/// Persists scrap & key-assigned macros to `aurora.mac` (`CONFIG.AML` `SaveMac`).
+pub fn save_key_macros_file(
+    recorded: &[aurora_tui::InputEvent],
+    assigned: &HashMap<String, Vec<aurora_tui::InputEvent>>,
+    path: &Path,
+) -> std::io::Result<usize> {
+    let mut out = String::from("# Aurora-RS Key Macros (aurora.mac)\n");
+    let mut count = 0usize;
+    let write_seq = |buf: &mut String, header: &str, seq: &[aurora_tui::InputEvent]| {
+        if seq.is_empty() {
+            return false;
+        }
+        buf.push_str(&format!("[{header}]\n"));
+        for ev in seq {
+            if let aurora_tui::InputEvent::Key { aml_name, ch } = ev {
+                if let Some(c) = ch {
+                    buf.push_str(&format!("{aml_name}\t{}\n", *c as u32));
+                } else {
+                    buf.push_str(&format!("{aml_name}\n"));
+                }
+            }
+        }
+        true
+    };
+    if write_seq(&mut out, "__scrap__", recorded) {
+        count += 1;
+    }
+    let mut keys: Vec<&String> = assigned.keys().collect();
+    keys.sort();
+    for k in keys {
+        if let Some(seq) = assigned.get(k)
+            && write_seq(&mut out, k, seq)
+        {
+            count += 1;
+        }
+    }
+    fs::write(path, out)?;
+    Ok(count)
+}
+
+/// Loads persisted scrap & key-assigned macros from `aurora.mac`.
+pub fn load_key_macros_file(
+    path: &Path,
+) -> (Vec<aurora_tui::InputEvent>, HashMap<String, Vec<aurora_tui::InputEvent>>) {
+    let mut scrap = Vec::new();
+    let mut assigned: HashMap<String, Vec<aurora_tui::InputEvent>> = HashMap::new();
+    let Ok(content) = fs::read_to_string(path) else {
+        return (scrap, assigned);
+    };
+    let mut cur: Option<String> = None;
+    for raw in content.lines() {
+        let line = raw.trim_end_matches('\r');
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if line.starts_with('[') && line.ends_with(']') && line.len() > 2 {
+            cur = Some(line[1..line.len() - 1].to_string());
+            continue;
+        }
+        if let Some(ref sec) = cur {
+            let ev = if let Some((k, code_s)) = line.split_once('\t') {
+                let ch = code_s.parse::<u32>().ok().and_then(char::from_u32);
+                aurora_tui::InputEvent::Key {
+                    aml_name: k.to_string(),
+                    ch,
+                }
+            } else {
+                aurora_tui::InputEvent::Key {
+                    aml_name: line.to_string(),
+                    ch: None,
+                }
+            };
+            if sec == "__scrap__" {
+                scrap.push(ev);
+            } else {
+                assigned.entry(sec.clone()).or_default().push(ev);
+            }
+        }
+    }
+    (scrap, assigned)
 }
