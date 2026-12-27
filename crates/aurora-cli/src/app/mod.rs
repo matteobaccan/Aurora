@@ -1536,6 +1536,10 @@ impl AuroraApp {
                 self.open_prompt(PromptKind::RunCommand, "OS Shell command: ", "", "cmd");
                 return;
             }
+            "<alt f2>" => {
+                self.reload_editor_configuration();
+                return;
+            }
             "<alt f4>" => {
                 self.toggle_window_setting('T');
                 return;
@@ -1661,6 +1665,121 @@ impl AuroraApp {
         }
     }
 
+    /// Full `<alt f2>` ("Recompile the Editor") live hot-reload of `MAIN.AML`,
+    /// `aurora.cfg`, `TRAN.AML`, palette, menus, key/mouse overrides, and open windows.
+    pub fn reload_editor_configuration(&mut self) {
+        let main_aml = self.vm.bootpath.join("MAIN.AML");
+        let reloaded_main = if main_aml.is_file() {
+            self.vm.runtime_key_overrides.clear();
+            let prev_track = self.vm.track_runtime_key_overrides;
+            self.vm.track_runtime_key_overrides = true;
+            match self.vm.eval_file(&main_aml, &mut self.host) {
+                Ok(_) => {
+                    let _ = self
+                        .vm
+                        .invoke_on_object("edit", "EditMen", vec![], &mut self.host);
+                    let _ = self
+                        .vm
+                        .invoke_on_object("fmgr", "FmgrMen", vec![], &mut self.host);
+                    sync_vm_to_tui(&self.vm, &mut self.host.wm);
+                    self.vm.track_runtime_key_overrides = prev_track;
+                    true
+                }
+                Err(e) => {
+                    self.vm.track_runtime_key_overrides = prev_track;
+                    self.set_status(&format!("Reload error: {e}"));
+                    return;
+                }
+            }
+        } else {
+            false
+        };
+
+        let mut cfg = load_editor_config_from_vm(&self.vm);
+        cfg.apply_config_file(&self.vm.bootpath.join("aurora.cfg"));
+        cfg.apply_config_file(&self.start_dir.join("aurora.cfg"));
+        self.config = cfg;
+
+        self.search_opts = if self.config.search_opt.is_empty() {
+            SearchOptions::from_aml_flags("ix")
+        } else {
+            SearchOptions::from_aml_flags(&self.config.search_opt)
+        };
+        self.search_block_only = self.config.search_opt.to_ascii_lowercase().contains('b');
+        self.search_skip_folds = self.config.search_opt.to_ascii_lowercase().contains('f');
+        self.line_draw = match self.config.line_style {
+            1 => LineDrawStyle::Single,
+            2 => LineDrawStyle::Double,
+            3 => LineDrawStyle::DoubleHorz,
+            4 => LineDrawStyle::DoubleVert,
+            _ => LineDrawStyle::Off,
+        };
+        self.host.print_cfg.device = self.config.prt_dev.clone();
+        if self.config.prt_pag > 0 {
+            self.host.print_cfg.page_lines = self.config.prt_pag;
+        }
+        self.host.print_cfg.line_spacing = self.config.prt_space.max(1);
+        self.host.print_cfg.copies = self.config.prt_cop.max(1);
+        self.host.print_cfg.init_seq = self.config.prt_ini.clone();
+        self.host.print_cfg.top_margin = self.config.prt_top;
+        self.host.print_cfg.bottom_margin = self.config.prt_bot;
+        self.host.print_cfg.left_margin = self.config.prt_left;
+        self.host.print_cfg.right_margin = self.config.prt_right;
+        if !self.config.prt_opt.is_empty() {
+            self.host.print_cfg.options = self.config.prt_opt.clone();
+        }
+        if let Some(bg) = self.config.vid_str.chars().next() {
+            self.host.wm.bg_char = bg;
+        }
+        self.translations = load_translation_table(&self.vm.bootpath, &self.start_dir);
+
+        let has_b = self.config.win_border != 'n';
+        let bstyle = if self.config.win_border == '2' {
+            aurora_tui::BorderStyle::DOUBLE
+        } else {
+            aurora_tui::BorderStyle::SINGLE
+        };
+        let eot_str = if self.config.eot_line.is_empty() {
+            String::from("------ End of Text ------")
+        } else {
+            self.config.eot_line.clone()
+        };
+        let show_tab = self.config.tab_opt.to_ascii_lowercase().contains('a');
+        let edit_bar_ok = self.host.wm.edit_menubar.is_some();
+        let fmgr_bar_ok = self.host.wm.fmgr_menubar.is_some();
+        for &wid in &self.host.wm.z_order_ids().to_vec() {
+            if let Some(w) = self.host.wm.get_mut(wid) {
+                w.has_border = has_b;
+                w.border = bstyle;
+                w.highlight_modified = self.config.mod_line_high;
+                w.highlight_cursor_line = self.config.cur_high;
+                w.eot_string = eot_str.clone();
+                w.show_tab_glyph = show_tab;
+                match w.kind {
+                    WindowKind::Edit => w.apply_style_flags(&self.config.edit_style, edit_bar_ok),
+                    WindowKind::FileManager => {
+                        w.apply_style_flags(&self.config.fmgr_style, fmgr_bar_ok)
+                    }
+                    _ => {}
+                }
+            }
+        }
+        let tw = self.config.tab_width.max(1);
+        let bids = self.vm.buffers.buf_ids().to_vec();
+        for bid in bids {
+            if let Some(b) = self.vm.buffers.get_mut(bid) {
+                b.tab_width = tw;
+            }
+        }
+        self.refresh_all_fmgr_formatting();
+
+        if reloaded_main {
+            self.set_status("Reloaded MAIN.AML & configuration");
+        } else {
+            self.set_status("Reloaded aurora.cfg & TRAN.AML");
+        }
+    }
+
     /// Disegna l'intero schermo 1-a-1 con le schermate Aurora/32:
     /// - Finestre MDI full-screen (Row 0 = Title & Live Status Bar, nessun bordo laterale quando massimizzate)
     /// - Menu bar + pulldown menu con ombra nera (`file.png`, `windows.png`, `mark.png`)
@@ -1670,6 +1789,35 @@ impl AuroraApp {
         if let Some(dv) = &mut self.diff_view {
             render_diff_view(&mut self.host.screen, dv, &self.host.wm.palette);
             return;
+        }
+
+        // Dispatch live AML `<paint>` / `<status>` callbacks for windows opted in via `windowflag "+p/+s"`
+        let event_wins: Vec<(WinId, String, bool, bool)> = self
+            .host
+            .wm
+            .z_order_ids()
+            .iter()
+            .filter_map(|&wid| {
+                let w = self.host.wm.get(wid)?;
+                if w.visible && (w.flag_paint_event || w.flag_status_event) {
+                    Some((wid, w.event_obj.clone(), w.flag_paint_event, w.flag_status_event))
+                } else {
+                    None
+                }
+            })
+            .collect();
+        if !event_wins.is_empty() {
+            let prev_target = self.host.target_win;
+            for (wid, obj, do_paint, do_status) in event_wins {
+                self.host.target_win = Some(wid);
+                if do_paint {
+                    let _ = self.vm.invoke_on_object(&obj, "<paint>", vec![], &mut self.host);
+                }
+                if do_status {
+                    let _ = self.vm.invoke_on_object(&obj, "<status>", vec![], &mut self.host);
+                }
+            }
+            self.host.target_win = prev_target;
         }
 
         // Sincronizza flag modalità `T A U` / `REC` / `L1` / `LG` / `H` / `W` / `L` / `B` / `M` / `S` / `V` sulla finestra Edit attiva
@@ -1778,25 +1926,33 @@ impl AuroraApp {
 
     /// Avvia il loop interattivo reale sul terminale (Windows / Linux / macOS).
     pub fn run_interactive(&mut self) -> Result<()> {
-        let mut raw = RawTerminal::enter()?;
-        let (cols, rows) = raw.size();
+        let raw = std::rc::Rc::new(std::cell::RefCell::new(RawTerminal::enter()?));
+        let (cols, rows) = raw.borrow().size();
         self.host.screen.resize(cols, rows);
         self.resize_all_maximized_windows();
 
-        let mut backend = AnsiTerminalBackend::new(cols, rows);
-        backend.enter()?;
-        let _ = backend.set_title("Aurora-RS (Aurora/32 v3.3)");
+        let backend = std::rc::Rc::new(std::cell::RefCell::new(AnsiTerminalBackend::new(cols, rows)));
+        backend.borrow_mut().enter()?;
+        let _ = backend.borrow_mut().set_title("Aurora-RS (Aurora/32 v3.3)");
+
+        let raw_cb = std::rc::Rc::clone(&raw);
+        let backend_cb = std::rc::Rc::clone(&backend);
+        self.host.modal_driver = Some(Box::new(move |screen| {
+            let diffs = screen.compute_diff();
+            let _ = backend_cb.borrow_mut().present(&diffs, screen.cursor_pos);
+            raw_cb.borrow_mut().read_event().ok()
+        }));
 
         let loop_res = loop {
             self.render();
             let diffs = self.host.screen.compute_diff();
-            if let Err(e) = backend.present(&diffs, self.host.screen.cursor_pos) {
+            if let Err(e) = backend.borrow_mut().present(&diffs, self.host.screen.cursor_pos) {
                 break Err(e);
             }
             if self.should_quit {
                 break Ok(());
             }
-            match raw.read_event() {
+            match raw.borrow_mut().read_event() {
                 Ok(ev) => {
                     self.handle_event(ev);
                     self.vm.poll_timers_and_queue(&mut self.host);
@@ -1823,7 +1979,8 @@ impl AuroraApp {
             }
         };
 
-        let _ = backend.leave();
+        self.host.modal_driver = None;
+        let _ = backend.borrow_mut().leave();
         if self.config.save_history && !self.prompt_history.is_empty() {
             let _ = save_prompt_history_file(&self.prompt_history, &self.start_dir.join("aurora.hst"));
         }

@@ -166,6 +166,21 @@ impl AuroraApp {
             return;
         }
 
+        // Live AML runtime `MOUSE.AML` override dispatch (when no modal dialog/menu is active)
+        let aml_obj = if self.active_window_kind() == Some(WindowKind::FileManager) {
+            "fmgr"
+        } else {
+            "edit"
+        };
+        if self.vm.has_runtime_key_override(aml_obj, event)
+            && let Some(res) = self.vm.dispatch_aml_key(aml_obj, event, &mut self.host)
+        {
+            if let Err(e) = res {
+                self.set_status(&format!("AML mouse error: {e}"));
+            }
+            self.ensure_cursor_visible();
+            return;
+        }
         // Release mouse drag (accept BOTH `<lrelease>` and `<lbuttonup>` — P0 fix + MOUSE.AML stopmark!)
         if event == "<lrelease>" || event == "<lbuttonup>" {
             if let Some(MouseDrag::Mark {
@@ -309,6 +324,9 @@ impl AuroraApp {
             event,
             "<lbutton>" | "<ldouble>" | "<ltriple>" | "<ctrl lbutton>" | "<shift lbutton>"
         ) {
+            if let Some(Err(e)) = self.vm.dispatch_aml_key(aml_obj, event, &mut self.host) {
+                self.set_status(&format!("AML mouse error: {e}"));
+            }
             return;
         }
         if let Some((wid, reg)) = self.host.wm.window_at(x, y) {
@@ -403,8 +421,13 @@ impl AuroraApp {
                     }
                     return;
                 }
-                // Click sulla riga menubar (y == rect.y1 + 1): apre esattamente la voce cliccata!
-                if win.has_menubar && y == win.rect.y1 + 1 {
+                // Click sulla riga menubar: apre esattamente la voce cliccata (rispetta `south_status`)!
+                let bar_y = if (win.maximized && !win.south_status) || (!win.maximized && win.has_border) {
+                    win.rect.y1 + 1
+                } else {
+                    win.rect.y1
+                };
+                if win.has_menubar && y == bar_y {
                     let bar_idx = self.host.wm.menubar_item_at(&win, x).unwrap_or(0);
                     self.open_menubar(bar_idx);
                     return;
@@ -418,12 +441,15 @@ impl AuroraApp {
                     return;
                 }
                 // Click sulla barra drive del File Manager (`<♦>  <C>  <D> ...`)
+                let drv_y = (if win.maximized && win.south_status {
+                    win.rect.y1
+                } else {
+                    win.rect.y1 + 1
+                }) + if win.has_menubar { 1 } else { 0 }
+                    + if win.has_toolbar { 1 } else { 0 };
                 if win.kind == WindowKind::FileManager
                     && !win.fmgr_drives.is_empty()
-                    && y == win.rect.y1
-                        + 1
-                        + if win.has_menubar { 1 } else { 0 }
-                        + if win.has_toolbar { 1 } else { 0 }
+                    && y == drv_y
                     && let Some(drv) = self.host.wm.drive_at(&win, x)
                 {
                     if drv.is_empty() {

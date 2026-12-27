@@ -3325,4 +3325,110 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&tmp);
     }
+
+    #[test]
+    fn m29_nested_aml_modal_dialogs_hot_reload_live_mouse_south_bar_and_paint_event() {
+        let tmp = std::env::temp_dir().join("aurora_rs_m29_test");
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+
+        let f = tmp.join("m29.txt");
+        std::fs::write(&f, "hello\nworld\n").unwrap();
+        let mut app = AuroraApp::boot(&tmp, &tmp, std::slice::from_ref(&f), 96, 28).unwrap();
+        app.host.use_os_clipboard = false;
+        let top_e = app.host.wm.top_window().unwrap();
+        let bid = app.host.wm.get(top_e).unwrap().buf_id.unwrap();
+
+        // 1. Nested interactive AML modal loops (`askbox`, `yncbox`, `dialog` + `getdialog (ref a) (ref b)`)
+        let script = [
+            // For `askbox`: type "Aurora" + Enter
+            ch_key('A'), ch_key('u'), ch_key('r'), ch_key('o'), ch_key('r'), ch_key('a'), key("<enter>"),
+            // For `yncbox`: press 'n' -> "No"
+            ch_key('n'),
+            // For `getdialog`: field 0 has "", type "Alice", Enter advances to field 1, type "ProjX", Enter submits "Ok"
+            ch_key('A'), ch_key('l'), ch_key('i'), ch_key('c'), ch_key('e'), key("<enter>"),
+            ch_key('P'), ch_key('r'), ch_key('o'), ch_key('j'), ch_key('X'), key("<enter>"),
+        ];
+        app.host.modal_scripted_events.extend(script);
+        let aml_modal = r#"
+            object edit
+            function run_modals
+                name = askbox "Name?" "Test" ""
+                ans = yncbox "Sure?" "Confirm"
+                dialog "Form" 50 12
+                field "User:" 2 2 20 ""
+                field "Proj:" 2 4 20 ""
+                u = ""
+                p = ""
+                btn = getdialog (ref u) (ref p)
+                return name + "|" + ans + "|" + btn + "|" + u + "|" + p
+            end
+        "#;
+        app.vm.eval_source("m29_modal.aml", aml_modal, &mut app.host).unwrap();
+        let modal_res = app
+            .vm
+            .invoke_on_object("edit", "run_modals", vec![], &mut app.host)
+            .unwrap()
+            .unwrap();
+        assert_eq!(modal_res.to_aml_string(), "Aurora|No|Ok|Alice|ProjX");
+
+        // 2. `<alt f2>` live hot-reload reloads modified `aurora.cfg` & `TRAN.AML` onto open windows
+        let cfg = aurora_core::EditorConfig {
+            tab_width: 6,
+            vid_str: "+".into(),
+            edit_style: "s".into(),
+            ..Default::default()
+        };
+        cfg.save_config_file(&tmp.join("aurora.cfg")).unwrap();
+        std::fs::write(tmp.join("TRAN.AML"), "set \"brb\" \"be right back\"\n").unwrap();
+        app.handle_event(key("<alt f2>"));
+        assert_eq!(app.config.tab_width, 6);
+        assert_eq!(app.vm.buffers.get(bid).unwrap().tab_width, 6);
+        assert_eq!(app.host.wm.bg_char, '+');
+        assert_eq!(
+            app.translations.immediate.get("brb").map(String::as_str),
+            Some("be right back")
+        );
+
+        // 3. `EditStyle = "s"` places the maximized Title & Status Bar on the south (bottom) row
+        assert!(app.host.wm.get(top_e).unwrap().south_status);
+        app.render();
+        let bottom_row_char = app.host.screen.get_cell(94, 27).unwrap().ch;
+        assert_eq!(bottom_row_char, '▼', "South status bar triangle must render on bottom row 27");
+
+        // 4. Live AML `MOUSE.AML` runtime override intercepts `<rbutton>` & fallback dispatches `<mbutton>`
+        app.vm
+            .eval_source(
+                "m29_mouse.aml",
+                "object edit\nkey <rbutton>\n    say \"AML_RCLICK\"\nend\nkey <mbutton>\n    say \"AML_MCLICK\"\nend\n",
+                &mut app.host,
+            )
+            .unwrap();
+        app.handle_event(aurora_tui::InputEvent::Mouse {
+            aml_name: "<rbutton>".into(),
+            x: 10,
+            y: 5,
+        });
+        assert_eq!(app.host.wm.get(top_e).unwrap().status_msg, "AML_RCLICK");
+        app.handle_event(aurora_tui::InputEvent::Mouse {
+            aml_name: "<mbutton>".into(),
+            x: 10,
+            y: 5,
+        });
+        assert_eq!(app.host.wm.get(top_e).unwrap().status_msg, "AML_MCLICK");
+
+        // 5. Custom AML `<paint>` event fires during `app.render()` when `windowflag "+p"` is set
+        app.vm
+            .eval_source(
+                "m29_paint.aml",
+                "object edit\nkey <paint>\n    say \"PAINT_FIRED\"\nend\n",
+                &mut app.host,
+            )
+            .unwrap();
+        app.host.wm.get_mut(top_e).unwrap().flag_paint_event = true;
+        app.render();
+        assert_eq!(app.host.wm.get(top_e).unwrap().status_msg, "PAINT_FIRED");
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
 }

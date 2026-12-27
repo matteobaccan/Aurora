@@ -480,20 +480,7 @@ impl AuroraApp {
                     Err(e) => self.set_status(&format!("Saved aurora.cfg (session error: {e})")),
                 }
             }
-            MenuAction::RecompileEditor => {
-                let main_aml = self.vm.bootpath.join("MAIN.AML");
-                if main_aml.is_file() {
-                    match self.vm.eval_file(&main_aml, &mut self.host) {
-                        Ok(_) => {
-                            sync_vm_to_tui(&self.vm, &mut self.host.wm);
-                            self.set_status("Reloaded MAIN.AML configuration");
-                        }
-                        Err(e) => self.set_status(&format!("Reload error: {e}")),
-                    }
-                } else {
-                    self.set_status("Standalone mode (no external MAIN.AML to recompile)");
-                }
-            }
+            MenuAction::RecompileEditor => self.reload_editor_configuration(),
             MenuAction::FmgrOptionsDialog => {
                 let f = FormDialog {
                     kind: FormKind::FmgrOptions,

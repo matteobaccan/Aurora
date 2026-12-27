@@ -247,16 +247,25 @@ end
 
 // --- Prompts & Message Boxes (9 functions) ---
 function msgbox (msg title)
+    if __ui_has_modal then
+        return __ui_msgbox (if? msg msg "") (if? title title "Message") "ok"
+    end
     say (if? title (title + ": " + msg) msg)
     return "Ok"
 end
 
 function okbox (msg title)
+    if __ui_has_modal then
+        return __ui_msgbox (if? msg msg "") (if? title title "Ok") "ok"
+    end
     say (if? title (title + ": " + msg) msg)
     return "Ok"
 end
 
 function yncbox (msg title)
+    if __ui_has_modal then
+        return __ui_msgbox (if? msg msg "") (if? title title "Confirm") "ync"
+    end
     say (if? title (title + ": " + msg) msg)
     return "Yes"
 end
@@ -267,13 +276,21 @@ function shortbox (msg title)
 end
 
 function askline (prompt title histname defval)
-    if histname then
+    init = if? defval defval ""
+    if (not init) and histname then
         prev = gethiststr histname
         if prev then
-            return prev
+            init = prev
         end
     end
-    return if? defval defval ""
+    if __ui_has_modal then
+        res = __ui_ask (if? prompt prompt "Input:") (if? title title "Prompt") init
+        if res and histname then
+            addhistory histname res
+        end
+        return res
+    end
+    return init
 end
 
 function askbox (prompt title histname defval)
@@ -352,9 +369,24 @@ function showdialog
 end
 
 function getdialog (v1 v2 v3 v4 v5)
-    __dlg_show
+    btn = __dlg_run
+    if (arg >= 1) then
+        v1 = __dlg_get 0
+    end
+    if (arg >= 2) then
+        v2 = __dlg_get 1
+    end
+    if (arg >= 3) then
+        v3 = __dlg_get 2
+    end
+    if (arg >= 4) then
+        v4 = __dlg_get 3
+    end
+    if (arg >= 5) then
+        v5 = __dlg_get 4
+    end
     onclosedlg
-    return __dlg_get 0
+    return btn
 end
 
 // --- Key Macros (5 functions) ---

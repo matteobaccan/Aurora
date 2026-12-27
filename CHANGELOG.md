@@ -24,6 +24,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - **`Save As` / `Save Block` Line Endings & Live Syntax (`app/edit.rs`)**: append and block saves preserve `b.line_ending`; non-append `Save As` applies `NameStyle` and re-resolves syntax highlighting live.
 - **Incremental Search Next Match & Options (`app/edit.rs`, `app/prompts.rs`)**: `run_incremental_search` respects `search_opts`/`search_block_only`, and `<ctrl i>`/`<ctrl l>` advance to the next match inside I-Search without closing the prompt.
 
+### Added & Fixed (Milestone M29 — Included in `v1.7.0`)
+- **Nested AML Modal Loops (`lib.aml`, `app/host.rs`, `app/mod.rs`)**: added `__ui_has_modal`, `__ui_ask`, `__ui_msgbox`, `__dlg_run`, live `modal_driver` in `run_interactive`, and `run_modal_prompt`/`run_modal_confirm`/`run_modal_form` so external `.AML` scripts calling `askbox`/`msgbox`/`okbox`/`yncbox`/`getdialog` suspend interactively and write back `ref` fields cleanly.
+- **Full `<alt f2>` Live Hot-Reload (`app/mod.rs`, `app/menus.rs`)**: `reload_editor_configuration` reloads `MAIN.AML`, `aurora.cfg`, `TRAN.AML`, palette, menus, key/mouse overrides, and refreshes all open Edit & File Manager windows live.
+- **Live `MOUSE.AML` Override Dispatch (`app/mouse.rs`)**: dynamic AML mouse overrides intercept mouse events immediately and unhandled mouse events fall back to AML handlers.
+- **South Status Bar & `<paint>`/`<status>` Events (`window.rs`, `app/mouse.rs`, `app/mod.rs`)**: added `Window::south_status` (`EditStyle`/`FmgrStyle` `'s'` without `'n'`) with aligned rendering/hit-testing/bars, and dispatched `<paint>`/`<status>` AML callbacks during `render()` for windows with `windowflag "+p/+s"`.
+
 ## [1.6.0] - 2026-12-27
 
 ### Added & Fixed (Milestone M25 — Real Host UI Built-Ins, Extended Shift Stream Marks, Goto Column & FMGR Batch Open)

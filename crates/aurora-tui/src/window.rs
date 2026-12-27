@@ -123,6 +123,8 @@ pub struct Window {
     pub has_hscroll: bool,
     pub has_menubar: bool,
     pub has_toolbar: bool,
+    /// When `true` on a maximized window, the Title & Status Bar renders at the bottom (`y2`) instead of row `0`.
+    pub south_status: bool,
     pub border: BorderStyle,
     pub title: String,
     pub status_msg: String,
@@ -199,6 +201,7 @@ impl Window {
             has_hscroll: false,
             has_menubar: false,
             has_toolbar: false,
+            south_status: false,
             border: BorderStyle::SINGLE,
             title: String::new(),
             status_msg: String::new(),
@@ -347,11 +350,20 @@ impl Window {
             0
         };
         if self.maximized {
-            Rect {
-                x1: self.rect.x1,
-                y1: self.rect.y1 + 1 + menu_offset + tool_offset + ruler_offset + drive_offset,
-                x2: self.rect.x2,
-                y2: self.rect.y2,
+            if self.south_status {
+                Rect {
+                    x1: self.rect.x1,
+                    y1: self.rect.y1 + menu_offset + tool_offset + ruler_offset + drive_offset,
+                    x2: self.rect.x2,
+                    y2: self.rect.y2 - 1,
+                }
+            } else {
+                Rect {
+                    x1: self.rect.x1,
+                    y1: self.rect.y1 + 1 + menu_offset + tool_offset + ruler_offset + drive_offset,
+                    x2: self.rect.x2,
+                    y2: self.rect.y2,
+                }
             }
         } else if self.has_border {
             Rect {
@@ -377,6 +389,7 @@ impl Window {
         let s = style.to_ascii_lowercase();
         self.has_menubar = has_bar_available && s.contains('m');
         self.has_toolbar = s.contains('t');
+        self.south_status = s.contains('s') && !s.contains('n');
         if self.kind == WindowKind::Edit && s.contains('r') {
             self.settings.show_ruler = true;
         }
@@ -402,7 +415,7 @@ impl Window {
         if !self.has_toolbar {
             return None;
         }
-        let base = if self.maximized || self.has_border {
+        let base = if (self.maximized && !self.south_status) || (!self.maximized && self.has_border) {
             self.rect.y1 + 1
         } else {
             self.rect.y1
@@ -451,7 +464,12 @@ impl Window {
             return WindowRegion::Outside;
         }
         if self.maximized {
-            if y == self.rect.y1 {
+            let status_y = if self.south_status {
+                self.rect.y2
+            } else {
+                self.rect.y1
+            };
+            if y == status_y {
                 if x == self.rect.x1 + 1 {
                     return WindowRegion::CloseButton;
                 }
@@ -943,7 +961,7 @@ impl WindowManager {
                     _ => self.edit_menubar.as_ref(),
                 };
                 if let Some(bar) = bar {
-                    let bar_y = if win.maximized || win.has_border {
+                    let bar_y = if (win.maximized && !win.south_status) || (!win.maximized && win.has_border) {
                         win.rect.y1 + 1
                     } else {
                         win.rect.y1
@@ -1014,9 +1032,11 @@ impl WindowManager {
 
             // Classic Aurora File Manager Drive Bar (`<♦>  <C>  <E>  <M>  <T>  <U>`, browse.png!)
             if win.kind == WindowKind::FileManager && !win.fmgr_drives.is_empty() {
-                let dy = win.rect.y1
-                    + 1
-                    + if win.has_menubar { 1 } else { 0 }
+                let dy = (if win.maximized && win.south_status {
+                    win.rect.y1
+                } else {
+                    win.rect.y1 + 1
+                }) + if win.has_menubar { 1 } else { 0 }
                     + if win.has_toolbar { 1 } else { 0 };
                 let dx1 = if win.maximized || !win.has_border {
                     win.rect.x1
@@ -1097,12 +1117,13 @@ fn render_window<'a>(
 
     // 2. Barra titolo / bordi
     if win.maximized {
-        // Exact Aurora/32 maximized full-width Row 0 title + live status bar (edit.png & browse.png!)
+        let status_y = if win.south_status { r.y2 } else { r.y1 };
+        // Exact Aurora/32 maximized full-width Title + Live Status Bar (top or south row!)
         for x in r.x1..=r.x2 {
-            screen.set_cell(x, r.y1, ' ', title_attr);
+            screen.set_cell(x, status_y, ' ', title_attr);
         }
         // Left close dash `─`
-        screen.set_cell(r.x1 + 1, r.y1, '─', ColorAttr::from_fg_bg(7, title_attr.bg()));
+        screen.set_cell(r.x1 + 1, status_y, '─', ColorAttr::from_fg_bg(7, title_attr.bg()));
 
         // Right-side Edit live status indicators (exact match with edit.png, alt+b.png, binary edit.png!)
         let mut right_start = r.x2 - 2;
@@ -1110,7 +1131,7 @@ fn render_window<'a>(
             let rw = win.fmgr_status_right.chars().count() as i32;
             let rx = (r.x2 - 2 - rw).max(r.x1 + 4);
             right_start = rx;
-            screen.write_str(rx, r.y1, &win.fmgr_status_right, title_attr);
+            screen.write_str(rx, status_y, &win.fmgr_status_right, title_attr);
         } else if win.kind == WindowKind::Edit
             && let Some(buf) = win.buf_id.and_then(|bid| buffers.get(bid)) {
                 let (cursor_pos, insert_mode) = win
@@ -1152,7 +1173,7 @@ fn render_window<'a>(
                 let rw = right_status.chars().count() as i32;
                 let rx = (r.x2 - 2 - rw).max(r.x1 + 4);
                 right_start = rx;
-                screen.write_str(rx, r.y1, &right_status, title_attr);
+                screen.write_str(rx, status_y, &right_status, title_attr);
             }
 
         // Left title / status message (smart left-truncation with `...` so filename is ALWAYS visible!)
@@ -1172,12 +1193,12 @@ fn render_window<'a>(
             } else {
                 chars.iter().take(max_left).collect()
             };
-            screen.write_str(r.x1 + 3, r.y1, &display, title_attr);
+            screen.write_str(r.x1 + 3, status_y, &display, title_attr);
         }
 
         // Yellow maximize/restore triangle `▼` at far right (exact match with all 11 screenshots!)
         if r.x2 >= r.x1 + 2 {
-            screen.set_cell(r.x2 - 1, r.y1, '▼', ColorAttr::from_fg_bg(14, title_attr.bg()));
+            screen.set_cell(r.x2 - 1, status_y, '▼', ColorAttr::from_fg_bg(14, title_attr.bg()));
         }
     } else if win.minimized {
         // Minimized 1-row strip at bottom of desktop

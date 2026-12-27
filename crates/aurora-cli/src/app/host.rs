@@ -5,6 +5,8 @@
 use super::*;
 
 
+type ModalDriver = Box<dyn FnMut(&mut VirtualScreen) -> Option<InputEvent>>;
+
 pub struct TuiHost {
     pub screen: VirtualScreen,
     pub wm: WindowManager,
@@ -20,6 +22,10 @@ pub struct TuiHost {
     pub aml_dlg_draft: Option<FormDialog>,
     pub pending_aml_dialog: Option<FormDialog>,
     pub last_dialog_values: Vec<String>,
+    /// Scripted input queue for headless testing of nested AML modal loops (`askbox`/`yncbox`/`getdialog`).
+    pub modal_scripted_events: std::collections::VecDeque<InputEvent>,
+    /// Live terminal callback installed during `run_interactive` for nested AML modal loops.
+    pub modal_driver: Option<ModalDriver>,
 }
 
 impl TuiHost {
@@ -38,6 +44,177 @@ impl TuiHost {
             aml_dlg_draft: None,
             pending_aml_dialog: None,
             last_dialog_values: Vec::new(),
+            modal_scripted_events: std::collections::VecDeque::new(),
+            modal_driver: None,
+        }
+    }
+
+    pub fn has_modal_io(&self) -> bool {
+        self.modal_driver.is_some() || !self.modal_scripted_events.is_empty()
+    }
+
+    pub fn next_modal_event(&mut self) -> Option<InputEvent> {
+        if let Some(ev) = self.modal_scripted_events.pop_front() {
+            return Some(ev);
+        }
+        if let Some(mut drv) = self.modal_driver.take() {
+            let ev = drv(&mut self.screen);
+            self.modal_driver = Some(drv);
+            return ev;
+        }
+        None
+    }
+
+    pub fn run_modal_prompt(&mut self, title: &str, label: &str, initial: &str) -> String {
+        let mut input = initial.to_string();
+        let mut cursor = input.chars().count();
+        loop {
+            render_prompt_dialog_styled(
+                &mut self.screen,
+                title,
+                label,
+                &input,
+                cursor,
+                'd',
+                &self.wm.palette,
+            );
+            let Some(ev) = self.next_modal_event() else {
+                return String::new();
+            };
+            if let InputEvent::Key { aml_name, ch } = ev {
+                match aml_name.as_str() {
+                    "<esc>" => return String::new(),
+                    "<enter>" => return input,
+                    "<left>" => cursor = cursor.saturating_sub(1),
+                    "<right>" => cursor = (cursor + 1).min(input.chars().count()),
+                    "<home>" => cursor = 0,
+                    "<end>" => cursor = input.chars().count(),
+                    "<ctrl u>" | "<alt u>" => {
+                        input.clear();
+                        cursor = 0;
+                    }
+                    "<backspace>" => {
+                        if cursor > 0 {
+                            let mut chars: Vec<char> = input.chars().collect();
+                            chars.remove(cursor - 1);
+                            input = chars.into_iter().collect();
+                            cursor -= 1;
+                        }
+                    }
+                    "<del>" => {
+                        let mut chars: Vec<char> = input.chars().collect();
+                        if cursor < chars.len() {
+                            chars.remove(cursor);
+                            input = chars.into_iter().collect();
+                        }
+                    }
+                    _ => {
+                        if let Some(c) = ch {
+                            let mut chars: Vec<char> = input.chars().collect();
+                            let pos = cursor.min(chars.len());
+                            chars.insert(pos, c);
+                            input = chars.into_iter().collect();
+                            cursor = pos + 1;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    pub fn run_modal_confirm(&mut self, title: &str, msg: &str, buttons: &[&str]) -> String {
+        let n_btns = buttons.len().max(1);
+        let mut selected = 0usize;
+        loop {
+            render_confirm_dialog_buttons(
+                &mut self.screen,
+                title,
+                msg,
+                buttons,
+                selected,
+                &self.wm.palette,
+            );
+            let Some(ev) = self.next_modal_event() else {
+                return buttons.last().copied().unwrap_or("Cancel").to_string();
+            };
+            if let InputEvent::Key { aml_name, ch } = ev {
+                match aml_name.as_str() {
+                    "<esc>" => return buttons.last().copied().unwrap_or("Cancel").to_string(),
+                    "<enter>" => return buttons.get(selected).copied().unwrap_or("Ok").to_string(),
+                    "<left>" | "<shift tab>" => selected = (selected + n_btns - 1) % n_btns,
+                    "<right>" | "<tab>" => selected = (selected + 1) % n_btns,
+                    _ => {
+                        if let Some(c) = ch {
+                            let low = c.to_ascii_lowercase();
+                            if let Some(lbl) = buttons.iter().copied().find(|b| {
+                                b.chars()
+                                    .next()
+                                    .is_some_and(|fc| fc.to_ascii_lowercase() == low)
+                            }) {
+                                return lbl.to_string();
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    pub fn run_modal_form(&mut self, mut form: FormDialog) -> (String, Vec<String>) {
+        let initial_vals: Vec<String> = form.fields.iter().map(|f| f.value.clone()).collect();
+        loop {
+            render_form_dialog(&mut self.screen, &form, &self.wm.palette);
+            let Some(ev) = self.next_modal_event() else {
+                return (String::new(), initial_vals);
+            };
+            if let InputEvent::Key { aml_name, ch } = ev {
+                match aml_name.as_str() {
+                    "<esc>" => return (String::new(), initial_vals),
+                    "<tab>" | "<down>" => form.focus_next(),
+                    "<shift tab>" | "<up>" => form.focus_prev(),
+                    "<backspace>" => {
+                        if let FormFocus::Field(i) = form.focus
+                            && let Some(f) = form.fields.get_mut(i)
+                        {
+                            f.value.pop();
+                        }
+                    }
+                    "<enter>" => match form.focus {
+                        FormFocus::CancelButton => {
+                            let vals = form.fields.iter().map(|f| f.value.clone()).collect();
+                            return (String::new(), vals);
+                        }
+                        FormFocus::Field(0) if form.fields.len() > 1 => {
+                            form.focus = FormFocus::Field(1);
+                        }
+                        _ => {
+                            let vals = form.fields.iter().map(|f| f.value.clone()).collect();
+                            return ("Ok".to_string(), vals);
+                        }
+                    },
+                    _ => {
+                        if let Some(c) = ch {
+                            match form.focus {
+                                FormFocus::Field(i) => {
+                                    if let Some(f) = form.fields.get_mut(i) {
+                                        f.value.push(c);
+                                    }
+                                }
+                                FormFocus::Check(_) if c == ' ' => form.toggle_focused_check(),
+                                _ => {
+                                    let low = c.to_ascii_lowercase();
+                                    for chk in &mut form.checks {
+                                        if chk.hotkey == low {
+                                            chk.checked = !chk.checked;
+                                            break;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -705,6 +882,41 @@ impl HostUi for TuiHost {
                     }
                 }
                 Some(AmlValue::Int(1))
+            }
+            "__ui_has_modal" => Some(AmlValue::from_bool(self.has_modal_io())),
+            "__ui_ask" => {
+                let prompt = a_str(0);
+                let title = a_str(1);
+                let init = a_str(2);
+                let val = self.run_modal_prompt(&title, &prompt, &init);
+                Some(AmlValue::Str(val))
+            }
+            "__ui_msgbox" => {
+                let msg = a_str(0);
+                let title = a_str(1);
+                let kind = a_str(2);
+                let buttons: &[&str] = if kind == "ync" {
+                    &["Yes", "No", "Cancel"]
+                } else {
+                    &["Ok"]
+                };
+                let choice = self.run_modal_confirm(&title, &msg, buttons);
+                Some(AmlValue::Str(choice))
+            }
+            "__dlg_run" => {
+                if let Some(d) = self.aml_dlg_draft.take() {
+                    if self.has_modal_io() {
+                        let (btn, vals) = self.run_modal_form(d);
+                        self.last_dialog_values = vals;
+                        Some(AmlValue::Str(btn))
+                    } else {
+                        self.last_dialog_values = d.fields.iter().map(|f| f.value.clone()).collect();
+                        self.pending_aml_dialog = Some(d);
+                        Some(AmlValue::Str("Ok".into()))
+                    }
+                } else {
+                    Some(AmlValue::Str(String::new()))
+                }
             }
             "__dlg_show" => {
                 if let Some(d) = self.aml_dlg_draft.take() {

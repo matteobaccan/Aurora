@@ -1252,7 +1252,11 @@ impl AmlVm {
         let mut eval_args = Vec::with_capacity(arg_exprs.len());
         let mut ref_indices: Vec<(usize, String)> = Vec::new();
         for (i, ae) in arg_exprs.iter().enumerate() {
-            if let Expr::Ref(inner) = ae {
+            let mut cur = ae;
+            while let Expr::Paren(p) = cur {
+                cur = p;
+            }
+            if let Expr::Ref(inner) = cur {
                 if let Expr::Ident(vname) = &**inner {
                     ref_indices.push((i, vname.clone()));
                 }
