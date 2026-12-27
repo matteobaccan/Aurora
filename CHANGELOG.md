@@ -4,6 +4,15 @@ All notable changes to **Aurora-RS** ([https://github.com/matteobaccan/Aurora](h
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.5.0] - 2026-12-27
+
+### Added & Fixed (Milestone M24 — Live AML Prefix Chords, Window Chrome Styles, `ReplaceOpt`/`SaveDialog`, Open `/n`/`/r`, Prompt Word-Editing & Config Hub Expansion)
+- **Live AML Multi-Key Prefix Chords (`vm.rs`, `app/mod.rs`, `app/menus.rs`)**: added `has_runtime_prefix_chord`, automatic prefix capture in `handle_normal_key`, runtime chord priority in `handle_prefix_chord`, and boot-time AML chord fallback on all unknown chord arms.
+- **Window Chrome Styles (`window.rs`, `app/mod.rs`)**: added `Window::apply_style_flags` (`m`/`t`/`r`/`0`/`1`/`2`/`v`/`h`) wired to `EditStyle` and `FmgrStyle` in Edit, File Manager, and live Config Hub updates.
+- **`ReplaceOpt` & `SaveDialog` Full Wiring (`app/mod.rs`, `app/dialogs.rs`)**: hydrated `search_block_only`/`search_skip_folds` from `SearchOpt`, cleared previous Find/Replace fields when `SaveDialog=false`, and wired `ReplaceOpt` (`i`/`x`/`w`/`b`/`a`) into `open_replace_dialog`.
+- **Open Prompt `/n` & `/r` Flags & Prompt Word-Editing (`app/mod.rs`, `app/prompts.rs`)**: added `open_edit_file_with_full_options` (`/r` reload in place, `/n` force new empty buffer) and `<ctrl left>`, `<ctrl right>`, `<ctrl backspace>`, `<ctrl del>`, `<ctrl u>`/`<alt u>` in Prompts (with `IncrementalSearch` sync).
+- **Config Hub Expansion (`config_hub.rs`, `app/dialogs.rs`)**: added `8b. Search, Sort & Styles` (`CFG_SEC_SEARCH_STYLE`), plus `AutoSec:` in Saving and `VidStr:` in Delimiters with live `bg_char` and window style refresh.
+
 ## [1.4.0] - 2026-12-27
 
 ### Changed & Added (Milestone M23 — Modular `app/`, Live AML `KBD` Dispatch, Complete `CONFIG.AML` Parity & Full `STYLE/*.AML` Chords)

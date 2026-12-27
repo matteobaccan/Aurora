@@ -484,6 +484,36 @@ impl AmlVm {
         false
     }
 
+    /// Checks whether `obj` (or any ancestor in its inheritance chain) has a
+    /// dynamically registered multi-key chord starting with `prefix_key`
+    /// (e.g., `key <ctrl k><x>`).
+    pub fn has_runtime_prefix_chord(&self, obj_name: &str, prefix_key: &str) -> bool {
+        if self.runtime_key_overrides.is_empty() {
+            return false;
+        }
+        let prefix_low = prefix_key.to_ascii_lowercase();
+        let mut stack = vec![obj_name.to_ascii_lowercase()];
+        let mut visited = std::collections::HashSet::new();
+        while let Some(cur) = stack.pop() {
+            if !visited.insert(cur.clone()) {
+                continue;
+            }
+            if self
+                .runtime_key_overrides
+                .iter()
+                .any(|(o, k)| o == &cur && k.starts_with(&prefix_low) && k.len() > prefix_low.len())
+            {
+                return true;
+            }
+            if let Some(obj) = self.objects.get(&cur) {
+                for p in &obj.parents {
+                    stack.push(p.to_ascii_lowercase());
+                }
+            }
+        }
+        false
+    }
+
     /// Dispatches a `key <...>` handler registered on `obj_name` (or its ancestors).
     /// Returns `None` if no matching key handler exists (ignoring `<otherkey>`).
     pub fn dispatch_aml_key(

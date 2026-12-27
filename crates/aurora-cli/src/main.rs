@@ -2688,4 +2688,154 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&tmp);
     }
+
+    #[test]
+    fn m24_live_aml_prefix_chords_window_styles_replace_opt_save_dialog_open_flags_and_prompt_words() {
+        let tmp = std::env::temp_dir().join("aurora_rs_m24_test");
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+
+        let cfg = aurora_core::EditorConfig {
+            edit_style: "mtr2".into(),
+            fmgr_style: "nsv1".into(),
+            search_opt: "ib".into(),
+            replace_opt: "iw".into(),
+            save_dialog: false,
+            ..Default::default()
+        };
+        cfg.save_config_file(&tmp.join("aurora.cfg")).unwrap();
+        let f = tmp.join("m24.txt");
+        std::fs::write(&f, "alpha\nbeta\ngamma\n").unwrap();
+
+        let mut app = AuroraApp::boot(&tmp, &tmp, std::slice::from_ref(&f), 96, 28).unwrap();
+        app.host.use_os_clipboard = false;
+
+        // 1. Window chrome styles (`EditStyle="mtr2"` and `FmgrStyle="nsv1"`)
+        let top_e = app.host.wm.top_window().unwrap();
+        {
+            let w = app.host.wm.get(top_e).unwrap();
+            assert!(w.has_menubar, "EditStyle 'm' must enable menubar");
+            assert!(w.has_toolbar, "EditStyle 't' must enable toolbar");
+            assert!(w.settings.show_ruler, "EditStyle 'r' must enable ruler");
+            assert_eq!(w.border, aurora_tui::BorderStyle::DOUBLE, "EditStyle '2' must set double border");
+        }
+        let fm_w = app.open_file_manager(&tmp).unwrap();
+        {
+            let fw = app.host.wm.get(fm_w).unwrap();
+            assert!(!fw.has_menubar, "FmgrStyle without 'm' must hide menubar");
+            assert!(fw.has_vscroll, "FmgrStyle 'v' must enable vertical scrollbar");
+            assert_eq!(fw.border, aurora_tui::BorderStyle::SINGLE, "FmgrStyle '1' must set single border");
+        }
+        app.handle_event(key("<alt q>")); // back to Edit window
+
+        // 2. `SearchOpt` block flag at boot + `SaveDialog=false` + `ReplaceOpt="iw"`
+        assert!(app.search_block_only, "SearchOpt containing 'b' must set search_block_only");
+        app.last_search = "old_query".into();
+        app.last_replace = "old_repl".into();
+        app.open_find_dialog();
+        {
+            let fd = app.form_dialog.as_ref().unwrap();
+            assert_eq!(fd.fields[0].value, "", "SaveDialog=false must clear previous Find field");
+            assert!(fd.checks[0].checked, "SearchOpt 'i' must check ignore_case");
+            assert!(!fd.checks[1].checked, "SearchOpt without 'x' must uncheck regexp");
+            assert!(fd.checks[4].checked, "SearchOpt 'b' must check block_only");
+        }
+        app.handle_event(key("<esc>"));
+
+        app.open_replace_dialog();
+        {
+            let rd = app.form_dialog.as_ref().unwrap();
+            assert_eq!(rd.fields[0].value, "", "SaveDialog=false must clear previous Replace search");
+            assert_eq!(rd.fields[1].value, "", "SaveDialog=false must clear previous Replace value");
+            assert!(rd.checks[0].checked, "ReplaceOpt 'i' must check ignore_case");
+            assert!(rd.checks[2].checked, "ReplaceOpt 'w' must check whole_word");
+            assert!(!rd.checks[4].checked, "ReplaceOpt without 'a' must uncheck Replace All");
+        }
+        app.handle_event(key("<esc>"));
+
+        // 3. Live AML multi-key prefix chord (`key <ctrl j><z>`)
+        app.vm
+            .eval_source(
+                "live_chord.aml",
+                "object edit\nkey <ctrl j><z>\n    say \"LIVE_CHORD_OK\"\nend\n",
+                &mut app.host,
+            )
+            .unwrap();
+        assert!(app.vm.has_runtime_prefix_chord("edit", "<ctrl j>"));
+        app.handle_event(key("<ctrl j>"));
+        assert_eq!(app.pending_prefix.as_deref(), Some("<ctrl j>"));
+        app.handle_event(ch_key('z'));
+        assert_eq!(app.host.wm.get(top_e).unwrap().status_msg, "LIVE_CHORD_OK");
+
+        // 4. Open Prompt `/r` (reload in place) and `/n` (force new empty buffer)
+        std::fs::write(&f, "reloaded_line\n").unwrap();
+        app.handle_event(key("<alt e>"));
+        for c in format!("{}/r", f.display()).chars() {
+            app.handle_event(ch_key(c));
+        }
+        app.handle_event(key("<enter>"));
+        assert_eq!(app.vm.buffers.current().unwrap().get_text(1, 1, None), "reloaded_line");
+
+        let count_before = app.host.wm.window_count();
+        app.handle_event(key("<alt e>"));
+        for c in format!("{}/n", f.display()).chars() {
+            app.handle_event(ch_key(c));
+        }
+        app.handle_event(key("<enter>"));
+        assert_eq!(app.host.wm.window_count(), count_before + 1);
+        assert_eq!(app.vm.buffers.current().unwrap().get_text(1, 1, None), "");
+
+        // 5. Prompt word editing (`<ctrl left>`, `<ctrl right>`, `<ctrl backspace>`, `<ctrl del>`, `<ctrl u>`)
+        app.handle_event(key("<alt e>"));
+        for c in "one two three".chars() {
+            app.handle_event(ch_key(c));
+        }
+        app.handle_event(key("<ctrl left>")); // before "three"
+        assert_eq!(app.prompt.as_ref().unwrap().cursor, 8);
+        app.handle_event(key("<ctrl backspace>")); // deletes "two "
+        assert_eq!(app.prompt.as_ref().unwrap().input, "one three");
+        assert_eq!(app.prompt.as_ref().unwrap().cursor, 4);
+        app.handle_event(key("<ctrl left>")); // before "one"
+        assert_eq!(app.prompt.as_ref().unwrap().cursor, 0);
+        app.handle_event(key("<ctrl right>")); // after "one " -> before "three"
+        assert_eq!(app.prompt.as_ref().unwrap().cursor, 4);
+        app.handle_event(key("<ctrl del>")); // deletes "three"
+        assert_eq!(app.prompt.as_ref().unwrap().input, "one ");
+        app.handle_event(key("<ctrl u>")); // clears line
+        assert_eq!(app.prompt.as_ref().unwrap().input, "");
+        assert_eq!(app.prompt.as_ref().unwrap().cursor, 0);
+        app.handle_event(key("<esc>"));
+
+        // 6. Config Hub expanded section `CFG_SEC_SEARCH_STYLE`, `AutoSec`, and `VidStr`
+        let mut form_sv = config_hub::build_config_section_dialog(config_hub::CFG_SEC_SAVING, &app.config);
+        form_sv.fields[5].value = "90".into();
+        form_sv.focus = aurora_tui::FormFocus::OkButton;
+        app.form_dialog = Some(form_sv);
+        app.handle_event(key("<enter>"));
+        assert_eq!(app.config.auto_save_secs, 90);
+
+        let mut form_dlm = config_hub::build_config_section_dialog(config_hub::CFG_SEC_DELIM, &app.config);
+        form_dlm.fields[3].value = "#".into();
+        form_dlm.focus = aurora_tui::FormFocus::OkButton;
+        app.form_dialog = Some(form_dlm);
+        app.handle_event(key("<enter>"));
+        assert_eq!(app.config.vid_str, "#");
+        assert_eq!(app.host.wm.bg_char, '#');
+
+        let mut form_ss = config_hub::build_config_section_dialog(config_hub::CFG_SEC_SEARCH_STYLE, &app.config);
+        form_ss.fields[0].value = "ix".into();
+        form_ss.fields[3].value = "3".into(); // DoubleHorz
+        form_ss.fields[4].value = "n".into(); // hide menubar/toolbar
+        form_ss.checks[0].checked = true; // Save Dlg
+        form_ss.focus = aurora_tui::FormFocus::OkButton;
+        app.form_dialog = Some(form_ss);
+        app.handle_event(key("<enter>"));
+        assert_eq!(app.config.search_opt, "ix");
+        assert_eq!(app.line_draw, linedraw::LineDrawStyle::DoubleHorz);
+        assert!(app.config.save_dialog);
+        assert!(!app.host.wm.get(top_e).unwrap().has_menubar);
+        assert!(!app.host.wm.get(top_e).unwrap().has_toolbar);
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
 }

@@ -32,6 +32,7 @@
 | 19 | [19-CONFIG-HUB-FMGR-INTNL-FORMAT-TABOPT-SPEC.md](./19-CONFIG-HUB-FMGR-INTNL-FORMAT-TABOPT-SPEC.md) | Spec for International FMGR Formatting, `FmgrOpt` (`h`/`d`), Reverse Sort, `InsAbove`, Multi-Paragraph `FormatOpt` (`k`/`r`/`j`), `TabOpt` (`o`/`h`), Complete Config Hub (`CFG/*.AML`) & Full `CONFIG.AML` Hydration (**M21 / v1.2.0**) |
 | 20 | [20-WIN32-KEYS-STYLES-LITERAL-CURSOR-UNDO-SPEC.md](./20-WIN32-KEYS-STYLES-LITERAL-CURSOR-UNDO-SPEC.md) | Spec for Win32/Unix Multi-Modifier Keys, `KBD.AML` (`<alt f10>`, `<alt t>`, `<ctrl v>` `askeval`, `<ctrl tab>`), Expanded `STYLE/*.AML`, Binary `NUL` Literal, `BinaryLength` Prefill, Mouse-Mark Undo & Cursor Undo Restoration (**M22 / v1.3.0**) |
 | 21 | [21-MODULAR-APP-LIVE-KBD-CONFIG-STYLE-CHORDS-SPEC.md](./21-MODULAR-APP-LIVE-KBD-CONFIG-STYLE-CHORDS-SPEC.md) | Spec for Modular `app/` Refactor, Live AML `KBD` Key Dispatch, Complete Remaining `CONFIG.AML` Options (`SearchOpt`/`SortOpt`/`LineStyle`/`VidStr`/`AutoSaveSecs`/`Prt*`), `InsAbove` `begabove` & Full WordStar/Brief/MultiEdit Chords (**M23 / v1.4.0**) |
+| 22 | [22-LIVE-CHORDS-WINDOW-STYLES-OPEN-FLAGS-CONFIG-HUB-SPEC.md](./22-LIVE-CHORDS-WINDOW-STYLES-OPEN-FLAGS-CONFIG-HUB-SPEC.md) | Spec for Live AML Prefix Chords, Window Chrome Styles (`EditStyle`/`FmgrStyle`), `ReplaceOpt`/`SaveDialog`, Open `/n`/`/r` Flags, Prompt Word-Editing & Config Hub Expansion (**M24 / v1.5.0**) |
 
 ---
 

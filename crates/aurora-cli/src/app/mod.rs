@@ -13,8 +13,9 @@
 
 use crate::config_hub::{
     CFG_SEC_DEFAULTS, CFG_SEC_DELIM, CFG_SEC_EDITING, CFG_SEC_EDITING2, CFG_SEC_FMGR,
-    CFG_SEC_INTNL, CFG_SEC_MOUSE_PROMPT, CFG_SEC_SAVING, apply_config_section_dialog,
-    build_config_section_dialog, config_hub_entries, lookup_aml_word_help,
+    CFG_SEC_INTNL, CFG_SEC_MOUSE_PROMPT, CFG_SEC_SAVING, CFG_SEC_SEARCH_STYLE,
+    apply_config_section_dialog, build_config_section_dialog, config_hub_entries,
+    lookup_aml_word_help,
 };
 use crate::extras::{
     FileStamp, SessionState, SessionWindow, TranslationTable, complete_path,
@@ -412,6 +413,8 @@ impl AuroraApp {
             HashMap::new()
         };
 
+        let init_search_block_only = config.search_opt.to_ascii_lowercase().contains('b');
+        let init_search_skip_folds = config.search_opt.to_ascii_lowercase().contains('f');
         let mut app = Self {
             vm,
             host,
@@ -430,8 +433,8 @@ impl AuroraApp {
             last_autosave: Instant::now(),
             line_draw: init_line_draw,
             search_opts: init_search_opts,
-            search_block_only: false,
-            search_skip_folds: false,
+            search_block_only: init_search_block_only,
+            search_skip_folds: init_search_skip_folds,
             drag_state: None,
             status_hint: String::new(),
             should_quit: false,
@@ -506,7 +509,12 @@ impl AuroraApp {
                 } else if spec.path.is_dir() && !spec.force_edit {
                     app.open_file_manager(&spec.path)?;
                 } else {
-                    let wid = app.open_edit_file_with_options(&spec.path, spec.binary_len)?;
+                    let wid = app.open_edit_file_with_full_options(
+                        &spec.path,
+                        spec.binary_len,
+                        spec.force_new,
+                        spec.reload,
+                    )?;
                     if spec.hex_view
                         && let Some(w) = app.host.wm.get_mut(wid)
                     {
@@ -577,7 +585,7 @@ impl AuroraApp {
         if let Some(win) = self.host.wm.get_mut(wid) {
             win.maximized = true;
             win.title = fmgr_title;
-            win.has_menubar = has_bar;
+            win.apply_style_flags(&self.config.fmgr_style, has_bar);
             win.has_shadow = false;
             win.fmgr_drives = drives;
             win.fmgr_status_right = status_right;
@@ -601,12 +609,51 @@ impl AuroraApp {
     }
 
     pub fn open_edit_file_with_options(&mut self, path: &Path, binary_len: Option<usize>) -> Result<WinId> {
+        self.open_edit_file_with_full_options(path, binary_len, false, false)
+    }
+
+    pub fn open_edit_file_with_full_options(
+        &mut self,
+        path: &Path,
+        binary_len: Option<usize>,
+        force_new: bool,
+        reload: bool,
+    ) -> Result<WinId> {
         // Classic `CONFIG.AML` `DefExt` probing for extensionless filenames
         let resolved_owned = self.config.resolve_with_def_ext(path);
         let path = resolved_owned.as_path();
 
+        // `/r` Reload flag: reload existing open window in place if present
+        if reload && !force_new && path.is_file() {
+            let canon = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+            let existing = self.host.wm.z_order_ids().iter().copied().find_map(|wid| {
+                let w = self.host.wm.get(wid)?;
+                if w.kind != WindowKind::Edit {
+                    return None;
+                }
+                let bid = w.buf_id?;
+                let bp = PathBuf::from(&self.vm.buffers.get(bid)?.name);
+                if std::fs::canonicalize(&bp).unwrap_or(bp) == canon {
+                    Some((wid, bid))
+                } else {
+                    None
+                }
+            });
+            if let Some((wid, bid)) = existing {
+                if let Some(b) = self.vm.buffers.get_mut(bid) {
+                    b.reload_from_disk(path, TextEncoding::Cp437)?;
+                }
+                if let Some(st) = file_stamp(path) {
+                    self.file_stamps.insert(bid, st);
+                }
+                self.bring_window_to_front_with_focus(wid);
+                self.set_status(&format!("Reloaded {}", path.display()));
+                return Ok(wid);
+            }
+        }
+
         // Classic `CONFIG.AML` `MultCopy`: when false, focus existing open window for same file!
-        if !self.config.mult_copy && path.is_file() {
+        if !force_new && !self.config.mult_copy && path.is_file() {
             let canon = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
             let existing = self.host.wm.z_order_ids().iter().copied().find(|&wid| {
                 self.host
@@ -628,7 +675,7 @@ impl AuroraApp {
             }
         }
 
-        let bid = if path.is_file() {
+        let bid = if !force_new && path.is_file() {
             self.vm
                 .buffers
                 .load_file(path, binary_len, TextEncoding::Cp437)?
@@ -708,6 +755,7 @@ impl AuroraApp {
         } else {
             self.resolve_syntax_for_path(path)
         };
+        let has_edit_bar = self.host.wm.edit_menubar.is_some();
         let wid = self
             .host
             .wm
@@ -721,7 +769,6 @@ impl AuroraApp {
                 aurora_tui::BorderStyle::SINGLE
             };
             win.title = self.config.format_title_name(&path.to_string_lossy());
-            win.has_menubar = false; // Exact match with edit.png: menubar hidden until F10 / Alt+<key>
             win.has_shadow = false;
             win.highlight_modified = self.config.mod_line_high;
             win.highlight_cursor_line = self.config.cur_high;
@@ -732,6 +779,7 @@ impl AuroraApp {
                 self.config.eot_line.clone()
             };
             win.settings = win_settings;
+            win.apply_style_flags(&self.config.edit_style, has_edit_bar);
             win.mode_flags = win.settings.format_mode_flags("");
             win.buf_id = Some(bid);
             win.cursor_id = Some(cid);
@@ -1230,6 +1278,11 @@ impl AuroraApp {
                 self.set_status(&format!("AML key error: {e}"));
             }
             self.ensure_cursor_visible();
+            return;
+        }
+        if self.vm.has_runtime_prefix_chord(aml_obj, key) {
+            self.pending_prefix = Some(key.to_ascii_lowercase());
+            self.set_status(&format!("Prefix {key} ..."));
             return;
         }
         // Style-specific Edit overrides take precedence over global Aurora keys when in Edit mode!

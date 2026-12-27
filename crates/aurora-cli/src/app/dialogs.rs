@@ -283,25 +283,61 @@ impl AuroraApp {
     }
 
     pub fn open_find_dialog(&mut self) {
+        let (init, opts, block_only) = if self.config.save_dialog {
+            (self.last_search.as_str(), self.search_opts, self.search_block_only)
+        } else {
+            let so = if self.config.search_opt.is_empty() {
+                SearchOptions::from_aml_flags("ix")
+            } else {
+                SearchOptions::from_aml_flags(&self.config.search_opt)
+            };
+            ("", so, self.config.search_opt.to_ascii_lowercase().contains('b'))
+        };
         self.form_dialog = Some(FormDialog::find(
-            &self.last_search,
-            self.search_opts.ignore_case,
-            self.search_opts.regexp,
-            self.search_opts.whole_word,
-            self.search_opts.reverse,
-            self.search_block_only,
+            init,
+            opts.ignore_case,
+            opts.regexp,
+            opts.whole_word,
+            opts.reverse,
+            block_only,
         ));
     }
 
     pub fn open_replace_dialog(&mut self) {
+        let (init_find, init_repl) = if self.config.save_dialog {
+            (self.last_search.as_str(), self.last_replace.as_str())
+        } else {
+            ("", "")
+        };
+        let (opts, block_only, replace_all) = if self.config.replace_opt.trim().is_empty() {
+            let opts = if self.config.save_dialog {
+                self.search_opts
+            } else if self.config.search_opt.is_empty() {
+                SearchOptions::from_aml_flags("ix")
+            } else {
+                SearchOptions::from_aml_flags(&self.config.search_opt)
+            };
+            let block_only = if self.config.save_dialog {
+                self.search_block_only
+            } else {
+                self.config.search_opt.to_ascii_lowercase().contains('b')
+            };
+            (opts, block_only, true)
+        } else {
+            let ro = self.config.replace_opt.to_ascii_lowercase();
+            let ro_opts = SearchOptions::from_aml_flags(&ro);
+            let block_only = ro.contains('b') || (self.config.save_dialog && self.search_block_only);
+            let replace_all = ro.contains('a');
+            (ro_opts, block_only, replace_all)
+        };
         self.form_dialog = Some(FormDialog::replace(
-            &self.last_search,
-            &self.last_replace,
-            self.search_opts.ignore_case,
-            self.search_opts.regexp,
-            self.search_opts.whole_word,
-            self.search_block_only,
-            true,
+            init_find,
+            init_repl,
+            opts.ignore_case,
+            opts.regexp,
+            opts.whole_word,
+            block_only,
+            replace_all,
         ));
     }
 
@@ -590,10 +626,40 @@ impl AuroraApp {
                         w.show_tab_glyph = show_tab;
                     }
                 }
-                if sec == CFG_SEC_DELIM && form.checks.first().is_some_and(|c| c.checked) {
-                    let le = self.config.default_line_ending();
-                    if let Some(b) = self.vm.buffers.current_mut() {
-                        b.line_ending = le;
+                if sec == CFG_SEC_DELIM {
+                    self.host.wm.bg_char = self.config.vid_str.chars().next().unwrap_or('░');
+                    if form.checks.first().is_some_and(|c| c.checked) {
+                        let le = self.config.default_line_ending();
+                        if let Some(b) = self.vm.buffers.current_mut() {
+                            b.line_ending = le;
+                        }
+                    }
+                }
+                if sec == CFG_SEC_SEARCH_STYLE {
+                    self.search_opts = if self.config.search_opt.is_empty() {
+                        SearchOptions::from_aml_flags("ix")
+                    } else {
+                        SearchOptions::from_aml_flags(&self.config.search_opt)
+                    };
+                    self.search_block_only = self.config.search_opt.to_ascii_lowercase().contains('b');
+                    self.search_skip_folds = self.config.search_opt.to_ascii_lowercase().contains('f');
+                    self.line_draw = match self.config.line_style {
+                        1 => LineDrawStyle::Single,
+                        2 => LineDrawStyle::Double,
+                        3 => LineDrawStyle::DoubleHorz,
+                        4 => LineDrawStyle::DoubleVert,
+                        _ => LineDrawStyle::Off,
+                    };
+                    let edit_bar_ok = self.host.wm.edit_menubar.is_some();
+                    let fmgr_bar_ok = self.host.wm.fmgr_menubar.is_some();
+                    for &wid in &self.host.wm.z_order_ids().to_vec() {
+                        if let Some(w) = self.host.wm.get_mut(wid) {
+                            match w.kind {
+                                WindowKind::Edit => w.apply_style_flags(&self.config.edit_style, edit_bar_ok),
+                                WindowKind::FileManager => w.apply_style_flags(&self.config.fmgr_style, fmgr_bar_ok),
+                                _ => {}
+                            }
+                        }
                     }
                 }
                 if sec == CFG_SEC_FMGR || sec == CFG_SEC_INTNL {
@@ -1496,6 +1562,7 @@ impl AuroraApp {
             "fmgr" => self.form_dialog = Some(build_config_section_dialog(CFG_SEC_FMGR, &self.config)),
             "mouse" => self.form_dialog = Some(build_config_section_dialog(CFG_SEC_MOUSE_PROMPT, &self.config)),
             "intnl" => self.form_dialog = Some(build_config_section_dialog(CFG_SEC_INTNL, &self.config)),
+            "search_style" => self.form_dialog = Some(build_config_section_dialog(CFG_SEC_SEARCH_STYLE, &self.config)),
             "print" => self.open_print_settings_dialog(),
             "palette" => self.open_palette_picker(),
             "style" => self.open_style_picker(),

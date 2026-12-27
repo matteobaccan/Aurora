@@ -292,6 +292,97 @@ impl AuroraApp {
                     pr.history_idx = None;
                 }
             }
+            "<ctrl left>" => {
+                if let Some(pr) = &mut self.prompt {
+                    let chars: Vec<char> = pr.input.chars().collect();
+                    let mut i = pr.cursor.min(chars.len());
+                    while i > 0 && chars[i - 1].is_whitespace() {
+                        i -= 1;
+                    }
+                    while i > 0 && !chars[i - 1].is_whitespace() {
+                        i -= 1;
+                    }
+                    pr.cursor = i;
+                }
+            }
+            "<ctrl right>" => {
+                if let Some(pr) = &mut self.prompt {
+                    let chars: Vec<char> = pr.input.chars().collect();
+                    let mut i = pr.cursor.min(chars.len());
+                    while i < chars.len() && !chars[i].is_whitespace() {
+                        i += 1;
+                    }
+                    while i < chars.len() && chars[i].is_whitespace() {
+                        i += 1;
+                    }
+                    pr.cursor = i;
+                }
+            }
+            "<ctrl backspace>" => {
+                let mut isearch = None;
+                if let Some(pr) = &mut self.prompt {
+                    let mut chars: Vec<char> = pr.input.chars().collect();
+                    let end = pr.cursor.min(chars.len());
+                    let mut start = end;
+                    while start > 0 && chars[start - 1].is_whitespace() {
+                        start -= 1;
+                    }
+                    while start > 0 && !chars[start - 1].is_whitespace() {
+                        start -= 1;
+                    }
+                    if start < end {
+                        chars.drain(start..end);
+                        pr.input = chars.into_iter().collect();
+                        pr.cursor = start;
+                        pr.history_idx = None;
+                        if pr.kind == PromptKind::IncrementalSearch {
+                            isearch = Some((pr.input.clone(), pr.origin_pos));
+                        }
+                    }
+                }
+                if let Some((q, orig)) = isearch {
+                    self.run_incremental_search(&q, orig);
+                }
+            }
+            "<ctrl del>" => {
+                let mut isearch = None;
+                if let Some(pr) = &mut self.prompt {
+                    let mut chars: Vec<char> = pr.input.chars().collect();
+                    let start = pr.cursor.min(chars.len());
+                    let mut end = start;
+                    while end < chars.len() && !chars[end].is_whitespace() {
+                        end += 1;
+                    }
+                    while end < chars.len() && chars[end].is_whitespace() {
+                        end += 1;
+                    }
+                    if start < end {
+                        chars.drain(start..end);
+                        pr.input = chars.into_iter().collect();
+                        pr.history_idx = None;
+                        if pr.kind == PromptKind::IncrementalSearch {
+                            isearch = Some((pr.input.clone(), pr.origin_pos));
+                        }
+                    }
+                }
+                if let Some((q, orig)) = isearch {
+                    self.run_incremental_search(&q, orig);
+                }
+            }
+            "<ctrl u>" | "<alt u>" => {
+                let mut isearch = None;
+                if let Some(pr) = &mut self.prompt {
+                    pr.input.clear();
+                    pr.cursor = 0;
+                    pr.history_idx = None;
+                    if pr.kind == PromptKind::IncrementalSearch {
+                        isearch = Some((pr.input.clone(), pr.origin_pos));
+                    }
+                }
+                if let Some((q, orig)) = isearch {
+                    self.run_incremental_search(&q, orig);
+                }
+            }
             "<alt f6>" => {
                 // Erase from start of prompt input to cursor
                 if let Some(pr) = &mut self.prompt {
@@ -551,7 +642,12 @@ impl AuroraApp {
                 if spec.reuse_window {
                     self.close_active_window();
                 }
-                if let Ok(wid) = self.open_edit_file_with_options(&full, spec.binary_len) {
+                if let Ok(wid) = self.open_edit_file_with_full_options(
+                    &full,
+                    spec.binary_len,
+                    spec.force_new,
+                    spec.reload,
+                ) {
                     if spec.hex_view
                         && let Some(w) = self.host.wm.get_mut(wid)
                     {

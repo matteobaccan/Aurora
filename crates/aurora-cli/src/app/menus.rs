@@ -687,6 +687,30 @@ impl AuroraApp {
 
     pub(super) fn handle_prefix_chord(&mut self, prefix: &str, key: &str, ch: Option<char>) {
         let low_ch = ch.map(|c| c.to_ascii_lowercase());
+        let aml_obj = if self.active_window_kind() == Some(WindowKind::FileManager) {
+            "fmgr"
+        } else {
+            "edit"
+        };
+        let prefix_low = prefix.to_ascii_lowercase();
+        let mut cands = vec![format!("{prefix_low}{}", key.to_ascii_lowercase())];
+        if let Some(c) = low_ch {
+            let alt_cand = format!("{prefix_low}<{c}>");
+            if !cands.contains(&alt_cand) {
+                cands.push(alt_cand);
+            }
+        }
+        for cand in &cands {
+            if self.vm.has_runtime_key_override(aml_obj, cand)
+                && let Some(res) = self.vm.dispatch_aml_key(aml_obj, cand, &mut self.host)
+            {
+                if let Err(e) = res {
+                    self.set_status(&format!("AML chord error: {e}"));
+                }
+                self.ensure_cursor_visible();
+                return;
+            }
+        }
         if self.key_style == EditorKeyStyle::WordStar {
             match prefix {
                 "<ctrl k>" => {
@@ -703,7 +727,18 @@ impl AuroraApp {
                         (_, Some('w')) => self.open_prompt(PromptKind::SaveBlockAs, "Save marked block to file:", "", "save"),
                         (_, Some('e')) => self.open_prompt(PromptKind::OpenFile, "[file/ibcenz] Open:", "", "open"),
                         (_, Some('q')) => self.request_close_active_window(),
-                        _ => self.set_status(&format!("Unknown WordStar chord <ctrl k>{key}")),
+                        _ => {
+                            for cand in &cands {
+                                if let Some(res) = self.vm.dispatch_aml_key(aml_obj, cand, &mut self.host) {
+                                    if let Err(e) = res {
+                                        self.set_status(&format!("AML chord error: {e}"));
+                                    }
+                                    self.ensure_cursor_visible();
+                                    return;
+                                }
+                            }
+                            self.set_status(&format!("Unknown WordStar chord <ctrl k>{key}"));
+                        }
                     }
                     return;
                 }
@@ -722,7 +757,18 @@ impl AuroraApp {
                         (_, Some('b')) => self.goto_block_boundary(true),
                         (_, Some('k')) => self.goto_block_boundary(false),
                         (_, Some('w')) => self.copy_active_window(),
-                        _ => self.set_status(&format!("Unknown WordStar chord <ctrl q>{key}")),
+                        _ => {
+                            for cand in &cands {
+                                if let Some(res) = self.vm.dispatch_aml_key(aml_obj, cand, &mut self.host) {
+                                    if let Err(e) = res {
+                                        self.set_status(&format!("AML chord error: {e}"));
+                                    }
+                                    self.ensure_cursor_visible();
+                                    return;
+                                }
+                            }
+                            self.set_status(&format!("Unknown WordStar chord <ctrl q>{key}"));
+                        }
                     }
                     return;
                 }
@@ -755,7 +801,18 @@ impl AuroraApp {
                 (_, Some('r')) | ("<ctrl r>", _) => self.start_repkey_capture(),
                 ("<grey+>", _) | ("<ctrl grey+>", _) => self.clip_copy_or_cut(false, false, true),
                 ("<grey*>", _) | ("<ctrl grey*>", _) => self.clip_paste(false, true),
-                _ => self.set_status(&format!("Unknown chord <ctrl k>{key}")),
+                _ => {
+                    for cand in &cands {
+                        if let Some(res) = self.vm.dispatch_aml_key(aml_obj, cand, &mut self.host) {
+                            if let Err(e) = res {
+                                self.set_status(&format!("AML chord error: {e}"));
+                            }
+                            self.ensure_cursor_visible();
+                            return;
+                        }
+                    }
+                    self.set_status(&format!("Unknown chord <ctrl k>{key}"));
+                }
             },
             "<ctrl o>" => match (key, low_ch) {
                 (_, Some('a')) => self.toggle_window_setting('A'),
@@ -771,7 +828,18 @@ impl AuroraApp {
                 (_, Some('w')) if self.key_style == EditorKeyStyle::Brief => self.copy_active_window(),
                 (_, Some('w')) => self.toggle_window_setting('W'),
                 (_, Some('x')) => self.toggle_window_setting('X'),
-                _ => self.set_status(&format!("Unknown chord <ctrl o>{key}")),
+                _ => {
+                    for cand in &cands {
+                        if let Some(res) = self.vm.dispatch_aml_key(aml_obj, cand, &mut self.host) {
+                            if let Err(e) = res {
+                                self.set_status(&format!("AML chord error: {e}"));
+                            }
+                            self.ensure_cursor_visible();
+                            return;
+                        }
+                    }
+                    self.set_status(&format!("Unknown chord <ctrl o>{key}"));
+                }
             },
             "<ctrl q>" => match (key, low_ch) {
                 (_, Some('b')) => self.goto_block_boundary(true),
@@ -784,9 +852,31 @@ impl AuroraApp {
                 (_, Some('y')) => self.handle_edit_key("<f6>", None),
                 (_, Some('p')) => self.handle_normal_key("<ctrl ->", None),
                 (_, Some('q')) | ("<ctrl q>", _) => self.start_repkey_capture(),
-                _ => self.set_status(&format!("Unknown chord <ctrl q>{key}")),
+                _ => {
+                    for cand in &cands {
+                        if let Some(res) = self.vm.dispatch_aml_key(aml_obj, cand, &mut self.host) {
+                            if let Err(e) = res {
+                                self.set_status(&format!("AML chord error: {e}"));
+                            }
+                            self.ensure_cursor_visible();
+                            return;
+                        }
+                    }
+                    self.set_status(&format!("Unknown chord <ctrl q>{key}"));
+                }
             },
-            _ => {}
+            _ => {
+                for cand in &cands {
+                    if let Some(res) = self.vm.dispatch_aml_key(aml_obj, cand, &mut self.host) {
+                        if let Err(e) = res {
+                            self.set_status(&format!("AML chord error: {e}"));
+                        }
+                        self.ensure_cursor_visible();
+                        return;
+                    }
+                }
+                self.set_status(&format!("Unknown chord {prefix}{key}"));
+            }
         }
     }
 

@@ -99,3 +99,4 @@ Legend: `[ ]` To do · `[~]` In progress · `[x]` Completed and tested
 - [x] `<alt f10>`, `<alt t>`, `<ctrl v>` Aurora `askeval`, `<ctrl tab>` prompt completion, expanded `STYLE/*.AML` profiles (`M22`)
 - [x] Binary `NUL` literal (`<ctrl [>` + `<shift f1>`), `/b<BinaryLength>` prefill, undoable mouse marks, and cursor Undo/Redo restoration (`M22`)
 - [x] Modular `app/` architecture (8 submodules), live AML `KBD` key override dispatch, remaining `CONFIG.AML` options (`SearchOpt`/`SortOpt`/`LineStyle`/`VidStr`/`AutoSaveSecs`/`Prt*`), `InsAbove` `begabove`, and full WordStar/Brief/MultiEdit chords (`M23`)
+- [x] Live AML multi-key prefix chords (`has_runtime_prefix_chord` + fallback), window chrome styles (`EditStyle`/`FmgrStyle`), `ReplaceOpt`/`SaveDialog`, Open `/n`/`/r` flags, prompt word-editing (`Ctrl+Left/Right/BkSp/Del/U`), and expanded Config Hub (`8b. Search, Sort & Styles`, `AutoSec`, `VidStr`) (`M24`)

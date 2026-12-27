@@ -16,6 +16,7 @@ pub const CFG_SEC_MOUSE_PROMPT: u8 = 5;
 pub const CFG_SEC_INTNL: u8 = 6;
 pub const CFG_SEC_EDITING2: u8 = 7;
 pub const CFG_SEC_DELIM: u8 = 8;
+pub const CFG_SEC_SEARCH_STYLE: u8 = 9;
 
 /// Returns the classic `CFGMAIN.AML` categories for `Set -> Configuration and Setup..`.
 pub fn config_hub_entries() -> Vec<PopupEntry> {
@@ -29,6 +30,7 @@ pub fn config_hub_entries() -> Vec<PopupEntry> {
         ("6. File Manager Options        (Sort, Case, BootOpt, FmgrOpt, Confirm)", "fmgr"),
         ("7. Mouse, Borders & Prompts    (MouMark/D, WinBorder, PromptStyle, Hist)", "mouse"),
         ("8. International Date & Time   (DateOpt, DateSep, TimeOpt, ThousSep, Lang)", "intnl"),
+        ("8b. Search, Sort & Styles      (SearchOpt, ReplaceOpt, SortOpt, Styles)", "search_style"),
         ("9. Printer Settings            (Device, PageLen, Header/Footer, Flags)", "print"),
         ("10. Color Palette              (6 VGA Themes with Live Preview)", "palette"),
         ("11. Keyboard Style             (Aurora/CUA/Brief/WordStar/QEdit/ME/WP)", "style"),
@@ -115,6 +117,7 @@ pub fn build_config_section_dialog(section: u8, cfg: &EditorConfig) -> FormDialo
                 FormField { label: "BakExt:".into(), value: cfg.backup_ext.clone() },
                 FormField { label: "AutoMin:".into(), value: cfg.auto_save_mins.to_string() },
                 FormField { label: "DefExt:".into(), value: cfg.def_ext.clone() },
+                FormField { label: "AutoSec:".into(), value: cfg.auto_save_secs.to_string() },
             ],
             checks: vec![
                 FormCheck { label: "Auto folds".into(), checked: cfg.auto_load_folds, hotkey: 'f' },
@@ -128,6 +131,7 @@ pub fn build_config_section_dialog(section: u8, cfg: &EditorConfig) -> FormDialo
                 FormField { label: "LineDlm:".into(), value: cfg.line_dlm.clone() },
                 FormField { label: "NameSty:".into(), value: cfg.name_style.to_string() },
                 FormField { label: "EOTLine:".into(), value: cfg.eot_line.clone() },
+                FormField { label: "VidStr:".into(), value: cfg.vid_str.clone() },
             ],
             checks: vec![
                 FormCheck { label: "Apply to current buf".into(), checked: true, hotkey: 'a' },
@@ -167,6 +171,22 @@ pub fn build_config_section_dialog(section: u8, cfg: &EditorConfig) -> FormDialo
                 FormCheck { label: "Save Hist".into(), checked: cfg.save_history, hotkey: 'h' },
                 FormCheck { label: "Save Pos".into(), checked: cfg.save_position, hotkey: 'p' },
                 FormCheck { label: "Save Mac".into(), checked: cfg.save_mac, hotkey: 'm' },
+            ],
+            focus: FormFocus::Field(0),
+        },
+        CFG_SEC_SEARCH_STYLE => FormDialog {
+            kind: FormKind::ConfigSection(CFG_SEC_SEARCH_STYLE),
+            title: "Search, Sort & Window Styles".into(),
+            fields: vec![
+                FormField { label: "SearchOpt:".into(), value: cfg.search_opt.clone() },
+                FormField { label: "ReplOpt:".into(), value: cfg.replace_opt.clone() },
+                FormField { label: "SortOpt:".into(), value: cfg.sort_opt.clone() },
+                FormField { label: "LineSty:".into(), value: cfg.line_style.to_string() },
+                FormField { label: "EditSty:".into(), value: cfg.edit_style.clone() },
+                FormField { label: "FmgrSty:".into(), value: cfg.fmgr_style.clone() },
+            ],
+            checks: vec![
+                FormCheck { label: "Save Dlg".into(), checked: cfg.save_dialog, hotkey: 's' },
             ],
             focus: FormFocus::Field(0),
         },
@@ -277,6 +297,9 @@ pub fn apply_config_section_dialog(section: u8, form: &FormDialog, cfg: &mut Edi
             if let Some(f) = form.fields.get(4) {
                 cfg.def_ext = f.value.trim().to_string();
             }
+            if let Some(v) = form.fields.get(5).and_then(|f| f.value.trim().parse::<u64>().ok()) {
+                cfg.auto_save_secs = v;
+            }
             cfg.auto_load_folds = form.checks.first().is_some_and(|c| c.checked);
             format!("Updated saving options (SaveOpt=\"{}\")", cfg.save_opt)
         }
@@ -296,6 +319,9 @@ pub fn apply_config_section_dialog(section: u8, form: &FormDialog, cfg: &mut Edi
             }
             if let Some(f) = form.fields.get(2) {
                 cfg.eot_line = f.value.clone();
+            }
+            if let Some(f) = form.fields.get(3) {
+                cfg.vid_str = f.value.clone();
             }
             format!(
                 "Updated LineDlm={} NameStyle='{}'",
@@ -372,6 +398,31 @@ pub fn apply_config_section_dialog(section: u8, form: &FormDialog, cfg: &mut Edi
             format!(
                 "Updated Mouse='{}/{}' Border='{}' Prompt='{}'",
                 cfg.mou_mark, cfg.mou_mark_d, cfg.win_border, cfg.prompt_style
+            )
+        }
+        CFG_SEC_SEARCH_STYLE => {
+            if let Some(f) = form.fields.first() {
+                cfg.search_opt = f.value.trim().to_ascii_lowercase();
+            }
+            if let Some(f) = form.fields.get(1) {
+                cfg.replace_opt = f.value.trim().to_ascii_lowercase();
+            }
+            if let Some(f) = form.fields.get(2) {
+                cfg.sort_opt = f.value.trim().to_ascii_lowercase();
+            }
+            if let Some(v) = form.fields.get(3).and_then(|f| f.value.trim().parse::<u8>().ok()) {
+                cfg.line_style = v.min(4);
+            }
+            if let Some(f) = form.fields.get(4) {
+                cfg.edit_style = f.value.trim().to_ascii_lowercase();
+            }
+            if let Some(f) = form.fields.get(5) {
+                cfg.fmgr_style = f.value.trim().to_ascii_lowercase();
+            }
+            cfg.save_dialog = form.checks.first().is_some_and(|c| c.checked);
+            format!(
+                "Updated Search={} Repl={} Sort={} EditSty={} FmgrSty={}",
+                cfg.search_opt, cfg.replace_opt, cfg.sort_opt, cfg.edit_style, cfg.fmgr_style
             )
         }
         _ => {

@@ -370,6 +370,33 @@ impl Window {
         }
     }
 
+    /// Applies classic Aurora/32 `EditStyle` / `FmgrStyle` window chrome flags
+    /// (`m`=menubar, `t`=toolbar, `r`=ruler, `0`=borderless, `1`=single border,
+    /// `2`=double border, `v`=vertical scrollbar, `h`=horizontal scrollbar).
+    pub fn apply_style_flags(&mut self, style: &str, has_bar_available: bool) {
+        let s = style.to_ascii_lowercase();
+        self.has_menubar = has_bar_available && s.contains('m');
+        self.has_toolbar = s.contains('t');
+        if self.kind == WindowKind::Edit && s.contains('r') {
+            self.settings.show_ruler = true;
+        }
+        if s.contains('0') {
+            self.has_border = false;
+        } else if s.contains('2') {
+            self.has_border = true;
+            self.border = BorderStyle::DOUBLE;
+        } else if s.contains('1') {
+            self.has_border = true;
+            self.border = BorderStyle::SINGLE;
+        }
+        if s.contains('v') {
+            self.has_vscroll = true;
+        }
+        if s.contains('h') {
+            self.has_hscroll = true;
+        }
+    }
+
     /// Row coordinate of the optional interactive toolbar (`Window -> Tool Bar` / `Ctrl+F8`).
     pub fn toolbar_y(&self) -> Option<i32> {
         if !self.has_toolbar {
