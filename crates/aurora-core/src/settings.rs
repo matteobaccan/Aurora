@@ -229,6 +229,35 @@ pub struct EditorConfig {
     pub name_style: char,
     /// Default window placement when opening files (`CONFIG.AML` `OpenOpt`: `'e'`/`'z'` max, `'c'` cascade, `'h'` horz, `'v'` vert).
     pub open_opt: char,
+    /// Default search option flags (`CONFIG.AML` `SearchOpt`, e.g. `"gi"`).
+    pub search_opt: String,
+    /// Default replace option flags (`CONFIG.AML` `ReplaceOpt`).
+    pub replace_opt: String,
+    /// Default sort option flags (`CONFIG.AML` `SortOpt`, e.g. `"ac"`, `"i"`, `"d"`, `"n"`).
+    pub sort_opt: String,
+    /// Default line draw style (`CONFIG.AML` `LineStyle`, 0=Off, 1=Single, 2=Double, 3=HorzDouble, 4=VertDouble).
+    pub line_style: u8,
+    /// Desktop background fill character/string (`CONFIG.AML` `VidStr`).
+    pub vid_str: String,
+    /// Remember dialog box fields (`CONFIG.AML` `SaveDialog`).
+    pub save_dialog: bool,
+    /// Edit window style flags (`CONFIG.AML` `EditStyle`).
+    pub edit_style: String,
+    /// File Manager window style flags (`CONFIG.AML` `FmgrStyle`).
+    pub fmgr_style: String,
+    /// Classic `CONFIG.AML` `AutoSave` interval in **seconds** (0 = use `auto_save_mins` or disabled).
+    pub auto_save_secs: u64,
+    /// Printer settings hydrated from `CONFIG.AML` (`Prt*`).
+    pub prt_dev: String,
+    pub prt_pag: usize,
+    pub prt_space: usize,
+    pub prt_cop: usize,
+    pub prt_ini: String,
+    pub prt_top: usize,
+    pub prt_bot: usize,
+    pub prt_left: usize,
+    pub prt_right: usize,
+    pub prt_opt: String,
 }
 
 impl Default for EditorConfig {
@@ -292,6 +321,25 @@ impl Default for EditorConfig {
             line_dlm: if cfg!(windows) { "0D0A".into() } else { "0A".into() },
             name_style: ' ',
             open_opt: 'e',
+            search_opt: "gi".into(),
+            replace_opt: String::new(),
+            sort_opt: "ac".into(),
+            line_style: 0,
+            vid_str: String::new(),
+            save_dialog: true,
+            edit_style: "n".into(),
+            fmgr_style: "nsvm".into(),
+            auto_save_secs: 0,
+            prt_dev: "prn".into(),
+            prt_pag: 0,
+            prt_space: 1,
+            prt_cop: 1,
+            prt_ini: String::new(),
+            prt_top: 0,
+            prt_bot: 0,
+            prt_left: 0,
+            prt_right: 0,
+            prt_opt: "hpe".into(),
         }
     }
 }
@@ -492,7 +540,26 @@ impl EditorConfig {
              DateSep={}\n\
              TimeOpt={}\n\
              TimeSep={}\n\
-             ThousandSep={}\n",
+             ThousandSep={}\n\
+             SearchOpt={}\n\
+             ReplaceOpt={}\n\
+             SortOpt={}\n\
+             LineStyle={}\n\
+             VidStr={}\n\
+             SaveDialog={}\n\
+             EditStyle={}\n\
+             FmgrStyle={}\n\
+             AutoSaveSecs={}\n\
+             PrtDev={}\n\
+             PrtPag={}\n\
+             PrtSpace={}\n\
+             PrtCop={}\n\
+             PrtIni={}\n\
+             PrtTop={}\n\
+             PrtBot={}\n\
+             PrtLeft={}\n\
+             PrtRight={}\n\
+             PrtOpt={}\n",
             self.default_set,
             self.lmargin,
             self.rmargin,
@@ -550,6 +617,25 @@ impl EditorConfig {
             self.time_opt,
             self.time_sep,
             self.thousand_sep,
+            self.search_opt,
+            self.replace_opt,
+            self.sort_opt,
+            self.line_style,
+            self.vid_str,
+            u8::from(self.save_dialog),
+            self.edit_style,
+            self.fmgr_style,
+            self.auto_save_secs,
+            self.prt_dev,
+            self.prt_pag,
+            self.prt_space,
+            self.prt_cop,
+            self.prt_ini,
+            self.prt_top,
+            self.prt_bot,
+            self.prt_left,
+            self.prt_right,
+            self.prt_opt,
         );
         std::fs::write(path, out)
     }
@@ -632,6 +718,25 @@ impl EditorConfig {
                 "TimeOpt" if !val.is_empty() => self.time_opt = val.to_ascii_lowercase(),
                 "TimeSep" => { if let Some(c) = val.chars().next() { self.time_sep = c; } }
                 "ThousandSep" => { if let Some(c) = v.chars().next() { self.thousand_sep = c; } }
+                "SearchOpt" => self.search_opt = val.to_ascii_lowercase(),
+                "ReplaceOpt" => self.replace_opt = val.to_ascii_lowercase(),
+                "SortOpt" => self.sort_opt = val.to_ascii_lowercase(),
+                "LineStyle" => { if let Ok(n) = val.parse::<u8>() { self.line_style = n.min(4); } }
+                "VidStr" => self.vid_str = v.to_string(),
+                "SaveDialog" => self.save_dialog = as_bool(val),
+                "EditStyle" => self.edit_style = val.to_ascii_lowercase(),
+                "FmgrStyle" => self.fmgr_style = val.to_ascii_lowercase(),
+                "AutoSaveSecs" => { if let Ok(n) = val.parse::<u64>() { self.auto_save_secs = n; } }
+                "PrtDev" if !val.is_empty() => self.prt_dev = val.to_string(),
+                "PrtPag" => { if let Ok(n) = val.parse::<usize>() { self.prt_pag = n; } }
+                "PrtSpace" => { if let Ok(n) = val.parse::<usize>() { self.prt_space = n.max(1); } }
+                "PrtCop" => { if let Ok(n) = val.parse::<usize>() { self.prt_cop = n.max(1); } }
+                "PrtIni" => self.prt_ini = v.to_string(),
+                "PrtTop" => { if let Ok(n) = val.parse::<usize>() { self.prt_top = n; } }
+                "PrtBot" => { if let Ok(n) = val.parse::<usize>() { self.prt_bot = n; } }
+                "PrtLeft" => { if let Ok(n) = val.parse::<usize>() { self.prt_left = n; } }
+                "PrtRight" => { if let Ok(n) = val.parse::<usize>() { self.prt_right = n; } }
+                "PrtOpt" => self.prt_opt = val.to_ascii_lowercase(),
                 _ => {}
             }
         }

@@ -4,6 +4,19 @@ All notable changes to **Aurora-RS** ([https://github.com/matteobaccan/Aurora](h
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.4.0] - 2026-12-27
+
+### Changed & Added (Milestone M23 — Modular `app/`, Live AML `KBD` Dispatch, Complete `CONFIG.AML` Parity & Full `STYLE/*.AML` Chords)
+- **Modular `crates/aurora-cli/src/app/` Architecture**: split monolithic `app.rs` (~10,969 lines) into 8 cohesive submodules (`mod.rs`, `host.rs`, `prompts.rs`, `menus.rs`, `fmgr_ui.rs`, `edit.rs`, `mouse.rs`, `dialogs.rs`) with zero behavioral regressions.
+- **Live AML `KBD.AML` Key Dispatch (`vm.rs`, `app/`)**: added `runtime_key_overrides`, `has_runtime_key_override`, and `dispatch_aml_key` so dynamic `key <...>` bindings evaluated after boot override native dispatch immediately, and unmatched boot-time AML key bindings execute automatically via fallback.
+- **Complete Remaining `CONFIG.AML` Variables & Semantics (`settings.rs`, `app/`)**:
+  - Added persistence & VM hydration for `SearchOpt`, `ReplaceOpt`, `SortOpt`, `LineStyle`, `VidStr`, `SaveDialog`, `EditStyle`, `FmgrStyle`, `AutoSaveSecs`, and all `Prt*` printer options (`PrtDev`/`PrtPag`/`PrtSpace`/`PrtCop`/`PrtIni`/`PrtTop`/`PrtBot`/`PrtLeft`/`PrtRight`/`PrtOpt`).
+  - Wired `SearchOpt`, `LineStyle`, `VidStr` (desktop background fill char), `Prt*` defaults, `AutoSaveSecs` (seconds), and `SortOpt` (Sort dialog checkboxes) live.
+  - Wired `InsAbove` (`begabove` from `EXT.AML` L1347) on `<alt c>`, `<alt m>`, and `clip_paste` for `MarkType::Line` blocks.
+- **Full `STYLE/*.AML` Multi-Key Chords (`app/menus.rs`)**:
+  - Added complete WordStar `<ctrl k>` (`b/k/c/v/y/h/d/s/x/r/w/e/q`) and `<ctrl q>` (`f/a/e/x/r/c/s/d/y/p/b/k/w`) chords.
+  - Added Brief `<ctrl o><w>` (`copywin`) and MultiEdit `<ctrl q><c>` (`copywin`).
+
 ## [1.3.0] - 2026-12-27
 
 ### Added & Fixed (Milestone M22 — Win32/Unix Multi-Modifier Keys, `KBD.AML` & `STYLE/*.AML` Parity, Binary Literal `NUL`, Mouse-Mark Undo & Cursor Undo Restoration)

@@ -1,0 +1,658 @@
+// Copyright (c) 2026 Matteo Baccan
+// https://github.com/matteobaccan/Aurora
+// SPDX-License-Identifier: MIT
+
+use super::*;
+
+
+pub struct TuiHost {
+    pub screen: VirtualScreen,
+    pub wm: WindowManager,
+    pub messages: Vec<String>,
+    pub headless: HeadlessBackend,
+    pub fallback_clipboard: String,
+    pub use_os_clipboard: bool,
+    pub print_cfg: PrintConfig,
+    pub target_win: Option<WinId>,
+    pub pan_x: i32,
+    pub pan_y: i32,
+    /// Draft AML Dialog Builder (`dialog`/`field`/`groupbox`/`showdialog`).
+    pub aml_dlg_draft: Option<FormDialog>,
+    pub pending_aml_dialog: Option<FormDialog>,
+    pub last_dialog_values: Vec<String>,
+}
+
+impl TuiHost {
+    pub fn new(cols: u16, rows: u16) -> Self {
+        Self {
+            screen: VirtualScreen::new(cols, rows),
+            wm: WindowManager::new(),
+            messages: Vec::new(),
+            headless: HeadlessBackend::new(cols, rows),
+            fallback_clipboard: String::new(),
+            use_os_clipboard: true,
+            print_cfg: PrintConfig::default(),
+            target_win: None,
+            pan_x: 0,
+            pan_y: 0,
+            aml_dlg_draft: None,
+            pending_aml_dialog: None,
+            last_dialog_values: Vec::new(),
+        }
+    }
+
+    pub(super) fn effective_win(&self) -> Option<WinId> {
+        self.target_win
+            .filter(|&w| self.wm.get(w).is_some())
+            .or_else(|| self.wm.top_window())
+    }
+}
+
+impl HostUi for TuiHost {
+    fn on_say(&mut self, msg: &str) {
+        self.messages.push(msg.to_string());
+        if let Some(top) = self.wm.top_window()
+            && let Some(w) = self.wm.get_mut(top) {
+                w.status_msg = msg.to_string();
+            }
+    }
+
+    fn on_set_title(&mut self, title: &str) {
+        let _ = self.headless.set_title(title);
+    }
+
+    fn on_beep(&mut self, _freq: i32, _ms: i32) {
+        let _ = self.headless.beep();
+    }
+
+    fn vid_cols(&self) -> i32 {
+        self.screen.width as i32
+    }
+
+    fn vid_rows(&self) -> i32 {
+        self.screen.height as i32
+    }
+
+    fn get_system_clipboard(&mut self) -> Option<String> {
+        if self.use_os_clipboard
+            && let Some(s) = get_system_clipboard() {
+                return Some(s);
+            }
+        if !self.fallback_clipboard.is_empty() {
+            Some(self.fallback_clipboard.clone())
+        } else {
+            None
+        }
+    }
+
+    fn set_system_clipboard(&mut self, text: &str) -> bool {
+        self.fallback_clipboard = text.to_string();
+        if self.use_os_clipboard {
+            set_system_clipboard(text)
+        } else {
+            true
+        }
+    }
+
+    fn call_ui_builtin(&mut self, name: &str, args: &[AmlValue]) -> Option<AmlValue> {
+        let a_str = |i: usize| args.get(i).map(|v| v.to_aml_string()).unwrap_or_default();
+        let a_int = |i: usize| args.get(i).map(|v| v.to_int()).unwrap_or(0);
+        let desktop = Rect {
+            x1: 0,
+            y1: 0,
+            x2: (self.screen.width as i32 - 1).max(10),
+            y2: (self.screen.height as i32 - 1).max(5),
+        };
+
+        let win_arg = |i: usize, this: &TuiHost| -> Option<WinId> {
+            args.get(i)
+                .map(|v| v.to_int())
+                .filter(|&n| n > 0)
+                .map(|n| WinId::new(n as u32))
+                .or_else(|| this.effective_win())
+        };
+
+        match name {
+            "createwindow" => {
+                let id = self.wm.create_window(desktop);
+                self.target_win = Some(id);
+                Some(AmlValue::Int(id.as_u32() as i32))
+            }
+            "destroywindow" => {
+                let target = win_arg(0, self);
+                let ok = target.is_some_and(|w| self.wm.destroy_window(w));
+                if self.target_win == target {
+                    self.target_win = self.wm.top_window();
+                }
+                Some(AmlValue::from_bool(ok))
+            }
+            "getcurrwin" => Some(AmlValue::Int(
+                self.effective_win().map(|w| w.as_u32() as i32).unwrap_or(0),
+            )),
+            "getbotwin" => Some(AmlValue::Int(
+                self.wm.bottom_window().map(|w| w.as_u32() as i32).unwrap_or(0),
+            )),
+            "getwincount" => Some(AmlValue::Int(self.wm.window_count() as i32)),
+            "getnextwin" => Some(AmlValue::Int(
+                self.wm.next_window().map(|w| w.as_u32() as i32).unwrap_or(0),
+            )),
+            "getprevwin" => Some(AmlValue::Int(
+                self.wm.prev_window().map(|w| w.as_u32() as i32).unwrap_or(0),
+            )),
+            "setnextwin" => {
+                let cur = self.effective_win();
+                let next = WinId::new(a_int(0) as u32);
+                let ok = cur.is_some_and(|c| self.wm.set_next_win(c, next));
+                Some(AmlValue::from_bool(ok))
+            }
+            "setprevwin" => {
+                let cur = self.effective_win();
+                let prev = WinId::new(a_int(0) as u32);
+                let ok = cur.is_some_and(|c| self.wm.set_prev_win(c, prev));
+                Some(AmlValue::from_bool(ok))
+            }
+            "gotowindow" => {
+                let id = WinId::new(a_int(0) as u32);
+                let bring = args.get(1).is_some_and(|v| v.is_truthy());
+                if self.wm.get(id).is_some() {
+                    self.target_win = Some(id);
+                    if bring {
+                        self.wm.bring_to_front(id);
+                    }
+                    Some(AmlValue::Int(1))
+                } else {
+                    Some(AmlValue::Int(0))
+                }
+            }
+            "window?" => {
+                let id = WinId::new(a_int(0) as u32);
+                Some(AmlValue::from_bool(self.wm.get(id).is_some()))
+            }
+            "frame?" => {
+                let id = win_arg(0, self);
+                let has_frame = id
+                    .and_then(|w| self.wm.get(w))
+                    .is_some_and(|w| !w.maximized && w.has_border);
+                Some(AmlValue::from_bool(has_frame))
+            }
+            "getborder" => {
+                let has = win_arg(0, self)
+                    .and_then(|w| self.wm.get(w))
+                    .is_some_and(|w| w.has_border);
+                Some(AmlValue::Str(if has { "1".into() } else { String::new() }))
+            }
+            "getparent" => {
+                let p = win_arg(0, self)
+                    .and_then(|w| self.wm.get(w))
+                    .and_then(|w| w.parent)
+                    .map(|id| id.as_u32() as i32)
+                    .unwrap_or(0);
+                Some(AmlValue::Int(p))
+            }
+            "setparent" => {
+                let parent_id = a_int(0);
+                if let Some(cur) = self.effective_win()
+                    && let Some(w) = self.wm.get_mut(cur)
+                {
+                    w.parent = if parent_id > 0 {
+                        Some(WinId::new(parent_id as u32))
+                    } else {
+                        None
+                    };
+                }
+                Some(AmlValue::Int(1))
+            }
+            "getchild" => {
+                let ch = win_arg(0, self)
+                    .and_then(|w| self.wm.children_of(w).into_iter().next())
+                    .map(|id| id.as_u32() as i32)
+                    .unwrap_or(0);
+                Some(AmlValue::Int(ch))
+            }
+            "getcolor" => {
+                let slot = a_int(0).max(1) as usize;
+                Some(AmlValue::Int(self.wm.palette.get(slot).0 as i32))
+            }
+            "getcoord" => {
+                let which = a_str(0).to_ascii_lowercase();
+                let r = win_arg(1, self)
+                    .and_then(|w| self.wm.get(w))
+                    .map(|w| w.rect)
+                    .unwrap_or(desktop);
+                let val = match which.as_str() {
+                    "x" | "x1" => r.x1,
+                    "y" | "y1" => r.y1,
+                    "x2" | "r" => r.x2,
+                    "y2" | "b" => r.y2,
+                    "w" => r.width(),
+                    "h" => r.height(),
+                    _ => r.x1,
+                };
+                Some(AmlValue::Int(val))
+            }
+            "getwinbuf" => Some(AmlValue::Int(
+                win_arg(0, self)
+                    .and_then(|w| self.wm.get(w))
+                    .and_then(|w| w.buf_id)
+                    .map(|b| b.as_u32() as i32)
+                    .unwrap_or(0),
+            )),
+            "getwincurs" => Some(AmlValue::Int(
+                win_arg(0, self)
+                    .and_then(|w| self.wm.get(w))
+                    .and_then(|w| w.cursor_id)
+                    .map(|c| c.as_u32() as i32)
+                    .unwrap_or(0),
+            )),
+            "getwinobj" => Some(AmlValue::Str(
+                win_arg(0, self)
+                    .and_then(|w| self.wm.get(w))
+                    .map(|w| w.event_obj.clone())
+                    .unwrap_or_default(),
+            )),
+            "getwinctrl" => Some(AmlValue::Str(
+                win_arg(0, self)
+                    .and_then(|w| self.wm.get(w))
+                    .map(|w| w.title_controls.clone())
+                    .unwrap_or_default(),
+            )),
+            "getwinscr" => Some(AmlValue::Int(
+                win_arg(0, self)
+                    .and_then(|w| self.wm.get(w))
+                    .map(|w| i32::from(w.visible))
+                    .unwrap_or(0),
+            )),
+            "windowflag" => {
+                let spec = a_str(0);
+                let wid = win_arg(1, self);
+                if let Some(id) = wid
+                    && let Some(w) = self.wm.get_mut(id)
+                {
+                    let low = spec.to_ascii_lowercase();
+                    if low.contains('?') {
+                        let mut out = String::new();
+                        if w.settings.hex_view {
+                            out.push('h');
+                        }
+                        if w.flag_paint_event {
+                            out.push('p');
+                        }
+                        if w.flag_status_event {
+                            out.push('s');
+                        }
+                        if w.resizable {
+                            out.push('z');
+                        }
+                        return Some(AmlValue::Str(out));
+                    }
+                    let mut sign = true;
+                    for ch in low.chars() {
+                        match ch {
+                            '+' => sign = true,
+                            '-' => sign = false,
+                            'h' => w.settings.hex_view = sign,
+                            'p' => w.flag_paint_event = sign,
+                            's' => w.flag_status_event = sign,
+                            'z' => w.resizable = sign,
+                            'm' => w.maximized = sign,
+                            _ => {}
+                        }
+                    }
+                    return Some(AmlValue::Int(1));
+                }
+                Some(AmlValue::Int(0))
+            }
+            "getregion" => {
+                let x = a_int(0);
+                let y = a_int(1);
+                let code = self
+                    .wm
+                    .window_at(x, y)
+                    .map(|(wid, _)| self.wm.aurora_region_code(wid, x, y))
+                    .unwrap_or(0);
+                Some(AmlValue::Int(code))
+            }
+            "virtocol" => {
+                let vx = a_int(0);
+                let col = self
+                    .effective_win()
+                    .and_then(|id| self.wm.get(id))
+                    .map(|w| w.view_left as i32 + (vx - w.client_rect().x1))
+                    .unwrap_or(1)
+                    .max(1);
+                Some(AmlValue::Int(col))
+            }
+            "virtorow" => {
+                let vy = a_int(0);
+                let row = self
+                    .effective_win()
+                    .and_then(|id| self.wm.get(id))
+                    .map(|w| w.view_top as i32 + (vy - w.client_rect().y1))
+                    .unwrap_or(1)
+                    .max(1);
+                Some(AmlValue::Int(row))
+            }
+            "fillrect" => {
+                let x1 = a_int(0);
+                let y1 = a_int(1);
+                let x2 = a_int(2);
+                let y2 = a_int(3);
+                let ch = a_str(4).chars().next().unwrap_or(' ');
+                let attr = aurora_core::ColorAttr(a_int(5) as u8);
+                for yy in y1..=y2 {
+                    for xx in x1..=x2 {
+                        self.screen.set_cell(xx, yy, ch, attr);
+                    }
+                }
+                Some(AmlValue::Int(1))
+            }
+            "getattr" => {
+                let x = a_int(0).max(0) as u16;
+                let y = a_int(1).max(0) as u16;
+                let attr = self.screen.get_cell(x, y).map(|c| c.attr.0 as i32).unwrap_or(0);
+                Some(AmlValue::Int(attr))
+            }
+            "getstr" => {
+                let len = a_int(0).max(0) as usize;
+                let (cx, cy) = self
+                    .effective_win()
+                    .and_then(|id| self.wm.get(id))
+                    .map(|w| (w.rect.x1 + w.video_cursor.0 as i32, w.rect.y1 + w.video_cursor.1 as i32))
+                    .unwrap_or((0, 0));
+                let mut s = String::new();
+                for dx in 0..len {
+                    if let Some(cell) = self.screen.get_cell((cx + dx as i32) as u16, cy as u16) {
+                        s.push(cell.ch);
+                    }
+                }
+                Some(AmlValue::Str(s))
+            }
+            "pan" => {
+                self.pan_x += a_int(0);
+                self.pan_y += a_int(1);
+                Some(AmlValue::Int(1))
+            }
+            "panto" => {
+                self.pan_x = a_int(0);
+                self.pan_y = a_int(1);
+                Some(AmlValue::Int(1))
+            }
+            "settitle" => {
+                if let Some(top) = self.effective_win()
+                    && let Some(w) = self.wm.get_mut(top) {
+                        w.title = a_str(0);
+                    }
+                Some(AmlValue::Int(1))
+            }
+            "gettitle" => Some(AmlValue::Str(
+                self.effective_win()
+                    .and_then(|id| self.wm.get(id))
+                    .map(|w| w.title.clone())
+                    .unwrap_or_default(),
+            )),
+            "tilewindow" => {
+                let opt = a_str(0).to_ascii_lowercase();
+                if opt.contains('c') {
+                    self.wm.cascade(desktop);
+                } else {
+                    self.wm.tile(desktop, !opt.contains('v'));
+                }
+                Some(AmlValue::Int(1))
+            }
+            "sizewindow" => {
+                if let Some(top) = self.effective_win()
+                    && let Some(w) = self.wm.get_mut(top)
+                        && args.len() >= 4 {
+                            w.rect = Rect {
+                                x1: a_int(0),
+                                y1: a_int(1),
+                                x2: a_int(2),
+                                y2: a_int(3),
+                            };
+                            w.resize_video_surface();
+                        }
+                Some(AmlValue::Int(1))
+            }
+            "movewindow" => {
+                if let Some(top) = self.effective_win()
+                    && let Some(w) = self.wm.get_mut(top) {
+                        let dx = a_int(0) - w.rect.x1;
+                        let dy = a_int(1) - w.rect.y1;
+                        w.rect.x1 += dx;
+                        w.rect.x2 += dx;
+                        w.rect.y1 += dy;
+                        w.rect.y2 += dy;
+                    }
+                Some(AmlValue::Int(1))
+            }
+            "hidewindow" => {
+                if let Some(top) = self.effective_win()
+                    && let Some(w) = self.wm.get_mut(top) {
+                        w.visible = false;
+                    }
+                Some(AmlValue::Int(1))
+            }
+            "showwindow" => {
+                if let Some(top) = self.effective_win()
+                    && let Some(w) = self.wm.get_mut(top) {
+                        w.visible = true;
+                    }
+                Some(AmlValue::Int(1))
+            }
+            "eotstring" => {
+                if let Some(top) = self.effective_win()
+                    && let Some(w) = self.wm.get_mut(top) {
+                        w.eot_string = a_str(0);
+                    }
+                Some(AmlValue::Int(1))
+            }
+            "getviewtop" => Some(AmlValue::Int(
+                self.effective_win().and_then(|id| self.wm.get(id)).map(|w| w.view_top as i32).unwrap_or(1),
+            )),
+            "getviewleft" => Some(AmlValue::Int(
+                self.effective_win().and_then(|id| self.wm.get(id)).map(|w| w.view_left as i32).unwrap_or(1),
+            )),
+            "getviewrows" => Some(AmlValue::Int(
+                self.effective_win().and_then(|id| self.wm.get(id)).map(|w| w.client_rect().height()).unwrap_or(20),
+            )),
+            "getviewcols" => Some(AmlValue::Int(
+                self.effective_win().and_then(|id| self.wm.get(id)).map(|w| w.client_rect().width()).unwrap_or(78),
+            )),
+            "getviewbot" => Some(AmlValue::Int(
+                self.effective_win()
+                    .and_then(|id| self.wm.get(id))
+                    .map(|w| w.view_top as i32 + w.client_rect().height() - 1)
+                    .unwrap_or(20),
+            )),
+            "getviewright" => Some(AmlValue::Int(
+                self.effective_win()
+                    .and_then(|id| self.wm.get(id))
+                    .map(|w| w.view_left as i32 + w.client_rect().width() - 1)
+                    .unwrap_or(78),
+            )),
+            "scrollrow" | "rollrow" | "adjustrow" => {
+                let d = a_int(0) as isize;
+                if let Some(top) = self.effective_win()
+                    && let Some(w) = self.wm.get_mut(top)
+                {
+                    if name == "scrollrow" && args.len() >= 2 && a_int(1) != 0 {
+                        w.view_top = a_int(0).max(1) as usize;
+                    } else {
+                        w.view_top = (w.view_top as isize + d).max(1) as usize;
+                    }
+                }
+                Some(AmlValue::Int(1))
+            }
+            "scrollcol" | "rollcol" | "adjustcol" => {
+                let d = a_int(0) as isize;
+                if let Some(top) = self.effective_win()
+                    && let Some(w) = self.wm.get_mut(top)
+                {
+                    if name == "scrollcol" && args.len() >= 2 && a_int(1) != 0 {
+                        w.view_left = a_int(0).max(1) as usize;
+                    } else {
+                        w.view_left = (w.view_left as isize + d).max(1) as usize;
+                    }
+                }
+                Some(AmlValue::Int(1))
+            }
+            "pagedown" => {
+                if let Some(top) = self.effective_win()
+                    && let Some(w) = self.wm.get_mut(top)
+                {
+                    let h = w.client_rect().height().max(1) as usize;
+                    w.view_top += h;
+                }
+                Some(AmlValue::Int(1))
+            }
+            "pageup" => {
+                if let Some(top) = self.effective_win()
+                    && let Some(w) = self.wm.get_mut(top)
+                {
+                    let h = w.client_rect().height().max(1) as usize;
+                    w.view_top = w.view_top.saturating_sub(h).max(1);
+                }
+                Some(AmlValue::Int(1))
+            }
+            "getvidtop" => Some(AmlValue::Int(self.pan_y)),
+            "getvidleft" => Some(AmlValue::Int(self.pan_x)),
+            "getvidbot" => Some(AmlValue::Int(self.screen.height as i32 - 1)),
+            "getvidright" => Some(AmlValue::Int(self.screen.width as i32 - 1)),
+            "mono?" => Some(AmlValue::Int(0)),
+            "setborder" => {
+                if let Some(top) = self.effective_win()
+                    && let Some(w) = self.wm.get_mut(top)
+                {
+                    w.has_border = !a_str(0).is_empty();
+                }
+                Some(AmlValue::Int(1))
+            }
+            "setshadow" | "setshadow2" => {
+                if let Some(top) = self.effective_win()
+                    && let Some(w) = self.wm.get_mut(top)
+                {
+                    w.has_shadow = args.first().map(|v| v.to_int() != 0).unwrap_or(true);
+                }
+                Some(AmlValue::Int(1))
+            }
+            "setwinctrl" => {
+                if let Some(top) = self.effective_win()
+                    && let Some(w) = self.wm.get_mut(top)
+                {
+                    w.title_controls = a_str(0);
+                }
+                Some(AmlValue::Int(1))
+            }
+            "setwinobj" => {
+                if let Some(top) = self.effective_win()
+                    && let Some(w) = self.wm.get_mut(top)
+                {
+                    w.event_obj = a_str(0);
+                }
+                Some(AmlValue::Int(1))
+            }
+            "setwincurs" => {
+                if let Some(top) = self.effective_win()
+                    && let Some(w) = self.wm.get_mut(top)
+                {
+                    let cid = a_int(0);
+                    w.cursor_id = if cid > 0 {
+                        Some(aurora_core::CursId::new(cid as u32))
+                    } else {
+                        None
+                    };
+                }
+                Some(AmlValue::Int(1))
+            }
+            "printformat" => {
+                let s = a_str(0);
+                if !s.is_empty() {
+                    self.print_cfg.options = s;
+                }
+                Some(AmlValue::Int(1))
+            }
+            "showcursor" | "hidecursor" | "hilite" | "setframe" | "setcolor"
+            | "videoborder" | "setvideo" | "setdisplay" | "showentry" => {
+                Some(AmlValue::Int(1))
+            }
+            "gotoxy" => {
+                if let Some(top) = self.effective_win()
+                    && let Some(w) = self.wm.get_mut(top) {
+                        w.video_cursor = (a_int(0).max(0) as u16, a_int(1).max(0) as u16);
+                    }
+                Some(AmlValue::Int(1))
+            }
+            "getx" => Some(AmlValue::Int(
+                self.effective_win().and_then(|id| self.wm.get(id)).map(|w| w.video_cursor.0 as i32).unwrap_or(0),
+            )),
+            "gety" => Some(AmlValue::Int(
+                self.effective_win().and_then(|id| self.wm.get(id)).map(|w| w.video_cursor.1 as i32).unwrap_or(0),
+            )),
+            "__dlg_new" => {
+                self.aml_dlg_draft = Some(FormDialog {
+                    kind: FormKind::AmlCustom,
+                    title: a_str(0),
+                    fields: Vec::new(),
+                    checks: Vec::new(),
+                    focus: FormFocus::OkButton,
+                });
+                Some(AmlValue::Int(1))
+            }
+            "__dlg_field" => {
+                if let Some(d) = &mut self.aml_dlg_draft {
+                    d.fields.push(aurora_tui::FormField {
+                        label: a_str(0),
+                        value: a_str(1),
+                    });
+                    if d.fields.len() == 1 {
+                        d.focus = FormFocus::Field(0);
+                    }
+                }
+                Some(AmlValue::Int(1))
+            }
+            "__dlg_check" => {
+                if let Some(d) = &mut self.aml_dlg_draft {
+                    let lbl = a_str(0);
+                    let hk = lbl.chars().next().unwrap_or('o').to_ascii_lowercase();
+                    d.checks.push(aurora_tui::FormCheck {
+                        label: lbl,
+                        checked: a_int(1) != 0,
+                        hotkey: hk,
+                    });
+                    if d.fields.is_empty() && d.checks.len() == 1 {
+                        d.focus = FormFocus::Check(0);
+                    }
+                }
+                Some(AmlValue::Int(1))
+            }
+            "__dlg_show" => {
+                if let Some(d) = self.aml_dlg_draft.take() {
+                    self.last_dialog_values = d.fields.iter().map(|f| f.value.clone()).collect();
+                    self.pending_aml_dialog = Some(d);
+                }
+                Some(AmlValue::Int(1))
+            }
+            "__dlg_get" => {
+                let idx = a_int(0).max(0) as usize;
+                let v = self
+                    .last_dialog_values
+                    .get(idx)
+                    .cloned()
+                    .unwrap_or_else(|| "Ok".into());
+                Some(AmlValue::Str(v))
+            }
+            "writestr" | "writeline" => {
+                let mut s = a_str(0);
+                if name == "writeline" {
+                    s.push('\n');
+                }
+                if let Some(top) = self.effective_win()
+                    && let Some(w) = self.wm.get_mut(top) {
+                        w.video_write_str(&s, None);
+                    }
+                Some(AmlValue::Int(1))
+            }
+            _ => None,
+        }
+    }
+}

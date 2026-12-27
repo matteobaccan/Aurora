@@ -31,6 +31,7 @@
 | 18 | [18-EXT-ENTER-COMMENT-FORMAT-OPENOPT-TABOPT-SPEC.md](./18-EXT-ENTER-COMMENT-FORMAT-OPENOPT-TABOPT-SPEC.md) | Spec for Paired `oncomment` (`<!-- -->`/`{}`/`/* */`), `EnterIns`/`EnterOvl` (`s`/`i`/`n`) + EOL Translation, `<>` `gotomatch`, Auto-Paragraph Reformat, `OpenOpt` Placement & Real/Visible Tabs (**M20 / v1.1.0**) |
 | 19 | [19-CONFIG-HUB-FMGR-INTNL-FORMAT-TABOPT-SPEC.md](./19-CONFIG-HUB-FMGR-INTNL-FORMAT-TABOPT-SPEC.md) | Spec for International FMGR Formatting, `FmgrOpt` (`h`/`d`), Reverse Sort, `InsAbove`, Multi-Paragraph `FormatOpt` (`k`/`r`/`j`), `TabOpt` (`o`/`h`), Complete Config Hub (`CFG/*.AML`) & Full `CONFIG.AML` Hydration (**M21 / v1.2.0**) |
 | 20 | [20-WIN32-KEYS-STYLES-LITERAL-CURSOR-UNDO-SPEC.md](./20-WIN32-KEYS-STYLES-LITERAL-CURSOR-UNDO-SPEC.md) | Spec for Win32/Unix Multi-Modifier Keys, `KBD.AML` (`<alt f10>`, `<alt t>`, `<ctrl v>` `askeval`, `<ctrl tab>`), Expanded `STYLE/*.AML`, Binary `NUL` Literal, `BinaryLength` Prefill, Mouse-Mark Undo & Cursor Undo Restoration (**M22 / v1.3.0**) |
+| 21 | [21-MODULAR-APP-LIVE-KBD-CONFIG-STYLE-CHORDS-SPEC.md](./21-MODULAR-APP-LIVE-KBD-CONFIG-STYLE-CHORDS-SPEC.md) | Spec for Modular `app/` Refactor, Live AML `KBD` Key Dispatch, Complete Remaining `CONFIG.AML` Options (`SearchOpt`/`SortOpt`/`LineStyle`/`VidStr`/`AutoSaveSecs`/`Prt*`), `InsAbove` `begabove` & Full WordStar/Brief/MultiEdit Chords (**M23 / v1.4.0**) |
 
 ---
 
@@ -180,3 +181,9 @@ Each milestone produces **compilable, tested, and independently verifiable** sof
 - Full multi-modifier Win32 & Unix terminal decoding (`<ctrl space>`, `<ctrl shift o>`, `<ctrl alt up/down/f/c>`, AltGr preserved).
 - `<alt f10>` last menu bar column, `<alt t>` toolbar/drive bar focus, `<ctrl v>` `askeval` in Aurora mode, `<ctrl tab>` prompt completion, and expanded `Brief`/`WordStar`/`QEdit`/`MultiEdit`/`WordPerfect` profiles.
 - `<ctrl [>` + `<shift f1>` binary `NUL` (`0x00`) literal insertion, Insert/Overstrike-aware literal & ASCII Chart insertion, `/b<BinaryLength>` prefill, undoable mouse marks, and automatic cursor restoration on Undo/Redo.
+
+### Milestone M23 — Modular `app/`, Live AML `KBD` Dispatch, Complete `CONFIG.AML` & Full `STYLE/*.AML` Chords *(v1.4.0, spec [21](./21-MODULAR-APP-LIVE-KBD-CONFIG-STYLE-CHORDS-SPEC.md))*
+- Split monolithic `app.rs` (~10,969 lines) into 8 cohesive submodules under `crates/aurora-cli/src/app/`.
+- Live AML `key <...>` runtime override tracking & fallback dispatch directly from `AmlVm`.
+- Complete remaining `CONFIG.AML` variables (`SearchOpt`/`ReplaceOpt`/`SortOpt`/`LineStyle`/`VidStr`/`SaveDialog`/`EditStyle`/`FmgrStyle`/`AutoSaveSecs`/`Prt*`) + `InsAbove` `begabove` on line-block copy/move/paste.
+- Full WordStar `<ctrl k>`/`<ctrl q>` chords, Brief `<ctrl o><w>`, and MultiEdit `<ctrl q><c>`.

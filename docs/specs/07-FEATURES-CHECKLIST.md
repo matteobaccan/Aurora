@@ -98,3 +98,4 @@ Legend: `[ ]` To do · `[~]` In progress · `[x]` Completed and tested
 - [x] Full Win32/Unix multi-modifier key mapping (`<ctrl space>`, `<ctrl shift ...>`, `<ctrl alt ...>`, AltGr preserved) (`M22`)
 - [x] `<alt f10>`, `<alt t>`, `<ctrl v>` Aurora `askeval`, `<ctrl tab>` prompt completion, expanded `STYLE/*.AML` profiles (`M22`)
 - [x] Binary `NUL` literal (`<ctrl [>` + `<shift f1>`), `/b<BinaryLength>` prefill, undoable mouse marks, and cursor Undo/Redo restoration (`M22`)
+- [x] Modular `app/` architecture (8 submodules), live AML `KBD` key override dispatch, remaining `CONFIG.AML` options (`SearchOpt`/`SortOpt`/`LineStyle`/`VidStr`/`AutoSaveSecs`/`Prt*`), `InsAbove` `begabove`, and full WordStar/Brief/MultiEdit chords (`M23`)

@@ -191,6 +191,9 @@ pub struct AmlVm {
     end_process_flag: bool,
     pub embedded_lib_aml: Option<String>,
     pub output_log: Vec<String>,
+    /// Tracks `(obj_low, key_low)` bindings defined dynamically after boot so live AML `key <...>` overrides native dispatch.
+    pub runtime_key_overrides: std::collections::HashSet<(String, String)>,
+    pub track_runtime_key_overrides: bool,
 }
 
 impl AmlVm {
@@ -251,6 +254,8 @@ impl AmlVm {
             end_process_flag: false,
             embedded_lib_aml: None,
             output_log: Vec::new(),
+            runtime_key_overrides: std::collections::HashSet::new(),
+            track_runtime_key_overrides: false,
         }
     }
 
@@ -452,6 +457,47 @@ impl AmlVm {
         };
         let val = self.run_func_def(obj_name, &def_obj, &func, args, HashMap::new(), host)?;
         Ok(Some(val))
+    }
+
+    /// Checks whether `obj` (or any ancestor in its inheritance chain) has a
+    /// dynamically registered runtime `key <...>` override installed after boot.
+    pub fn has_runtime_key_override(&self, obj_name: &str, key_name: &str) -> bool {
+        if self.runtime_key_overrides.is_empty() {
+            return false;
+        }
+        let key_low = key_name.to_ascii_lowercase();
+        let mut stack = vec![obj_name.to_ascii_lowercase()];
+        let mut visited = std::collections::HashSet::new();
+        while let Some(cur) = stack.pop() {
+            if !visited.insert(cur.clone()) {
+                continue;
+            }
+            if self.runtime_key_overrides.contains(&(cur.clone(), key_low.clone())) {
+                return true;
+            }
+            if let Some(obj) = self.objects.get(&cur) {
+                for p in &obj.parents {
+                    stack.push(p.to_ascii_lowercase());
+                }
+            }
+        }
+        false
+    }
+
+    /// Dispatches a `key <...>` handler registered on `obj_name` (or its ancestors).
+    /// Returns `None` if no matching key handler exists (ignoring `<otherkey>`).
+    pub fn dispatch_aml_key(
+        &mut self,
+        obj_name: &str,
+        key_name: &str,
+        host: &mut dyn HostUi,
+    ) -> Option<Result<AmlValue>> {
+        let key_low = key_name.to_ascii_lowercase();
+        if key_low == "<otherkey>" {
+            return None;
+        }
+        let (def_obj, func) = self.resolve_func(obj_name, &key_low)?;
+        Some(self.run_func_def(obj_name, &def_obj, &func, vec![], HashMap::new(), host))
     }
 
     /// Trova un menu per nome risalendo la gerarchia oggetti.
@@ -701,6 +747,12 @@ impl AmlVm {
                     .or_insert_with(|| AmlObject::new(self.current_obj.clone(), vec![]))
                     .funcs
                     .insert(key_name.clone(), def);
+                if self.track_runtime_key_overrides {
+                    self.runtime_key_overrides.insert((
+                        self.current_obj.to_ascii_lowercase(),
+                        key_name.to_ascii_lowercase(),
+                    ));
+                }
                 Ok((AmlValue::Null, ControlFlow::None))
             }
             Stmt::Include { path_expr, .. } => {

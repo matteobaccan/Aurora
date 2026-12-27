@@ -2602,4 +2602,90 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&tmp);
     }
+
+    #[test]
+    fn m23_live_aml_kbd_config_search_sort_prt_insabove_and_wordstar_chords() {
+        let tmp = std::env::temp_dir().join("aurora_rs_m23_test");
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+
+        let cfg = aurora_core::EditorConfig {
+            search_opt: "i".into(),
+            sort_opt: "idn".into(),
+            line_style: 2,
+            vid_str: ".".into(),
+            auto_save_secs: 45,
+            ins_above: true,
+            prt_dev: "custom_prn.txt".into(),
+            prt_pag: 55,
+            prt_cop: 3,
+            ..Default::default()
+        };
+        cfg.save_config_file(&tmp.join("aurora.cfg")).unwrap();
+        let f = tmp.join("ws.txt");
+        std::fs::write(&f, "one\ntwo\nthree\nfour\n").unwrap();
+
+        let mut app = AuroraApp::boot(&tmp, &tmp, std::slice::from_ref(&f), 96, 28).unwrap();
+        app.host.use_os_clipboard = false;
+
+        // 1. Remaining `CONFIG.AML` options hydrated & active at boot
+        assert!(app.search_opts.ignore_case);
+        assert!(!app.search_opts.regexp);
+        assert_eq!(app.config.sort_opt, "idn");
+        assert_eq!(app.line_draw, linedraw::LineDrawStyle::Double);
+        assert_eq!(app.host.wm.bg_char, '.');
+        assert_eq!(app.config.auto_save_secs, 45);
+        assert_eq!(app.host.print_cfg.device, "custom_prn.txt");
+        assert_eq!(app.host.print_cfg.page_lines, 55);
+        assert_eq!(app.host.print_cfg.copies, 3);
+        app.line_draw = linedraw::LineDrawStyle::Off;
+
+        // 2. Live AML `key <alt f7>` runtime override executes immediately over native binding!
+        app.vm
+            .eval_source(
+                "live_override.aml",
+                "object edit\nkey <alt f7>\n    say \"LIVE_KBD_OK\"\nend\n",
+                &mut app.host,
+            )
+            .unwrap();
+        assert!(app.vm.has_runtime_key_override("edit", "<alt f7>"));
+        app.handle_event(key("<alt f7>"));
+        let top_w = app.host.wm.top_window().unwrap();
+        assert_eq!(app.host.wm.get(top_w).unwrap().status_msg, "LIVE_KBD_OK");
+
+        // 3. WordStar `<ctrl k>` (`b`/`k`/`c`/`h`) & `InsAbove=true` (`begabove` inserts ABOVE cursor!)
+        app.key_style = macros::EditorKeyStyle::WordStar;
+        app.goto_line_in_window(top_w, 1);
+        app.handle_event(key("<ctrl k>"));
+        app.handle_event(ch_key('b')); // open line mark at line 1
+        app.handle_event(key("<ctrl k>"));
+        app.handle_event(ch_key('k')); // close line mark on line 1 ("one")
+        app.goto_line_in_window(top_w, 3); // on "three"
+        app.handle_event(key("<ctrl k>"));
+        app.handle_event(ch_key('c')); // copy "one" ABOVE "three" because InsAbove=true!
+        assert_eq!(app.vm.buffers.current().unwrap().get_text(3, 1, None), "one");
+        assert_eq!(app.vm.buffers.current().unwrap().get_text(4, 1, None), "three");
+        app.handle_event(key("<ctrl k>"));
+        app.handle_event(ch_key('h')); // unmark
+        assert!(app.vm.buffers.current_mark_id().is_none());
+
+        // WordStar `<ctrl q><r>` (file top) + `<ctrl q><y>` (erase to EOL)
+        app.handle_event(key("<ctrl q>"));
+        app.handle_event(ch_key('r'));
+        assert_eq!(
+            app.vm.buffers.cursor(app.vm.buffers.current_cursor_id().unwrap()).unwrap().pos.row,
+            1
+        );
+        app.handle_event(key("<ctrl q>"));
+        app.handle_event(ch_key('y'));
+        assert_eq!(app.vm.buffers.current().unwrap().get_text(1, 1, None), "");
+
+        // WordStar `<ctrl q><f>` opens Find dialog
+        app.handle_event(key("<ctrl q>"));
+        app.handle_event(ch_key('f'));
+        assert!(app.form_dialog.is_some());
+        app.handle_event(key("<esc>"));
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
 }
