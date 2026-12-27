@@ -686,10 +686,13 @@ impl AuroraApp {
                         b.name = full.to_string_lossy().to_string();
                         b.changed = true;
                     }
+                    let title = self.config.format_title_name(&full.to_string_lossy());
+                    let syn_obj = self.resolve_syntax_for_path(&full);
                     if let Some(top) = self.host.wm.top_window()
                         && let Some(w) = self.host.wm.get_mut(top)
                     {
-                        w.title = full.to_string_lossy().to_string();
+                        w.title = title;
+                        w.syntax_obj = syn_obj;
                     }
                     self.set_status(&format!("Buffer renamed to {}", full.display()));
                 }
@@ -912,6 +915,7 @@ impl AuroraApp {
                         Ok(res) => self.set_status(&format!("=> {res}")),
                         Err(e) => self.set_status(&format!("AML error: {e}")),
                     }
+                    self.ensure_cursor_visible();
                 }
             }
             PromptKind::RunMacroFile => {
@@ -981,7 +985,9 @@ impl AuroraApp {
                         for line in txt.lines() {
                             let t = line.trim();
                             if !t.is_empty() {
-                                let ch = if t.starts_with('<') && t.ends_with('>') && t.chars().count() == 3 {
+                                let ch = if t.eq_ignore_ascii_case("<space>") {
+                                    Some(' ')
+                                } else if t.starts_with('<') && t.ends_with('>') && t.chars().count() == 3 {
                                     t.chars().nth(1)
                                 } else {
                                     None
@@ -1173,6 +1179,7 @@ impl AuroraApp {
                         "Repeated {} key(s) {count} time(s)",
                         seq.len()
                     ));
+                    self.ensure_cursor_visible();
                 }
             }
             PromptKind::AutoSaveInterval => {

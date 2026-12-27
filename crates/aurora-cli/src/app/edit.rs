@@ -1240,7 +1240,7 @@ impl AuroraApp {
             .vm
             .buffers
             .current()
-            .and_then(|b| b.find_all(query, opts, mark_bound.as_ref()).ok())
+            .and_then(|b| b.find_all_with_folds(query, opts, mark_bound.as_ref(), self.search_skip_folds).ok())
             .unwrap_or_default();
         let entries: Vec<PopupEntry> = hits
             .into_iter()
@@ -3037,7 +3037,7 @@ impl AuroraApp {
             .vm
             .buffers
             .current()
-            .and_then(|b| b.find_all(query, self.search_opts, mark_bound.as_ref()).ok())
+            .and_then(|b| b.find_all_with_folds(query, self.search_opts, mark_bound.as_ref(), self.search_skip_folds).ok())
             .unwrap_or_default();
         let unique_lines: std::collections::HashSet<usize> = hits.iter().map(|m| m.row).collect();
         self.set_status(&format!(

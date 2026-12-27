@@ -13,6 +13,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - **Complete `copy_active_window` & `InsAbove` Insert (`app/edit.rs`)**: `copy_active_window` now copies full chrome/visual state and cursor position/insert mode; `insert_file_at_cursor` honors `InsAbove`; `request_close_active_window` skips the save prompt when another window still holds the same shared buffer.
 - **Live `tab_width` Sync & International File List (`app/mod.rs`, `app/dialogs.rs`, `app/fmgr_ui.rs`)**: applied `config.tab_width` on file open and live across all buffers from `MarginsTabs`; `fmgr_open_file_list` now uses `FmgrFormatOptions::from_config`.
 
+### Added & Fixed (Milestone M27 — Included in `v1.7.0`)
+- **Empty-Replacement Adjacent Fix & Fold-Aware Search/Replace (`buffer.rs`, `app/dialogs.rs`, `app/edit.rs`)**: added `replace_with_folds` and `find_all_with_folds`; fixed `next_col` so replacing with `""` no longer skips adjacent matches (while keeping zero-width patterns terminating); wired `search_skip_folds` into Replace, `Find Occurrences`, and `Count Occurrences`.
+- **Live `RenameBuffer` Syntax & Title Style (`app/prompts.rs`)**: renaming a buffer now applies `NameStyle` and re-resolves syntax highlighting automatically for the new extension.
+- **Key Macro `<space>` Reload & Viewport Sync (`app/prompts.rs`)**: `MacroOpenFile` now restores `<space>` -> `Some(' ')`; `MacroExpression` and `RepeatCount` call `ensure_cursor_visible()`.
+
 ## [1.6.0] - 2026-12-27
 
 ### Added & Fixed (Milestone M25 — Real Host UI Built-Ins, Extended Shift Stream Marks, Goto Column & FMGR Batch Open)

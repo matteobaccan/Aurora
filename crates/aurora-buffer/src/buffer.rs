@@ -1762,12 +1762,27 @@ impl Buffer {
         mark_bound: Option<&Mark>,
         replace_all: bool,
     ) -> Result<(usize, Option<Position>)> {
+        self.replace_with_folds(needle, replacement, start, options, mark_bound, replace_all, false)
+    }
+
+    /// Sostituisce occorrenze rispettando `skip_hidden_folds` e avanzando correttamente anche con sostituzioni vuote.
+    #[allow(clippy::too_many_arguments)]
+    pub fn replace_with_folds(
+        &mut self,
+        needle: &str,
+        replacement: &str,
+        start: Position,
+        options: SearchOptions,
+        mark_bound: Option<&Mark>,
+        replace_all: bool,
+        skip_hidden_folds: bool,
+    ) -> Result<(usize, Option<Position>)> {
         let mut count = 0usize;
         let mut cursor = start;
         let mut last_pos = None;
 
         self.undo.begin_group();
-        while let Some(found) = self.find(needle, cursor, options, mark_bound, false)? {
+        while let Some(found) = self.find(needle, cursor, options, mark_bound, skip_hidden_folds)? {
             let line_text = self.lines[found.row - 1].text.clone();
             let expanded = if options.regexp {
                 found.matched.expand_replacement(&line_text, replacement)
@@ -1793,8 +1808,12 @@ impl Buffer {
             if !replace_all {
                 break;
             }
-            // Avanza oltre la sostituzione per evitare loop infiniti.
-            let next_col = found.col + new_len.max(1);
+            // Avanza oltre la sostituzione senza saltare occorrenze adiacenti quando `replacement == ""`.
+            let next_col = if found.len_chars == 0 {
+                found.col + new_len + 1
+            } else {
+                found.col + new_len
+            };
             if next_col > self.lines[found.row - 1].char_len() + 1 {
                 if found.row >= self.lines.len() {
                     break;
@@ -1816,11 +1835,22 @@ impl Buffer {
         opt: SearchOptions,
         mark: Option<&Mark>,
     ) -> Result<Vec<BufferMatch>> {
+        self.find_all_with_folds(pattern, opt, mark, false)
+    }
+
+    /// Trova tutte le occorrenze nel buffer rispettando `skip_hidden_folds`.
+    pub fn find_all_with_folds(
+        &self,
+        pattern: &str,
+        opt: SearchOptions,
+        mark: Option<&Mark>,
+        skip_hidden_folds: bool,
+    ) -> Result<Vec<BufferMatch>> {
         let mut results = Vec::new();
         let mut cur = Position::new(1, 1);
         let mut fwd = opt;
         fwd.reverse = false;
-        while let Some(m) = self.find(pattern, cur, fwd, mark, false)? {
+        while let Some(m) = self.find(pattern, cur, fwd, mark, skip_hidden_folds)? {
             let m_row = m.row;
             let next_col = m.col + m.len_chars.max(1);
             let line_len = self.lines[m_row - 1].char_len();

@@ -3131,4 +3131,102 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&tmp);
     }
+
+    #[test]
+    fn m27_replace_empty_adjacent_fold_aware_search_rename_syntax_and_macro_space_reload() {
+        let tmp = std::env::temp_dir().join("aurora_rs_m27_test");
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+
+        let f = tmp.join("m27.txt");
+        let mac_f = tmp.join("space_test.mac");
+        std::fs::write(&f, "foofoo bar foofoo\nfold_top\nfoo_hidden\nfoo_visible\n").unwrap();
+
+        let mut app = AuroraApp::boot(&tmp, &tmp, std::slice::from_ref(&f), 96, 28).unwrap();
+        app.host.use_os_clipboard = false;
+        let top_e = app.host.wm.top_window().unwrap();
+        let bid = app.host.wm.get(top_e).unwrap().buf_id.unwrap();
+
+        // 1. Replace All with empty replacement removes ALL 4 adjacent occurrences ("foofoo bar foofoo" -> " bar ")
+        let (cnt, _) = app
+            .vm
+            .buffers
+            .get_mut(bid)
+            .unwrap()
+            .replace("foo", "", aurora_core::Position::new(1, 1), aurora_regex::SearchOptions::from_aml_flags(""), None, true)
+            .unwrap();
+        assert_eq!(cnt, 6, "Expected 4 adjacent on row 1 + 1 on row 3 + 1 on row 4");
+        assert_eq!(app.vm.buffers.get(bid).unwrap().get_text(1, 1, None), " bar ");
+        // Undo back to original text for fold test
+        app.handle_event(key("<ctrl u>"));
+        assert_eq!(app.vm.buffers.get(bid).unwrap().get_text(1, 1, None), "foofoo bar foofoo");
+
+        // 2. Fold-aware Replace All, Find Occurrences, and Count Occurrences skip hidden row 3 ("foo_hidden")
+        assert!(app.vm.buffers.get_mut(bid).unwrap().create_fold(2, 3, true));
+        assert!(app.vm.buffers.get(bid).unwrap().line(3).unwrap().flags.hidden);
+        app.search_skip_folds = true;
+        app.search_opts = aurora_regex::SearchOptions::from_aml_flags("");
+        app.last_search = "foo".into();
+
+        app.handle_event(key("<ctrl h>")); // Find Occurrences
+        assert_eq!(
+            app.popup.as_ref().unwrap().list.entries.len(),
+            5, // 4 on row 1 + 1 on row 4 (skips hidden row 3!)
+            "Find Occurrences with skip_folds must skip hidden folded row 3"
+        );
+        app.handle_event(key("<esc>"));
+
+        app.run_count_occurrences("foo");
+        assert!(
+            app.host.wm.get(top_e).unwrap().status_msg.contains("5 occurrence(s)"),
+            "Got: {}",
+            app.host.wm.get(top_e).unwrap().status_msg
+        );
+
+        app.run_replace_with_opts("foo", "", app.search_opts, true);
+        assert_eq!(app.vm.buffers.get(bid).unwrap().get_text(1, 1, None), " bar ");
+        assert_eq!(app.vm.buffers.get(bid).unwrap().get_text(3, 1, None), "foo_hidden");
+        assert_eq!(app.vm.buffers.get(bid).unwrap().get_text(4, 1, None), "_visible");
+        app.search_skip_folds = false;
+
+        // 3. `RenameBuffer` (`<alt n>`) applies `NameStyle` and re-resolves Rust syntax highlighting live
+        app.config.name_style = 'u';
+        let new_rs = tmp.join("renamed.rs");
+        app.handle_event(key("<alt n>"));
+        // Clear prefilled path and type new `.rs` path
+        app.handle_event(key("<ctrl u>"));
+        for c in new_rs.to_string_lossy().chars() {
+            app.handle_event(ch_key(c));
+        }
+        app.handle_event(key("<enter>"));
+        {
+            let w = app.host.wm.get(top_e).unwrap();
+            assert!(w.title.ends_with("RENAMED.RS"), "Expected NameStyle 'u' title, got {}", w.title);
+            assert!(
+                w.syntax_obj.as_deref().is_some_and(|s| s.contains("rs")),
+                "Renaming to .rs must activate Rust syntax, got {:?}",
+                w.syntax_obj
+            );
+        }
+
+        // 4. Key macro containing `<space>` survives save + reload (`MacroSaveFile` / `MacroOpenFile`) and replays verbatim
+        app.vm.buffers.get_mut(bid).unwrap().add_line("");
+        let target_r = app.vm.buffers.get(bid).unwrap().line_count();
+        app.goto_line_in_window(top_e, target_r);
+        app.recorded_macro = vec![
+            aurora_tui::InputEvent::Key { aml_name: "<a>".into(), ch: Some('a') },
+            aurora_tui::InputEvent::Key { aml_name: "<space>".into(), ch: Some(' ') },
+            aurora_tui::InputEvent::Key { aml_name: "<b>".into(), ch: Some('b') },
+        ];
+        app.open_prompt(app::PromptKind::MacroSaveFile, "Save macro:", &mac_f.to_string_lossy(), "mac");
+        app.handle_event(key("<enter>"));
+        app.recorded_macro.clear();
+        app.open_prompt(app::PromptKind::MacroOpenFile, "Open macro:", &mac_f.to_string_lossy(), "mac");
+        app.handle_event(key("<enter>"));
+        assert_eq!(app.recorded_macro.len(), 3);
+        app.handle_event(key("<ctrl e>"));
+        assert_eq!(app.vm.buffers.get(bid).unwrap().get_text(target_r, 1, None), "a b");
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
 }

@@ -788,7 +788,7 @@ impl AuroraApp {
         }
     }
 
-    pub(super) fn run_replace_with_opts(
+    pub fn run_replace_with_opts(
         &mut self,
         pattern: &str,
         replacement: &str,
@@ -816,7 +816,17 @@ impl AuroraApp {
             .vm
             .buffers
             .current_mut()
-            .map(|b| b.replace(pattern, replacement, start, opt, mark_bound.as_ref(), replace_all))
+            .map(|b| {
+                b.replace_with_folds(
+                    pattern,
+                    replacement,
+                    start,
+                    opt,
+                    mark_bound.as_ref(),
+                    replace_all,
+                    self.search_skip_folds,
+                )
+            })
             .transpose()
         {
             Ok(Some((count, last_pos))) => {

@@ -35,6 +35,7 @@
 | 22 | [22-LIVE-CHORDS-WINDOW-STYLES-OPEN-FLAGS-CONFIG-HUB-SPEC.md](./22-LIVE-CHORDS-WINDOW-STYLES-OPEN-FLAGS-CONFIG-HUB-SPEC.md) | Spec for Live AML Prefix Chords, Window Chrome Styles (`EditStyle`/`FmgrStyle`), `ReplaceOpt`/`SaveDialog`, Open `/n`/`/r` Flags, Prompt Word-Editing & Config Hub Expansion (**M24 / v1.5.0**) |
 | 23 | [23-HOST-UI-BUILTINS-SHIFT-MARKS-FMGR-BATCH-SPEC.md](./23-HOST-UI-BUILTINS-SHIFT-MARKS-FMGR-BATCH-SPEC.md) | Spec for Real Host UI Built-Ins (`createwindow`/`setcolor`/`setdisplay`/`setborder`/`setframe`/`hilite`/`mono?`), Extended Shift Stream Marks, Reverse Search, CUA Redo, Goto Column & FMGR Batch Open (**M25 / v1.6.0**) |
 | 24 | [24-REVERSE-SEARCH-CUT-UNDO-SEARCH-OPTS-COPYWIN-TABWIDTH-SPEC.md](./24-REVERSE-SEARCH-CUT-UNDO-SEARCH-OPTS-COPYWIN-TABWIDTH-SPEC.md) | Spec for Reverse Search at Col 1, Undoable Cut Marks, Search-Options-Aware Occurrences/Scan, Complete `copywin`, `InsAbove` Insert & Live `tab_width` Sync (**M26 / v1.7.0**) |
+| 25 | [25-REPLACE-EMPTY-FOLD-SEARCH-RENAME-SYNTAX-MACRO-SPACE-SPEC.md](./25-REPLACE-EMPTY-FOLD-SEARCH-RENAME-SYNTAX-MACRO-SPACE-SPEC.md) | Spec for Empty-Replacement Adjacent Fix, Fold-Aware Search/Replace, Live Rename Syntax & Key Macro `<space>` Reload (**M27 / v1.7.0**) |
 
 ---
 
