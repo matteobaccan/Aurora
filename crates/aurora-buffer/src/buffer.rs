@@ -1386,6 +1386,7 @@ impl Buffer {
             };
             if old != new_text {
                 self.lines[r - 1].text = new_text.clone();
+                self.lines[r - 1].sync_raw_bytes();
                 self.lines[r - 1].flags.modified = true;
                 self.undo.record(UndoOp::ModifyLine {
                     row_0: r - 1,
@@ -1440,6 +1441,7 @@ impl Buffer {
             let old_text = self.lines[r - 1].text.clone();
             if old_text != new_text {
                 self.lines[r - 1].text = new_text.clone();
+                self.lines[r - 1].sync_raw_bytes();
                 self.lines[r - 1].flags.modified = true;
                 self.undo.record(UndoOp::ModifyLine {
                     row_0: r - 1,
@@ -1502,6 +1504,7 @@ impl Buffer {
             };
             if old != new_text {
                 self.lines[r - 1].text = new_text.clone();
+                self.lines[r - 1].sync_raw_bytes();
                 self.lines[r - 1].flags.modified = true;
                 self.undo.record(UndoOp::ModifyLine {
                     row_0: r - 1,
@@ -1527,6 +1530,7 @@ impl Buffer {
             };
             if old != new_text {
                 self.lines[r - 1].text = new_text.clone();
+                self.lines[r - 1].sync_raw_bytes();
                 self.lines[r - 1].flags.modified = true;
                 self.undo.record(UndoOp::ModifyLine {
                     row_0: r - 1,

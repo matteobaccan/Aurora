@@ -1444,12 +1444,22 @@ impl AuroraApp {
         let Some(top) = self.host.wm.top_window() else { return };
         let Some(cid) = self.host.wm.get(top).and_then(|w| w.cursor_id) else { return };
         let start = origin.unwrap_or(Position::new(1, 1));
-        let opt = SearchOptions::from_aml_flags("i");
+        let mut opt = self.search_opts;
+        opt.reverse = false;
+        let mark_bound = if self.search_block_only {
+            self.vm
+                .buffers
+                .current_mark_id()
+                .and_then(|id| self.vm.buffers.mark(id))
+                .cloned()
+        } else {
+            None
+        };
         if let Ok(Some(m)) = self
             .vm
             .buffers
             .current()
-            .map(|b| b.find(query, start, opt, None, self.search_skip_folds))
+            .map(|b| b.find(query, start, opt, mark_bound.as_ref(), self.search_skip_folds))
             .transpose()
             .map(|o| o.flatten())
         {
@@ -1460,18 +1470,33 @@ impl AuroraApp {
         }
     }
 
-    pub(super) fn save_all_modified_buffers(&mut self) {
+    pub fn save_all_modified_buffers(&mut self) {
         let save_opt = self.config.save_opt.clone();
         let backup_dir = self.config.backup_dir.clone();
         let backup_ext = self.config.backup_ext.clone();
         let fold_sign = self.config.fold_sign.clone();
+        let default_backup = self.config.default_set.to_ascii_lowercase().contains('b');
         let ids: Vec<aurora_core::BufId> = self.vm.buffers.buf_ids().to_vec();
         for bid in ids {
+            let mut any_win = false;
+            let mut win_backup = false;
+            for &wid in self.host.wm.z_order_ids() {
+                if let Some(w) = self.host.wm.get(wid)
+                    && w.kind == WindowKind::Edit
+                    && w.buf_id == Some(bid)
+                {
+                    any_win = true;
+                    if w.settings.backup {
+                        win_backup = true;
+                    }
+                }
+            }
+            let do_backup = if any_win { win_backup } else { default_backup };
             let mut saved_path = None;
             if let Some(b) = self.vm.buffers.get_mut(bid)
                 && b.changed && !b.readonly {
                     let p = PathBuf::from(&b.name);
-                    if b.save_file_with_opts(&p, false, &backup_dir, &backup_ext, &save_opt, &fold_sign).is_ok() {
+                    if b.save_file_with_opts(&p, do_backup, &backup_dir, &backup_ext, &save_opt, &fold_sign).is_ok() {
                         saved_path = Some(p);
                     }
                 }
@@ -1515,20 +1540,25 @@ impl AuroraApp {
         self.close_active_window();
     }
 
-    pub(super) fn request_quit(&mut self) {
+    pub fn request_quit(&mut self) {
         let mut modified_names = Vec::new();
+        let mut seen_bufs = std::collections::HashSet::new();
         for &wid in self.host.wm.z_order_ids() {
             if let Some(win) = self.host.wm.get(wid)
                 && win.kind == WindowKind::Edit
-                    && let Some(buf) = win.buf_id.and_then(|bid| self.vm.buffers.get(bid))
-                        && buf.changed && !buf.readonly {
-                            let fname = Path::new(&buf.name)
-                                .file_name()
-                                .and_then(|n| n.to_str())
-                                .unwrap_or(&buf.name)
-                                .to_string();
-                            modified_names.push(fname);
-                        }
+                && let Some(bid) = win.buf_id
+                && seen_bufs.insert(bid)
+                && let Some(buf) = self.vm.buffers.get(bid)
+                && buf.changed
+                && !buf.readonly
+            {
+                let fname = Path::new(&buf.name)
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or(&buf.name)
+                    .to_string();
+                modified_names.push(fname);
+            }
         }
         if !modified_names.is_empty() {
             let msg = if modified_names.len() == 1 {
@@ -3419,19 +3449,20 @@ impl AuroraApp {
         let _ = self.open_edit_file(&path);
     }
 
-    pub(super) fn perform_save_as(&mut self, full: &Path, append: bool) {
+    pub fn perform_save_as(&mut self, full: &Path, append: bool) {
         if append {
             if let Some(b) = self.vm.buffers.current() {
-                let text: String = b
-                    .lines
-                    .iter()
-                    .map(|l| format!("{}\n", l.text))
-                    .collect();
+                let eol = b.line_ending.as_bytes();
+                let mut bytes = Vec::new();
+                for l in &b.lines {
+                    bytes.extend_from_slice(l.text.as_bytes());
+                    bytes.extend_from_slice(eol);
+                }
                 match std::fs::OpenOptions::new()
                     .create(true)
                     .append(true)
                     .open(full)
-                    .and_then(|mut f| std::io::Write::write_all(&mut f, text.as_bytes()))
+                    .and_then(|mut f| std::io::Write::write_all(&mut f, &bytes))
                 {
                     Ok(_) => self.set_status(&format!("Appended buffer to {}", full.display())),
                     Err(e) => self.set_status(&format!("Append error: {e}")),
@@ -3442,10 +3473,13 @@ impl AuroraApp {
         if let Some(b) = self.vm.buffers.current_mut() {
             b.name = full.to_string_lossy().to_string();
         }
+        let title = self.config.format_title_name(&full.to_string_lossy());
+        let syn_obj = self.resolve_syntax_for_path(full);
         if let Some(top) = self.host.wm.top_window()
             && let Some(w) = self.host.wm.get_mut(top)
         {
-            w.title = full.to_string_lossy().to_string();
+            w.title = title;
+            w.syntax_obj = syn_obj;
         }
         self.save_current_buffer();
     }
@@ -3459,16 +3493,20 @@ impl AuroraApp {
             .cloned()
             && let Some(b) = self.vm.buffers.get(m.buf_id)
         {
-            let mut body = b.extract_mark_lines(&m).join("\n");
-            body.push('\n');
+            let eol = b.line_ending.as_bytes();
+            let mut bytes = Vec::new();
+            for line in b.extract_mark_lines(&m) {
+                bytes.extend_from_slice(line.as_bytes());
+                bytes.extend_from_slice(eol);
+            }
             let res = if append {
                 std::fs::OpenOptions::new()
                     .create(true)
                     .append(true)
                     .open(full)
-                    .and_then(|mut f| std::io::Write::write_all(&mut f, body.as_bytes()))
+                    .and_then(|mut f| std::io::Write::write_all(&mut f, &bytes))
             } else {
-                std::fs::write(full, body)
+                std::fs::write(full, &bytes)
             };
             match res {
                 Ok(_) => self.set_status(&format!(

@@ -18,6 +18,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - **Live `RenameBuffer` Syntax & Title Style (`app/prompts.rs`)**: renaming a buffer now applies `NameStyle` and re-resolves syntax highlighting automatically for the new extension.
 - **Key Macro `<space>` Reload & Viewport Sync (`app/prompts.rs`)**: `MacroOpenFile` now restores `<space>` -> `Some(' ')`; `MacroExpression` and `RepeatCount` call `ensure_cursor_visible()`.
 
+### Added & Fixed (Milestone M28 — Included in `v1.7.0`)
+- **Binary `case_block` & `sort_block` Sync (`buffer.rs`)**: added `sync_raw_bytes()` so binary `/b<N>` edits via Case/Sort stay synchronized with `to_bytes()` and disk saves.
+- **`save_all` Backup & Shared-Buffer Quit Dedup (`app/edit.rs`)**: `save_all_modified_buffers` honors per-window `backup` (or `DefaultSet` `'b'`); `request_quit` deduplicates shared `BufId`s across copied/split views.
+- **`Save As` / `Save Block` Line Endings & Live Syntax (`app/edit.rs`)**: append and block saves preserve `b.line_ending`; non-append `Save As` applies `NameStyle` and re-resolves syntax highlighting live.
+- **Incremental Search Next Match & Options (`app/edit.rs`, `app/prompts.rs`)**: `run_incremental_search` respects `search_opts`/`search_block_only`, and `<ctrl i>`/`<ctrl l>` advance to the next match inside I-Search without closing the prompt.
+
 ## [1.6.0] - 2026-12-27
 
 ### Added & Fixed (Milestone M25 — Real Host UI Built-Ins, Extended Shift Stream Marks, Goto Column & FMGR Batch Open)

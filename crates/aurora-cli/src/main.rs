@@ -3229,4 +3229,100 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&tmp);
     }
+
+    #[test]
+    fn m28_binary_case_sort_sync_save_all_backup_quit_dedup_save_as_syntax_and_isearch_next() {
+        let tmp = std::env::temp_dir().join("aurora_rs_m28_test");
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+
+        // 1. Binary `case_block` & `sort_block` keep `raw_bytes` / `to_bytes()` in sync
+        let bin_f = tmp.join("b28.bin");
+        std::fs::write(&bin_f, b"zzz\naaa\n").unwrap();
+        let mut app = AuroraApp::boot(&tmp, &tmp, &[], 96, 28).unwrap();
+        app.host.use_os_clipboard = false;
+        let bw = app.open_edit_file_with_options(&bin_f, Some(4)).unwrap();
+        let bbid = app.host.wm.get(bw).unwrap().buf_id.unwrap();
+        {
+            let b = app.vm.buffers.get_mut(bbid).unwrap();
+            let mut m = aurora_buffer::Mark::new(
+                aurora_core::MarkId::new(1),
+                bbid,
+                aurora_buffer::MarkType::Line,
+                aurora_core::Position::new(1, 1),
+            );
+            m.end = aurora_core::Position::new(2, 1);
+            b.case_block(&m, aurora_buffer::CaseMode::Upper);
+            b.sort_block(&m, aurora_buffer::SortOptions::default());
+            assert_eq!(b.to_bytes(), b"AAA\nZZZ\n");
+        }
+        app.handle_event(key("<alt q>"));
+        if app.confirm.is_some() {
+            app.handle_event(ch_key('n'));
+        }
+
+        // 2. `save_all_modified_buffers` creates `.bak` when window `backup` setting is ON
+        let txt_f = tmp.join("notes.txt");
+        std::fs::write(&txt_f, "hit one\nhit two\nhit three\n").unwrap();
+        let ew = app.open_edit_file(&txt_f).unwrap();
+        let ebid = app.host.wm.get(ew).unwrap().buf_id.unwrap();
+        app.host.wm.get_mut(ew).unwrap().settings.backup = true;
+        app.vm.buffers.get_mut(ebid).unwrap().line_ending = aurora_core::LineEnding::CrLf;
+        app.vm.buffers.get_mut(ebid).unwrap().insert_text(1, 1, "!");
+        app.save_all_modified_buffers();
+        let bak_f = tmp.join("notes.bak");
+        assert!(bak_f.is_file(), "save_all_modified_buffers must create .bak when backup=true");
+
+        // 3. `request_quit` deduplicates a single modified buffer shared across 2 copied windows
+        app.vm.buffers.get_mut(ebid).unwrap().insert_text(1, 1, "?");
+        app.handle_event(key("<ctrl c>")); // copy view
+        assert!(app.host.wm.window_count() >= 2);
+        app.request_quit();
+        let msg = app.confirm.as_ref().unwrap().message.clone();
+        assert!(
+            msg.contains("notes.txt") && !msg.contains("2 modified"),
+            "Shared buffer must be deduplicated in quit prompt, got: {msg}"
+        );
+        app.confirm = None;
+        app.handle_event(key("<alt q>")); // close copied view
+
+        // 4. `Save As` applies `NameStyle`, activates Rust syntax, and append preserves CrLf
+        app.config.name_style = 'u';
+        let app_f = tmp.join("appended.txt");
+        app.perform_save_as(&app_f, true);
+        let raw_app = std::fs::read(&app_f).unwrap();
+        assert!(
+            raw_app.windows(2).any(|w| w == b"\r\n"),
+            "Save As append must preserve buffer CrLf line endings"
+        );
+        let rs_f = tmp.join("saved.rs");
+        app.perform_save_as(&rs_f, false);
+        {
+            let w = app.host.wm.get(ew).unwrap();
+            assert!(w.title.ends_with("SAVED.RS"), "Expected uppercase title, got {}", w.title);
+            assert!(
+                w.syntax_obj.as_deref().is_some_and(|s| s.contains("rs")),
+                "Save As .rs must activate Rust syntax, got {:?}",
+                w.syntax_obj
+            );
+        }
+
+        // 5. Incremental Search `<ctrl i>` / `<ctrl l>` advances to next matches without closing I-Search
+        let ecid = app.host.wm.get(ew).unwrap().cursor_id.unwrap();
+        app.goto_line_in_window(ew, 1);
+        app.handle_event(key("<ctrl i>"));
+        for c in "hit".chars() {
+            app.handle_event(ch_key(c));
+        }
+        assert_eq!(app.vm.buffers.cursor(ecid).unwrap().pos.row, 1);
+        app.handle_event(key("<ctrl i>"));
+        assert!(app.prompt.is_some(), "I-Search must stay open on <ctrl i>");
+        assert_eq!(app.vm.buffers.cursor(ecid).unwrap().pos.row, 2);
+        app.handle_event(key("<ctrl l>"));
+        assert!(app.prompt.is_some(), "I-Search must stay open on <ctrl l>");
+        assert_eq!(app.vm.buffers.cursor(ecid).unwrap().pos.row, 3);
+        app.handle_event(key("<esc>"));
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
 }

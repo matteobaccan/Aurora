@@ -369,6 +369,27 @@ impl AuroraApp {
                     self.run_incremental_search(&q, orig);
                 }
             }
+            "<ctrl i>" | "<ctrl l>"
+                if self
+                    .prompt
+                    .as_ref()
+                    .is_some_and(|p| p.kind == PromptKind::IncrementalSearch) =>
+            {
+                let q = self
+                    .prompt
+                    .as_ref()
+                    .map(|p| p.input.clone())
+                    .unwrap_or_default();
+                let next_start = self
+                    .host
+                    .wm
+                    .top_window()
+                    .and_then(|wid| self.host.wm.get(wid))
+                    .and_then(|w| w.cursor_id)
+                    .and_then(|cid| self.vm.buffers.cursor(cid))
+                    .map(|c| Position::new(c.pos.row, c.pos.col + 1));
+                self.run_incremental_search(&q, next_start);
+            }
             "<ctrl u>" | "<alt u>" => {
                 let mut isearch = None;
                 if let Some(pr) = &mut self.prompt {
