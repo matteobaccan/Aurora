@@ -17,6 +17,18 @@ impl AuroraApp {
             }
             return;
         }
+        if self.modal_drag_grab.is_some() {
+            if event == "<lrelease>" || event == "<lbuttonup>" {
+                self.modal_drag_grab = None;
+                return;
+            }
+            if event == "<lmouse>" || event == "<mmouse>" {
+                if let Some((gx, gy)) = self.modal_drag_grab {
+                    self.modal_offset = (x - gx, y - gy);
+                }
+                return;
+            }
+        }
         // Modal mouse clicks: Confirm dialog (2-4 custom buttons)
         if let Some(cf) = self.confirm.clone() {
             if event == "<lbutton>" {
@@ -32,28 +44,38 @@ impl AuroraApp {
         }
         // Modal mouse clicks: FormDialog
         if let Some(form) = self.form_dialog.clone() {
-            if event == "<lbutton>"
-                && let Some(hit) = hit_test_form_dialog(sw, sh, &form, x, y)
-            {
-                match hit {
-                    FormFocus::Field(i) => {
-                        if let Some(f) = &mut self.form_dialog {
-                            f.focus = FormFocus::Field(i);
+            if event == "<lbutton>" {
+                if is_on_form_titlebar(sw, sh, &form, self.modal_offset, x, y) {
+                    self.modal_drag_grab = Some((x - self.modal_offset.0, y - self.modal_offset.1));
+                    return;
+                }
+                if let Some(hit) = hit_test_form_dialog(
+                    sw,
+                    sh,
+                    &form,
+                    x - self.modal_offset.0,
+                    y - self.modal_offset.1,
+                ) {
+                    match hit {
+                        FormFocus::Field(i) => {
+                            if let Some(f) = &mut self.form_dialog {
+                                f.focus = FormFocus::Field(i);
+                            }
                         }
-                    }
-                    FormFocus::Check(i) => {
-                        if let Some(f) = &mut self.form_dialog {
-                            f.focus = FormFocus::Check(i);
-                            f.toggle_focused_check();
+                        FormFocus::Check(i) => {
+                            if let Some(f) = &mut self.form_dialog {
+                                f.focus = FormFocus::Check(i);
+                                f.toggle_focused_check();
+                            }
                         }
-                    }
-                    FormFocus::OkButton => {
-                        if let Some(f) = self.form_dialog.take() {
-                            self.submit_form_dialog(f);
+                        FormFocus::OkButton => {
+                            if let Some(f) = self.form_dialog.take() {
+                                self.submit_form_dialog(f);
+                            }
                         }
-                    }
-                    FormFocus::CancelButton => {
-                        self.form_dialog = None;
+                        FormFocus::CancelButton => {
+                            self.form_dialog = None;
+                        }
                     }
                 }
             }
@@ -83,8 +105,18 @@ impl AuroraApp {
                 self.handle_popup_key("<up>");
             } else if event == "<wheeldown>" {
                 self.handle_popup_key("<down>");
+            } else if event == "<lbutton>"
+                && is_on_popup_titlebar(sw, sh, &pop.list, self.modal_offset, x, y)
+            {
+                self.modal_drag_grab = Some((x - self.modal_offset.0, y - self.modal_offset.1));
             } else if (event == "<lbutton>" || event == "<ldouble>")
-                && let Some(idx) = hit_test_popup_list(sw, sh, &pop.list, x, y)
+                && let Some(idx) = hit_test_popup_list(
+                    sw,
+                    sh,
+                    &pop.list,
+                    x - self.modal_offset.0,
+                    y - self.modal_offset.1,
+                )
             {
                 if let Some(p) = &mut self.popup {
                     p.list.selected = idx;
@@ -98,7 +130,18 @@ impl AuroraApp {
         // Modal mouse clicks: Prompt dialog (`Ok`, `Cancel`, `▲` history tab, input cursor)
         if let Some(pr) = self.prompt.clone() {
             if event == "<lbutton>" {
-                match hit_test_prompt_dialog(sw, sh, x, y) {
+                if self.config.prompt_style == 'd'
+                    && is_on_prompt_titlebar(sw, sh, self.modal_offset, x, y)
+                {
+                    self.modal_drag_grab = Some((x - self.modal_offset.0, y - self.modal_offset.1));
+                    return;
+                }
+                match hit_test_prompt_dialog(
+                    sw,
+                    sh,
+                    x - self.modal_offset.0,
+                    y - self.modal_offset.1,
+                ) {
                     PromptHit::Ok => self.handle_prompt_key("<enter>", None),
                     PromptHit::Cancel => self.handle_prompt_key("<esc>", None),
                     PromptHit::HistoryTab => self.open_prompt_history_popup(&pr.history_key),

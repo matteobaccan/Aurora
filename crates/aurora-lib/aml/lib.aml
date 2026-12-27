@@ -302,7 +302,12 @@ function askbox1 (prompt title histname defval)
 end
 
 function pickfile (mask title)
-    return if? mask mask "*.*"
+    m = if? mask mask "*.*"
+    if __ui_has_modal
+        t = if? title title "Pick File"
+        return __ui_pickfile m t
+    end
+    return m
 end
 
 function about
@@ -558,6 +563,9 @@ function gotomenu (name)
 end
 
 function popup (name x y)
+    if __ui_has_modal
+        return __ui_popup name x y
+    end
     return 1
 end
 

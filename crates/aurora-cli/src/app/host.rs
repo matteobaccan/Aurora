@@ -218,6 +218,37 @@ impl TuiHost {
         }
     }
 
+    pub fn run_modal_popup(
+        &mut self,
+        title: &str,
+        entries: Vec<PopupEntry>,
+        footer: &str,
+    ) -> String {
+        let mut popup = PopupList::new(title, entries, footer);
+        loop {
+            render_popup_list(&mut self.screen, &mut popup, &self.wm.palette);
+            let Some(ev) = self.next_modal_event() else {
+                return String::new();
+            };
+            if let InputEvent::Key { aml_name, .. } = ev {
+                match aml_name.as_str() {
+                    "<esc>" => return String::new(),
+                    "<up>" => popup.move_up(),
+                    "<down>" => popup.move_down(),
+                    "<pgup>" => popup.page_up(8),
+                    "<pgdn>" => popup.page_down(8),
+                    "<enter>" => {
+                        return popup
+                            .selected_entry()
+                            .map(|e| e.payload.clone())
+                            .unwrap_or_default();
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+
     pub(super) fn effective_win(&self) -> Option<WinId> {
         self.target_win
             .filter(|&w| self.wm.get(w).is_some())
@@ -903,6 +934,86 @@ impl HostUi for TuiHost {
                 let choice = self.run_modal_confirm(&title, &msg, buttons);
                 Some(AmlValue::Str(choice))
             }
+            "__ui_popup" => {
+                let name = a_str(0);
+                let low = name.to_ascii_lowercase();
+                let found = self
+                    .wm
+                    .menus
+                    .iter()
+                    .find(|(k, _)| k.to_ascii_lowercase() == low)
+                    .map(|(_, m)| m.clone());
+                if let Some(menu) = found {
+                    let entries: Vec<PopupEntry> = menu
+                        .items
+                        .iter()
+                        .filter(|it| !it.parsed.is_separator)
+                        .map(|it| PopupEntry {
+                            label: it.parsed.display.clone(),
+                            payload: it.parsed.display.clone(),
+                        })
+                        .collect();
+                    if entries.is_empty() {
+                        Some(AmlValue::Str(String::new()))
+                    } else {
+                        let choice = self.run_modal_popup(
+                            &menu.name,
+                            entries,
+                            "Enter=Select  Esc=Cancel",
+                        );
+                        Some(AmlValue::Str(choice))
+                    }
+                } else {
+                    Some(AmlValue::Str(String::new()))
+                }
+            }
+            "__ui_pickfile" => {
+                let mask_arg = a_str(0);
+                let mask = if mask_arg.is_empty() { "*.*" } else { mask_arg.as_str() };
+                let title = {
+                    let t = a_str(1);
+                    if t.is_empty() { "Pick File".to_string() } else { t }
+                };
+                let (dir, pat) = if let Some(pos) = mask.rfind(['/', '\\']) {
+                    let d = &mask[..pos];
+                    let p = &mask[pos + 1..];
+                    (
+                        if d.is_empty() {
+                            PathBuf::from(".")
+                        } else {
+                            PathBuf::from(d)
+                        },
+                        if p.is_empty() { "*.*" } else { p },
+                    )
+                } else {
+                    (PathBuf::from("."), mask)
+                };
+                let mut entries: Vec<PopupEntry> = Vec::new();
+                if let Ok(rd) = std::fs::read_dir(&dir) {
+                    for ent in rd.flatten() {
+                        let fname = ent.file_name().to_string_lossy().to_string();
+                        if pat == "*.*" || pat == "*" || pickfile_glob_match(pat, &fname) {
+                            let full = ent.path().to_string_lossy().to_string();
+                            entries.push(PopupEntry {
+                                label: fname,
+                                payload: full,
+                            });
+                        }
+                    }
+                }
+                entries.sort_by(|a, b| {
+                    a.label
+                        .to_ascii_lowercase()
+                        .cmp(&b.label.to_ascii_lowercase())
+                });
+                if entries.is_empty() {
+                    Some(AmlValue::Str(String::new()))
+                } else {
+                    let choice =
+                        self.run_modal_popup(&title, entries, "Enter=Select  Esc=Cancel");
+                    Some(AmlValue::Str(choice))
+                }
+            }
             "__dlg_run" => {
                 if let Some(d) = self.aml_dlg_draft.take() {
                     if self.has_modal_io() {
@@ -948,4 +1059,32 @@ impl HostUi for TuiHost {
             _ => None,
         }
     }
+}
+
+fn pickfile_glob_match(pattern: &str, name: &str) -> bool {
+    let p: Vec<char> = pattern.to_ascii_lowercase().chars().collect();
+    let s: Vec<char> = name.to_ascii_lowercase().chars().collect();
+    let (mut pi, mut si) = (0usize, 0usize);
+    let mut star_pi: Option<usize> = None;
+    let mut star_si = 0usize;
+    while si < s.len() {
+        if pi < p.len() && (p[pi] == '?' || p[pi] == s[si]) {
+            pi += 1;
+            si += 1;
+        } else if pi < p.len() && p[pi] == '*' {
+            star_pi = Some(pi);
+            pi += 1;
+            star_si = si;
+        } else if let Some(sp) = star_pi {
+            pi = sp + 1;
+            star_si += 1;
+            si = star_si;
+        } else {
+            return false;
+        }
+    }
+    while pi < p.len() && p[pi] == '*' {
+        pi += 1;
+    }
+    pi == p.len()
 }

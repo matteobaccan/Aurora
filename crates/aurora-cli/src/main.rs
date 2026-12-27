@@ -3431,4 +3431,177 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&tmp);
     }
+
+    #[test]
+    fn m30_nested_aml_popup_pickfile_and_draggable_modal_dialogs() {
+        let tmp = std::env::temp_dir().join("aurora_rs_m30_test");
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+
+        let fa = tmp.join("a.txt");
+        let fb = tmp.join("b.txt");
+        std::fs::write(&fa, "alpha\n").unwrap();
+        std::fs::write(&fb, "beta\n").unwrap();
+
+        let mut app = AuroraApp::boot(&tmp, &tmp, std::slice::from_ref(&fa), 96, 28).unwrap();
+        app.host.use_os_clipboard = false;
+
+        // 1. Nested interactive AML `pickfile` (`a.txt`, `b.txt`; `<down>` + `<enter>` -> `b.txt`)
+        app.host
+            .modal_scripted_events
+            .extend([key("<down>"), key("<enter>")]);
+        let mask = tmp.join("*.txt").to_string_lossy().replace('\\', "/");
+        let aml_pick = format!(
+            "object edit\nfunction run_pick\n    return pickfile \"{mask}\" \"Pick\"\nend\n"
+        );
+        app.vm
+            .eval_source("m30_pick.aml", &aml_pick, &mut app.host)
+            .unwrap();
+        let picked = app
+            .vm
+            .invoke_on_object("edit", "run_pick", vec![], &mut app.host)
+            .unwrap()
+            .unwrap()
+            .to_aml_string();
+        assert!(
+            picked.ends_with("b.txt"),
+            "Expected pickfile to select b.txt, got: {picked}"
+        );
+
+        // 2. Nested interactive AML `popup "editFile"` (`<down>` + `<enter>` -> 2nd non-separator item)
+        let expected_second = app
+            .host
+            .wm
+            .menus
+            .get("editFile")
+            .unwrap()
+            .items
+            .iter()
+            .filter(|it| !it.parsed.is_separator)
+            .nth(1)
+            .unwrap()
+            .parsed
+            .display
+            .clone();
+        app.host
+            .modal_scripted_events
+            .extend([key("<down>"), key("<enter>")]);
+        app.vm
+            .eval_source(
+                "m30_popup.aml",
+                "object edit\nfunction run_pop\n    return popup \"editFile\" 0 0\nend\n",
+                &mut app.host,
+            )
+            .unwrap();
+        let popped = app
+            .vm
+            .invoke_on_object("edit", "run_pop", vec![], &mut app.host)
+            .unwrap()
+            .unwrap()
+            .to_aml_string();
+        assert_eq!(popped, expected_second);
+
+        // 3. Mouse-draggable `FormDialog` (`Find`): drag title bar (+4, +2) and click shifted Cancel
+        app.handle_event(key("<ctrl f>"));
+        assert!(app.form_dialog.is_some());
+        let (sw, sh) = (96i32, 28i32);
+        let form = app.form_dialog.as_ref().unwrap();
+        let box_w = 56.min(sw - 4);
+        let box_h = (4 + (form.fields.len() as i32) * 2 + form.checks.len().div_ceil(2) as i32 + 3)
+            .min(sh - 2);
+        let x1 = (sw - box_w) / 2;
+        let y1 = (sh - box_h) / 2;
+        let y2 = y1 + box_h - 1;
+        app.handle_event(aurora_tui::InputEvent::Mouse {
+            aml_name: "<lbutton>".into(),
+            x: (x1 + 10) as u16,
+            y: y1 as u16,
+        });
+        app.handle_event(aurora_tui::InputEvent::Mouse {
+            aml_name: "<lmouse>".into(),
+            x: (x1 + 14) as u16,
+            y: (y1 + 2) as u16,
+        });
+        app.handle_event(aurora_tui::InputEvent::Mouse {
+            aml_name: "<lrelease>".into(),
+            x: (x1 + 14) as u16,
+            y: (y1 + 2) as u16,
+        });
+        assert_eq!(app.modal_offset, (4, 2));
+        app.render();
+        assert_eq!(
+            app.host.screen.get_cell((x1 + 4) as u16, (y1 + 2) as u16).unwrap().ch,
+            '┌'
+        );
+        // Click shifted Cancel button (`can_x = x1 + box_w / 2 + 2`, `btn_y = y2 - 2`, shifted by +4,+2)
+        let can_x = x1 + (box_w / 2) + 2 + 4;
+        let btn_y = y2 - 2 + 2;
+        app.handle_event(aurora_tui::InputEvent::Mouse {
+            aml_name: "<lbutton>".into(),
+            x: (can_x + 2) as u16,
+            y: btn_y as u16,
+        });
+        assert!(
+            app.form_dialog.is_none(),
+            "Clicking shifted Cancel button must close dragged Find dialog"
+        );
+        app.render();
+        assert_eq!(app.modal_offset, (0, 0));
+
+        // 4. Mouse-draggable `PopupList`: drag title bar (-3, +1)
+        let pop_entries = vec![
+            aurora_tui::PopupEntry {
+                label: "First".into(),
+                payload: "1".into(),
+            },
+            aurora_tui::PopupEntry {
+                label: "Second".into(),
+                payload: "2".into(),
+            },
+            aurora_tui::PopupEntry {
+                label: "Third".into(),
+                payload: "3".into(),
+            },
+        ];
+        app.popup = Some(app::ActivePopup {
+            action: app::PopupAction::WindowList,
+            list: aurora_tui::PopupList::new("Windows", pop_entries, "Enter=Go"),
+        });
+        app.render();
+        let pop_list = &app.popup.as_ref().unwrap().list;
+        let max_label = pop_list.entries.iter().map(|e| e.label.chars().count()).max().unwrap_or(28);
+        let p_box_w = ((max_label
+            .max(pop_list.title.chars().count() + 6)
+            .max(pop_list.footer.chars().count() + 2)
+            + 4) as i32)
+            .clamp(40, sw - 4);
+        let p_vis_rows = pop_list.entries.len().clamp(3, (sh - 6).max(3) as usize) as i32;
+        let p_box_h = p_vis_rows + 3;
+        let px1 = (sw - p_box_w) / 2;
+        let py1 = (sh - p_box_h) / 2;
+        assert_eq!(app.host.screen.get_cell(px1 as u16, py1 as u16).unwrap().ch, '┌');
+        app.handle_event(aurora_tui::InputEvent::Mouse {
+            aml_name: "<lbutton>".into(),
+            x: (px1 + 6) as u16,
+            y: py1 as u16,
+        });
+        app.handle_event(aurora_tui::InputEvent::Mouse {
+            aml_name: "<lmouse>".into(),
+            x: (px1 + 3) as u16,
+            y: (py1 + 1) as u16,
+        });
+        app.handle_event(aurora_tui::InputEvent::Mouse {
+            aml_name: "<lrelease>".into(),
+            x: (px1 + 3) as u16,
+            y: (py1 + 1) as u16,
+        });
+        assert_eq!(app.modal_offset, (-3, 1));
+        app.render();
+        assert_eq!(
+            app.host.screen.get_cell((px1 - 3) as u16, (py1 + 1) as u16).unwrap().ch,
+            '┌'
+        );
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
 }

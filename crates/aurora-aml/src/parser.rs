@@ -1761,7 +1761,7 @@ pub fn builtin_and_lib_function_names() -> HashSet<String> {
         // Aurora-RS built-in extensions (clipboard, bracket matching, AML Dialog Builder bridge)
         "setclip", "getclip", "matchbracket",
         "__dlg_new", "__dlg_field", "__dlg_check", "__dlg_show", "__dlg_get", "__dlg_run",
-        "__ui_has_modal", "__ui_ask", "__ui_msgbox",
+        "__ui_has_modal", "__ui_ask", "__ui_msgbox", "__ui_popup", "__ui_pickfile",
     ];
     NAMES.iter().map(|s| s.to_string()).collect()
 }

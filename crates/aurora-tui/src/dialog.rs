@@ -75,13 +75,15 @@ impl PopupList {
 /// - Active item highlighted in black on brightgreen (`#000000` on `#00FF00`)
 /// - Vertical scrollbar (`▲` / `█` / `░` / `▼`)
 /// - Bottom help bar inside dialog in white on deep blue (`#FFFFFF` on `#000080`).
-pub fn render_popup_list(screen: &mut VirtualScreen, popup: &mut PopupList, palette: &AuroraPalette) {
-    let sw = screen.width as i32;
-    let sh = screen.height as i32;
+fn popup_rect(
+    sw: i32,
+    sh: i32,
+    popup: &PopupList,
+    offset: (i32, i32),
+) -> Option<(i32, i32, i32, i32, i32)> {
     if sw < 24 || sh < 8 {
-        return;
+        return None;
     }
-
     let max_label = popup
         .entries
         .iter()
@@ -97,9 +99,41 @@ pub fn render_popup_list(screen: &mut VirtualScreen, popup: &mut PopupList, pale
     let vis_rows = (popup.entries.len().clamp(3, max_vis as usize) as i32).min(max_vis);
     let has_footer = !popup.footer.is_empty();
     let box_h = vis_rows + 2 + if has_footer { 1 } else { 0 };
+    let max_x1 = (sw - box_w).max(0);
+    let max_y1 = (sh - box_h).max(0);
+    let x1 = ((sw - box_w) / 2 + offset.0).clamp(0, max_x1);
+    let y1 = ((sh - box_h) / 2 + offset.1).clamp(0, max_y1);
+    Some((x1, y1, box_w, box_h, vis_rows))
+}
 
-    let x1 = (sw - box_w) / 2;
-    let y1 = (sh - box_h) / 2;
+/// Returns true when `(x, y)` lies on the top border / title bar of a `PopupList`.
+pub fn is_on_popup_titlebar(
+    sw: i32,
+    sh: i32,
+    popup: &PopupList,
+    offset: (i32, i32),
+    x: i32,
+    y: i32,
+) -> bool {
+    let Some((x1, y1, box_w, _, _)) = popup_rect(sw, sh, popup, offset) else {
+        return false;
+    };
+    y == y1 && x >= x1 && x < x1 + box_w
+}
+
+/// Renders a modal `PopupList` shifted by `offset` (clamped inside screen bounds).
+pub fn render_popup_list_at(
+    screen: &mut VirtualScreen,
+    popup: &mut PopupList,
+    palette: &AuroraPalette,
+    offset: (i32, i32),
+) {
+    let sw = screen.width as i32;
+    let sh = screen.height as i32;
+    let Some((x1, y1, box_w, box_h, vis_rows)) = popup_rect(sw, sh, popup, offset) else {
+        return;
+    };
+    let has_footer = !popup.footer.is_empty();
     let x2 = x1 + box_w - 1;
     let y2 = y1 + box_h - 1;
 
@@ -201,10 +235,35 @@ pub fn render_popup_list(screen: &mut VirtualScreen, popup: &mut PopupList, pale
     }
 }
 
-/// Renders the floating Prompt dialog with explicit cursor index & Aurora/32 `PromptStyle`
-/// (`'d'` = 7-row centered dialog, `'c'` = command-line Row 1 bar, `'1'` = 1-line box, `'2'` = 2-line box).
+/// Renders a centered modal `PopupList` (zero offset wrapper around `render_popup_list_at`).
+pub fn render_popup_list(screen: &mut VirtualScreen, popup: &mut PopupList, palette: &AuroraPalette) {
+    render_popup_list_at(screen, popup, palette, (0, 0));
+}
+
+fn prompt_rect(sw: i32, sh: i32, offset: (i32, i32)) -> Option<(i32, i32, i32, i32)> {
+    if sw < 30 || sh < 8 {
+        return None;
+    }
+    let box_w = 64.min(sw - 4);
+    let box_h = 7; // Exact 7 rows matching alt+e.png & open binary.png
+    let max_x1 = (sw - box_w).max(0);
+    let max_y1 = (sh - box_h).max(0);
+    let x1 = ((sw - box_w) / 2 + offset.0).clamp(0, max_x1);
+    let y1 = ((sh - box_h) / 2 + offset.1).clamp(0, max_y1);
+    Some((x1, y1, box_w, box_h))
+}
+
+/// Returns true when `(x, y)` lies on the top border / title bar of the centered Prompt dialog.
+pub fn is_on_prompt_titlebar(sw: i32, sh: i32, offset: (i32, i32), x: i32, y: i32) -> bool {
+    let Some((x1, y1, box_w, _)) = prompt_rect(sw, sh, offset) else {
+        return false;
+    };
+    y == y1 && x >= x1 && x < x1 + box_w
+}
+
+/// Renders the floating Prompt dialog with explicit cursor index, `PromptStyle`, and `offset`.
 #[allow(clippy::too_many_arguments)]
-pub fn render_prompt_dialog_styled(
+pub fn render_prompt_dialog_styled_at(
     screen: &mut VirtualScreen,
     title: &str,
     label: &str,
@@ -212,6 +271,7 @@ pub fn render_prompt_dialog_styled(
     cursor_idx: usize,
     style: char,
     palette: &AuroraPalette,
+    offset: (i32, i32),
 ) {
     let sw = screen.width as i32;
     let sh = screen.height as i32;
@@ -260,14 +320,9 @@ pub fn render_prompt_dialog_styled(
         return;
     }
 
-    if sw < 30 || sh < 8 {
+    let Some((x1, y1, box_w, box_h)) = prompt_rect(sw, sh, offset) else {
         return;
-    }
-
-    let box_w = 64.min(sw - 4);
-    let box_h = 7; // Exact 7 rows matching alt+e.png & open binary.png
-    let x1 = (sw - box_w) / 2;
-    let y1 = (sh - box_h) / 2;
+    };
     let x2 = x1 + box_w - 1;
     let y2 = y1 + box_h - 1;
 
@@ -342,6 +397,21 @@ pub fn render_prompt_dialog_styled(
     let btn_w = 8;
     draw_dialog_button(screen, btn_x, y1 + 2, btn_w, "Ok", 0, btn_attr, btn_hk, btn_shadow);
     draw_dialog_button(screen, btn_x, y1 + 4, btn_w, "Cancel", 0, btn_attr, btn_hk, btn_shadow);
+}
+
+/// Renders the floating Prompt dialog with explicit cursor index & Aurora/32 `PromptStyle`
+/// (`'d'` = 7-row centered dialog, `'c'` = command-line Row 1 bar, `'1'` = 1-line box, `'2'` = 2-line box).
+#[allow(clippy::too_many_arguments)]
+pub fn render_prompt_dialog_styled(
+    screen: &mut VirtualScreen,
+    title: &str,
+    label: &str,
+    input: &str,
+    cursor_idx: usize,
+    style: char,
+    palette: &AuroraPalette,
+) {
+    render_prompt_dialog_styled_at(screen, title, label, input, cursor_idx, style, palette, (0, 0));
 }
 
 /// Mouse hit-test target inside the centered Prompt dialog (`style == 'd'`).
@@ -918,24 +988,53 @@ impl FormDialog {
     }
 }
 
-/// Renders a centered Aurora/32 `FormDialog` (Find / Find & Replace / Sort Options).
-pub fn render_form_dialog(
-    screen: &mut VirtualScreen,
+fn form_rect(
+    sw: i32,
+    sh: i32,
     form: &FormDialog,
-    palette: &AuroraPalette,
-) {
-    let sw = screen.width as i32;
-    let sh = screen.height as i32;
+    offset: (i32, i32),
+) -> Option<(i32, i32, i32, i32)> {
     if sw < 36 || sh < 10 {
-        return;
+        return None;
     }
-
     let box_w = 56.min(sw - 4);
     let field_rows = (form.fields.len() as i32) * 2;
     let check_rows = form.checks.len().div_ceil(2) as i32;
     let box_h = (4 + field_rows + check_rows + 3).min(sh - 2);
-    let x1 = (sw - box_w) / 2;
-    let y1 = (sh - box_h) / 2;
+    let max_x1 = (sw - box_w).max(0);
+    let max_y1 = (sh - box_h).max(0);
+    let x1 = ((sw - box_w) / 2 + offset.0).clamp(0, max_x1);
+    let y1 = ((sh - box_h) / 2 + offset.1).clamp(0, max_y1);
+    Some((x1, y1, box_w, box_h))
+}
+
+/// Returns true when `(x, y)` lies on the top border / title bar of a `FormDialog`.
+pub fn is_on_form_titlebar(
+    sw: i32,
+    sh: i32,
+    form: &FormDialog,
+    offset: (i32, i32),
+    x: i32,
+    y: i32,
+) -> bool {
+    let Some((x1, y1, box_w, _)) = form_rect(sw, sh, form, offset) else {
+        return false;
+    };
+    y == y1 && x >= x1 && x < x1 + box_w
+}
+
+/// Renders an Aurora/32 `FormDialog` shifted by `offset` (clamped inside screen bounds).
+pub fn render_form_dialog_at(
+    screen: &mut VirtualScreen,
+    form: &FormDialog,
+    palette: &AuroraPalette,
+    offset: (i32, i32),
+) {
+    let sw = screen.width as i32;
+    let sh = screen.height as i32;
+    let Some((x1, y1, box_w, box_h)) = form_rect(sw, sh, form, offset) else {
+        return;
+    };
     let x2 = x1 + box_w - 1;
     let y2 = y1 + box_h - 1;
 
@@ -1061,6 +1160,15 @@ pub fn render_form_dialog(
         btn_shadow,
     );
     screen.cursor_pos = cursor_xy;
+}
+
+/// Renders a centered Aurora/32 `FormDialog` (zero offset wrapper around `render_form_dialog_at`).
+pub fn render_form_dialog(
+    screen: &mut VirtualScreen,
+    form: &FormDialog,
+    palette: &AuroraPalette,
+) {
+    render_form_dialog_at(screen, form, palette, (0, 0));
 }
 
 // ===========================================================================

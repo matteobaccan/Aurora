@@ -59,9 +59,10 @@ use aurora_tui::{
     FormKind, HeadlessBackend, InputEvent, PopupEntry, PopupList, PromptHit, RawTerminal, Rect,
     TerminalBackend, UiMenu, UiMenuItem, VirtualScreen, WindowKind, WindowManager, WindowRegion,
     default_menus, get_system_clipboard, hit_test_confirm_dialog, hit_test_form_dialog,
-    hit_test_popup_list, hit_test_prompt_dialog, render_ascii_chart, render_confirm_dialog_buttons,
-    render_diff_view, render_form_dialog, render_popup_list, render_prompt_dialog_styled,
-    set_system_clipboard,
+    hit_test_popup_list, hit_test_prompt_dialog, is_on_form_titlebar, is_on_popup_titlebar,
+    is_on_prompt_titlebar, render_ascii_chart, render_confirm_dialog_buttons, render_diff_view,
+    render_form_dialog, render_form_dialog_at, render_popup_list, render_popup_list_at,
+    render_prompt_dialog_styled, render_prompt_dialog_styled_at, set_system_clipboard,
 };
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -326,6 +327,10 @@ pub struct AuroraApp {
     pub word_complete_state: Option<(BufId, Position, usize, Vec<String>, usize)>,
     /// Last menubar column index reopened by `<alt f10>` (`KBD.AML` L25 `gotomenu`).
     pub last_menu_bar_index: usize,
+    /// Active drag offset `(dx, dy)` for mouse-draggable modal dialogs (`Prompt`, `PopupList`, `FormDialog`).
+    pub modal_offset: (i32, i32),
+    /// Titlebar grab anchor `(x - dx, y - dy)` while dragging a modal dialog.
+    pub modal_drag_grab: Option<(i32, i32)>,
 }
 
 impl AuroraApp {
@@ -474,6 +479,8 @@ impl AuroraApp {
             repkey_sequence: Vec::new(),
             word_complete_state: None,
             last_menu_bar_index: 0,
+            modal_offset: (0, 0),
+            modal_drag_grab: None,
         };
 
         // 3. Comportamento classico Aurora (`CONFIG.AML` `BootOpt`: f=fmgr, n=new, d=desk, o=open, t=tree)!
@@ -1867,12 +1874,17 @@ impl AuroraApp {
                 .or_else(|| builtins.get(name))
         });
 
+        if self.prompt.is_none() && self.popup.is_none() && self.form_dialog.is_none() {
+            self.modal_offset = (0, 0);
+            self.modal_drag_grab = None;
+        }
+
         if let Some(pr) = &self.prompt {
             let title = match pr.kind {
                 PromptKind::IncrementalSearch => "Incremental Search",
                 _ => "Prompt",
             };
-            render_prompt_dialog_styled(
+            render_prompt_dialog_styled_at(
                 &mut self.host.screen,
                 title,
                 &pr.label,
@@ -1880,15 +1892,26 @@ impl AuroraApp {
                 pr.cursor,
                 self.config.prompt_style,
                 &self.host.wm.palette,
+                self.modal_offset,
             );
         }
 
         if let Some(pop) = &mut self.popup {
-            render_popup_list(&mut self.host.screen, &mut pop.list, &self.host.wm.palette);
+            render_popup_list_at(
+                &mut self.host.screen,
+                &mut pop.list,
+                &self.host.wm.palette,
+                self.modal_offset,
+            );
         }
 
         if let Some(form) = &self.form_dialog {
-            render_form_dialog(&mut self.host.screen, form, &self.host.wm.palette);
+            render_form_dialog_at(
+                &mut self.host.screen,
+                form,
+                &self.host.wm.palette,
+                self.modal_offset,
+            );
         }
 
         if let Some(chart) = &self.ascii_chart {

@@ -30,6 +30,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - **Live `MOUSE.AML` Override Dispatch (`app/mouse.rs`)**: dynamic AML mouse overrides intercept mouse events immediately and unhandled mouse events fall back to AML handlers.
 - **South Status Bar & `<paint>`/`<status>` Events (`window.rs`, `app/mouse.rs`, `app/mod.rs`)**: added `Window::south_status` (`EditStyle`/`FmgrStyle` `'s'` without `'n'`) with aligned rendering/hit-testing/bars, and dispatched `<paint>`/`<status>` AML callbacks during `render()` for windows with `windowflag "+p/+s"`.
 
+### Added & Fixed (Milestone M30 — Included in `v1.7.0`)
+- **Nested Interactive AML `popup` & `pickfile` (`parser.rs`, `lib.aml`, `app/host.rs`)**: added `__ui_popup`, `__ui_pickfile`, and `TuiHost::run_modal_popup` so AML scripts calling `popup` (menu lookup) or `pickfile` (case-insensitive `*`/`?` glob directory listing) open interactive modal popups.
+- **Mouse-Draggable Modal Dialogs (`dialog.rs`, `app/mod.rs`, `app/mouse.rs`)**: added clamped `render_popup_list_at`, `render_prompt_dialog_styled_at`, `render_form_dialog_at`, titlebar hit-testers (`is_on_*_titlebar`), `modal_offset`/`modal_drag_grab`, and offset-shifted hit-testing so `Prompt`, `FormDialog`, and `PopupList` drag smoothly by their title bar.
+
 ## [1.6.0] - 2026-12-27
 
 ### Added & Fixed (Milestone M25 — Real Host UI Built-Ins, Extended Shift Stream Marks, Goto Column & FMGR Batch Open)

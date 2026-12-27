@@ -38,6 +38,7 @@
 | 25 | [25-REPLACE-EMPTY-FOLD-SEARCH-RENAME-SYNTAX-MACRO-SPACE-SPEC.md](./25-REPLACE-EMPTY-FOLD-SEARCH-RENAME-SYNTAX-MACRO-SPACE-SPEC.md) | Spec for Empty-Replacement Adjacent Fix, Fold-Aware Search/Replace, Live Rename Syntax & Key Macro `<space>` Reload (**M27 / v1.7.0**) |
 | 26 | [26-BINARY-CASE-SORT-SAVEALL-QUIT-DEDUP-ISEARCH-NEXT-SPEC.md](./26-BINARY-CASE-SORT-SAVEALL-QUIT-DEDUP-ISEARCH-NEXT-SPEC.md) | Spec for Binary `case`/`sort` Sync, `save_all` Backup, Shared-Buffer Quit Dedup, `Save As` Syntax/EOL & I-Search Next Match (**M28 / v1.7.0**) |
 | 27 | [27-NESTED-AML-MODALS-HOT-RELOAD-MOUSE-SOUTH-PAINT-SPEC.md](./27-NESTED-AML-MODALS-HOT-RELOAD-MOUSE-SOUTH-PAINT-SPEC.md) | Spec for Nested AML Modal Loops, `<alt f2>` Live Hot-Reload, Live `MOUSE.AML`, South Status Bar & `<paint>`/`<status>` Events (**M29 / v1.7.0**) |
+| 28 | [28-NESTED-POPUP-PICKFILE-DRAGGABLE-DIALOGS-100-PARITY-SPEC.md](./28-NESTED-POPUP-PICKFILE-DRAGGABLE-DIALOGS-100-PARITY-SPEC.md) | Spec for Nested Interactive AML `popup`/`pickfile` & Mouse-Draggable Modal Dialogs (**M30 / v1.7.0**) |
 
 ---
 
