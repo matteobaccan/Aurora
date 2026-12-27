@@ -815,16 +815,36 @@ impl AuroraApp {
                         .and_then(|cid| self.vm.buffers.cursor(cid))
                         .map(|c| c.pos.row)
                         .unwrap_or(1);
-                    let target = if let Some(rest) = val.strip_prefix('+') {
+                    let parts: Vec<&str> = val
+                        .split(|c: char| c == ':' || c == ',' || c.is_ascii_whitespace())
+                        .filter(|s| !s.is_empty())
+                        .collect();
+                    let row_str = parts.first().copied().unwrap_or("");
+                    let col_opt = parts.get(1).and_then(|s| s.parse::<usize>().ok()).map(|c| c.max(1));
+                    let target = if let Some(rest) = row_str.strip_prefix('+') {
                         rest.parse::<usize>().ok().map(|d| cur_row.saturating_add(d))
-                    } else if let Some(rest) = val.strip_prefix('-') {
+                    } else if let Some(rest) = row_str.strip_prefix('-') {
                         rest.parse::<usize>().ok().map(|d| cur_row.saturating_sub(d).max(1))
                     } else {
-                        val.parse::<usize>().ok()
+                        row_str.parse::<usize>().ok()
                     };
                     if let Some(line_num) = target {
-                        self.goto_line_in_window(top, line_num);
-                        self.set_status(&format!("Line {line_num}"));
+                        if let Some(col) = col_opt {
+                            if let Some((bid, cid)) =
+                                self.host.wm.get(top).and_then(|w| Some((w.buf_id?, w.cursor_id?)))
+                            {
+                                let max_r = self.vm.buffers.get(bid).map(|b| b.line_count()).unwrap_or(1);
+                                let clamped_row = line_num.clamp(1, max_r);
+                                if let Some(c) = self.vm.buffers.cursor_mut(cid) {
+                                    c.move_to(clamped_row, col);
+                                }
+                                self.ensure_cursor_visible();
+                                self.set_status(&format!("Line {clamped_row}, Col {col}"));
+                            }
+                        } else {
+                            self.goto_line_in_window(top, line_num);
+                            self.set_status(&format!("Line {line_num}"));
+                        }
                     }
                 }
             }

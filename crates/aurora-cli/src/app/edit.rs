@@ -185,7 +185,9 @@ impl AuroraApp {
                 return;
             }
             "<shift left>" | "<shift right>" | "<shift up>" | "<shift down>" | "<shift home>"
-            | "<shift end>" => {
+            | "<shift end>" | "<shift pgup>" | "<shift pgdn>" | "<ctrl shift left>"
+            | "<ctrl shift right>" | "<ctrl shift home>" | "<ctrl shift end>"
+            | "<ctrl shift pgup>" | "<ctrl shift pgdn>" => {
                 if self.vm.buffers.current_mark_id().is_none() {
                     let before = self.vm.buffers.current_mark_for_buf(bid);
                     self.vm.buffers.start_mark(bid, MarkType::Stream, pos);
@@ -227,6 +229,53 @@ impl AuroraApp {
                             .unwrap_or(0);
                         if let Some(c) = self.vm.buffers.cursor_mut(cid) {
                             c.move_to(pos.row, len + 1);
+                        }
+                    }
+                    "<shift pgup>" => {
+                        if let Some(c) = self.vm.buffers.cursor_mut(cid) {
+                            c.move_rel(-page, 0, max_row);
+                        }
+                    }
+                    "<shift pgdn>" => {
+                        if let Some(c) = self.vm.buffers.cursor_mut(cid) {
+                            c.move_rel(page, 0, max_row);
+                        }
+                    }
+                    "<ctrl shift left>" => {
+                        if let Some(c) = self.vm.buffers.cursor_mut(cid) {
+                            c.move_to(pos.row, pos.col.saturating_sub(5).max(1));
+                        }
+                    }
+                    "<ctrl shift right>" => {
+                        if let Some(c) = self.vm.buffers.cursor_mut(cid) {
+                            c.move_to(pos.row, pos.col + 5);
+                        }
+                    }
+                    "<ctrl shift home>" => {
+                        let vt = self.host.wm.get(top).map(|w| w.view_top).unwrap_or(1);
+                        if let Some(c) = self.vm.buffers.cursor_mut(cid) {
+                            c.move_to(vt, 1);
+                        }
+                    }
+                    "<ctrl shift end>" => {
+                        let vb = self
+                            .host
+                            .wm
+                            .get(top)
+                            .map(|w| (w.view_top + w.client_rect().height().max(1) as usize - 1).min(max_row))
+                            .unwrap_or(max_row);
+                        if let Some(c) = self.vm.buffers.cursor_mut(cid) {
+                            c.move_to(vb, 1);
+                        }
+                    }
+                    "<ctrl shift pgup>" => {
+                        if let Some(c) = self.vm.buffers.cursor_mut(cid) {
+                            c.move_to(1, 1);
+                        }
+                    }
+                    "<ctrl shift pgdn>" => {
+                        if let Some(c) = self.vm.buffers.cursor_mut(cid) {
+                            c.move_to(max_row, 1);
                         }
                     }
                     _ => {}
@@ -751,6 +800,16 @@ impl AuroraApp {
                     self.open_find_dialog();
                 } else {
                     self.run_search_with_opts(&q, self.search_opts);
+                }
+            }
+            "<ctrl shift l>" => {
+                let q = self.last_search.clone();
+                if q.is_empty() {
+                    self.open_find_dialog();
+                } else {
+                    let mut rev_opts = self.search_opts;
+                    rev_opts.reverse = !rev_opts.reverse;
+                    self.run_search_with_opts(&q, rev_opts);
                 }
             }
             "<ctrl g>" => {

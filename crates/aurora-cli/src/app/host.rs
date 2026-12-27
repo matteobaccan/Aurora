@@ -114,7 +114,24 @@ impl HostUi for TuiHost {
 
         match name {
             "createwindow" => {
-                let id = self.wm.create_window(desktop);
+                let rect = if args.len() >= 4 {
+                    Rect {
+                        x1: a_int(0),
+                        y1: a_int(1),
+                        x2: a_int(2),
+                        y2: a_int(3),
+                    }
+                } else {
+                    desktop
+                };
+                let id = self.wm.create_window(rect);
+                if args.len() >= 4
+                    && let Some(w) = self.wm.get_mut(id)
+                {
+                    w.maximized = false;
+                    w.has_border = true;
+                    w.resize_video_surface();
+                }
                 self.target_win = Some(id);
                 Some(AmlValue::Int(id.as_u32() as i32))
             }
@@ -176,10 +193,19 @@ impl HostUi for TuiHost {
                 Some(AmlValue::from_bool(has_frame))
             }
             "getborder" => {
-                let has = win_arg(0, self)
+                let res = win_arg(0, self)
                     .and_then(|w| self.wm.get(w))
-                    .is_some_and(|w| w.has_border);
-                Some(AmlValue::Str(if has { "1".into() } else { String::new() }))
+                    .map(|w| {
+                        if !w.has_border {
+                            ""
+                        } else if w.border == aurora_tui::BorderStyle::DOUBLE {
+                            "2"
+                        } else {
+                            "1"
+                        }
+                    })
+                    .unwrap_or("");
+                Some(AmlValue::Str(res.into()))
             }
             "getparent" => {
                 let p = win_arg(0, self)
@@ -518,12 +544,24 @@ impl HostUi for TuiHost {
             "getvidleft" => Some(AmlValue::Int(self.pan_x)),
             "getvidbot" => Some(AmlValue::Int(self.screen.height as i32 - 1)),
             "getvidright" => Some(AmlValue::Int(self.screen.width as i32 - 1)),
-            "mono?" => Some(AmlValue::Int(0)),
+            "mono?" => Some(AmlValue::from_bool(
+                self.wm.palette.get(aurora_core::palette_slot::EDIT_TEXT)
+                    == aurora_core::ColorAttr::from_fg_bg(7, 0),
+            )),
             "setborder" => {
                 if let Some(top) = self.effective_win()
                     && let Some(w) = self.wm.get_mut(top)
                 {
-                    w.has_border = !a_str(0).is_empty();
+                    let spec = a_str(0);
+                    if spec.is_empty() || spec == "0" {
+                        w.has_border = false;
+                    } else if spec.contains('2') {
+                        w.has_border = true;
+                        w.border = aurora_tui::BorderStyle::DOUBLE;
+                    } else {
+                        w.has_border = true;
+                        w.border = aurora_tui::BorderStyle::SINGLE;
+                    }
                 }
                 Some(AmlValue::Int(1))
             }
@@ -571,8 +609,51 @@ impl HostUi for TuiHost {
                 }
                 Some(AmlValue::Int(1))
             }
-            "showcursor" | "hidecursor" | "hilite" | "setframe" | "setcolor"
-            | "videoborder" | "setvideo" | "setdisplay" | "showentry" => {
+            "hilite" => {
+                let len = a_int(0).max(0) as usize;
+                let col = a_int(1);
+                let row = a_int(2);
+                let attr = aurora_core::ColorAttr(a_int(3) as u8);
+                if row >= 0 {
+                    for dx in 0..len {
+                        let x = col + dx as i32;
+                        if x >= 0 {
+                            let ch = self
+                                .screen
+                                .get_cell(x as u16, row as u16)
+                                .map(|c| c.ch)
+                                .unwrap_or(' ');
+                            self.screen.set_cell(x, row, ch, attr);
+                        }
+                    }
+                }
+                Some(AmlValue::Int(1))
+            }
+            "setframe" => {
+                if let Some(top) = self.effective_win()
+                    && let Some(w) = self.wm.get_mut(top)
+                {
+                    let s = a_str(0);
+                    w.apply_style_flags(&s, false);
+                    if s.to_ascii_lowercase().contains('s') {
+                        w.has_shadow = true;
+                    }
+                }
+                Some(AmlValue::Int(1))
+            }
+            "setcolor" => {
+                let slot = a_int(0).max(1) as usize;
+                let attr = aurora_core::ColorAttr(a_int(1) as u8);
+                let mut pal = self.wm.palette.clone();
+                pal.set(slot, attr);
+                self.wm.set_palette(pal);
+                Some(AmlValue::Int(1))
+            }
+            "setdisplay" => {
+                self.screen.display_enabled = args.first().map(|v| v.to_int() != 0).unwrap_or(true);
+                Some(AmlValue::Int(1))
+            }
+            "showcursor" | "hidecursor" | "videoborder" | "setvideo" | "showentry" => {
                 Some(AmlValue::Int(1))
             }
             "gotoxy" => {

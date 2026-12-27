@@ -33,6 +33,7 @@
 | 20 | [20-WIN32-KEYS-STYLES-LITERAL-CURSOR-UNDO-SPEC.md](./20-WIN32-KEYS-STYLES-LITERAL-CURSOR-UNDO-SPEC.md) | Spec for Win32/Unix Multi-Modifier Keys, `KBD.AML` (`<alt f10>`, `<alt t>`, `<ctrl v>` `askeval`, `<ctrl tab>`), Expanded `STYLE/*.AML`, Binary `NUL` Literal, `BinaryLength` Prefill, Mouse-Mark Undo & Cursor Undo Restoration (**M22 / v1.3.0**) |
 | 21 | [21-MODULAR-APP-LIVE-KBD-CONFIG-STYLE-CHORDS-SPEC.md](./21-MODULAR-APP-LIVE-KBD-CONFIG-STYLE-CHORDS-SPEC.md) | Spec for Modular `app/` Refactor, Live AML `KBD` Key Dispatch, Complete Remaining `CONFIG.AML` Options (`SearchOpt`/`SortOpt`/`LineStyle`/`VidStr`/`AutoSaveSecs`/`Prt*`), `InsAbove` `begabove` & Full WordStar/Brief/MultiEdit Chords (**M23 / v1.4.0**) |
 | 22 | [22-LIVE-CHORDS-WINDOW-STYLES-OPEN-FLAGS-CONFIG-HUB-SPEC.md](./22-LIVE-CHORDS-WINDOW-STYLES-OPEN-FLAGS-CONFIG-HUB-SPEC.md) | Spec for Live AML Prefix Chords, Window Chrome Styles (`EditStyle`/`FmgrStyle`), `ReplaceOpt`/`SaveDialog`, Open `/n`/`/r` Flags, Prompt Word-Editing & Config Hub Expansion (**M24 / v1.5.0**) |
+| 23 | [23-HOST-UI-BUILTINS-SHIFT-MARKS-FMGR-BATCH-SPEC.md](./23-HOST-UI-BUILTINS-SHIFT-MARKS-FMGR-BATCH-SPEC.md) | Spec for Real Host UI Built-Ins (`createwindow`/`setcolor`/`setdisplay`/`setborder`/`setframe`/`hilite`/`mono?`), Extended Shift Stream Marks, Reverse Search, CUA Redo, Goto Column & FMGR Batch Open (**M25 / v1.6.0**) |
 
 ---
 

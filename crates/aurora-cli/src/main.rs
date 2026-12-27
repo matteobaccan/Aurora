@@ -2838,4 +2838,153 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&tmp);
     }
+
+    #[test]
+    fn m25_host_ui_builtins_extended_shift_marks_goto_col_and_fmgr_batch_open() {
+        let tmp = std::env::temp_dir().join("aurora_rs_m25_test");
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+        let sub = tmp.join("sub");
+        std::fs::create_dir_all(&sub).unwrap();
+
+        let f1 = tmp.join("alpha.txt");
+        let f2 = tmp.join("beta.rs");
+        std::fs::write(&f1, "line one\nalpha two\nline three\nalpha four\n").unwrap();
+        std::fs::write(&f2, "fn main() {}\n").unwrap();
+
+        let mut app = AuroraApp::boot(&tmp, &tmp, std::slice::from_ref(&f1), 96, 28).unwrap();
+        app.host.use_os_clipboard = false;
+
+        // 1. Real `TuiHost::call_ui_builtin` implementations
+        let aml_src = r#"
+            object edit
+            function test_ui
+                w = createwindow 2 2 40 12
+                setborder "2"
+                b = getborder
+                setcolor 1 31
+                c = getcolor 1
+                setdisplay 0
+                setdisplay 1
+                setframe "1s"
+                hilite 4 5 5 46
+                return b + ":" + c
+            end
+        "#;
+        app.vm.eval_source("m25_ui.aml", aml_src, &mut app.host).unwrap();
+        let res = app
+            .vm
+            .invoke_on_object("edit", "test_ui", vec![], &mut app.host)
+            .unwrap()
+            .unwrap();
+        assert_eq!(res.to_aml_string(), "2:31");
+        let created_win = app.host.target_win.unwrap();
+        {
+            let cw = app.host.wm.get(created_win).unwrap();
+            assert!(!cw.maximized);
+            assert_eq!(cw.rect.x1, 2);
+            assert_eq!(cw.rect.y1, 2);
+            assert_eq!(cw.rect.x2, 40);
+            assert_eq!(cw.rect.y2, 12);
+            assert!(cw.has_shadow);
+        }
+        assert_eq!(app.host.screen.get_cell(5, 5).unwrap().attr.0, 46);
+        assert!(app.host.screen.display_enabled);
+        app.host.wm.destroy_window(created_win);
+        app.host.wm.set_palette(aurora_core::AuroraPalette::default());
+
+        // 2. Extended Shift/Ctrl+Shift stream marks, `<ctrl shift l>` reverse search, and CUA `<ctrl shift z>` Redo
+        let top_e = app.host.wm.top_window().unwrap();
+        let cid = app.host.wm.get(top_e).unwrap().cursor_id.unwrap();
+        app.goto_line_in_window(top_e, 1);
+        app.handle_event(key("<ctrl shift right>"));
+        assert!(app.vm.buffers.current_mark_id().is_some());
+        assert_eq!(app.vm.buffers.cursor(cid).unwrap().pos.col, 6);
+        app.handle_event(key("<shift pgdn>"));
+        assert_eq!(app.vm.buffers.cursor(cid).unwrap().pos.row, 4);
+        app.handle_event(key("<ctrl shift pgup>"));
+        assert_eq!(app.vm.buffers.cursor(cid).unwrap().pos, aurora_core::Position::new(1, 1));
+        app.handle_event(key("<alt u>"));
+
+        // Reverse repeat search with `<ctrl shift l>`
+        app.last_search = "alpha".into();
+        app.search_opts.reverse = false;
+        app.goto_line_in_window(top_e, 3);
+        app.handle_event(key("<ctrl shift l>"));
+        assert_eq!(app.vm.buffers.cursor(cid).unwrap().pos.row, 2);
+
+        // CUA `<ctrl shift z>` Redo
+        app.key_style = macros::EditorKeyStyle::Cua;
+        app.handle_event(ch_key('X'));
+        assert!(app.vm.buffers.current().unwrap().get_text(2, 1, None).contains('X'));
+        app.handle_event(key("<ctrl z>")); // Undo
+        assert!(!app.vm.buffers.current().unwrap().get_text(2, 1, None).contains('X'));
+        app.handle_event(key("<ctrl shift z>")); // Redo
+        assert!(app.vm.buffers.current().unwrap().get_text(2, 1, None).contains('X'));
+        app.handle_event(key("<ctrl z>")); // restore clean
+        app.key_style = macros::EditorKeyStyle::Aurora;
+
+        // 3. `GotoLine` (`<ctrl j>`) with column suffix (`2:4`, `3,2`, `+1`, `-2`)
+        for (spec, exp_row, exp_col) in [("2:4", 2, 4), ("3,2", 3, 2), ("+1", 4, 1), ("-2", 2, 1)] {
+            app.handle_event(key("<ctrl j>"));
+            for c in spec.chars() {
+                app.handle_event(ch_key(c));
+            }
+            app.handle_event(key("<enter>"));
+            assert_eq!(
+                app.vm.buffers.cursor(cid).unwrap().pos,
+                aurora_core::Position::new(exp_row, exp_col),
+                "GotoLine '{spec}' mismatch"
+            );
+        }
+
+        // 4. FMGR batch open (`Enter` on marked files), `Shift+E` (sort ext), `Shift+G` (stats), `<ctrl enter>` on subdir
+        let fm_w = app.open_file_manager(&tmp).unwrap();
+        let fcid = app.host.wm.get(fm_w).unwrap().cursor_id.unwrap();
+        app.handle_event(ch_key('E')); // Sort by Extension
+        assert_eq!(app.fmgr_windows.get(&fm_w).unwrap().sort, fmgr::FmgrSort::Extension);
+
+        // Find and mark both files
+        let file_rows: Vec<usize> = app
+            .fmgr_windows
+            .get(&fm_w)
+            .unwrap()
+            .entries
+            .iter()
+            .enumerate()
+            .filter_map(|(i, e)| (!e.is_dir).then_some(i + 1))
+            .collect();
+        assert_eq!(file_rows.len(), 2);
+        let wins_before = app.host.wm.window_count();
+        for r in file_rows {
+            app.vm.buffers.cursor_mut(fcid).unwrap().move_to(r, 1);
+            app.handle_event(ch_key(' '));
+        }
+        app.handle_event(key("<enter>")); // Batch open both marked files!
+        assert_eq!(app.host.wm.window_count(), wins_before + 2);
+
+        // Switch back to FMGR and check `<ctrl enter>` on subdirectory opens a 2nd FMGR window
+        app.bring_window_to_front_with_focus(fm_w);
+        app.handle_event(key("<alt u>")); // unmark all
+        let sub_row = app
+            .fmgr_windows
+            .get(&fm_w)
+            .unwrap()
+            .entries
+            .iter()
+            .position(|e| e.name == "sub")
+            .unwrap()
+            + 1;
+        app.vm.buffers.cursor_mut(fcid).unwrap().move_to(sub_row, 1);
+        let fmgr_before = app.fmgr_windows.len();
+        app.handle_event(key("<ctrl enter>"));
+        assert_eq!(app.fmgr_windows.len(), fmgr_before + 1);
+
+        // `Shift+G` opens FMGR Statistics scratch window
+        app.handle_event(ch_key('G'));
+        let stat_top = app.host.wm.top_window().unwrap();
+        assert!(app.host.wm.get(stat_top).unwrap().title.contains("Statistics"));
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
 }

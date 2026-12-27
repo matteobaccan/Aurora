@@ -4,6 +4,14 @@ All notable changes to **Aurora-RS** ([https://github.com/matteobaccan/Aurora](h
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.6.0] - 2026-12-27
+
+### Added & Fixed (Milestone M25 — Real Host UI Built-Ins, Extended Shift Stream Marks, Goto Column & FMGR Batch Open)
+- **Real `TuiHost::call_ui_builtin` Implementations (`app/host.rs`)**: wired `createwindow x1 y1 x2 y2`, `setcolor`, `setdisplay`, `setborder`/`getborder` (`""`/`"1"`/`"2"`), `setframe`, `hilite`, and dynamic `mono?`.
+- **Extended Stream Marks, Reverse Search & CUA Redo (`app/edit.rs`, `macros.rs`)**: added `<shift pgup/pgdn>`, `<ctrl shift left/right/home/end/pgup/pgdn>` stream marking, `<ctrl shift l>` reverse search repeat, and CUA `<ctrl shift z>` Redo + `<ctrl f4>` Close Window.
+- **Go to Line + Column (`app/prompts.rs`)**: `GotoLine` (`<ctrl j>`) now accepts `row:col`, `row,col`, and `row col` (including relative `+N`/`-N`).
+- **File Manager Batch Open & Keys (`app/fmgr_ui.rs`)**: `Enter`/`<ctrl enter>`/`Shift+O` batch-open all marked files, `<ctrl enter>` on a subdirectory opens a new FMGR window, plus `Shift+E` (Sort by Extension) and `Shift+G` (Statistics).
+
 ## [1.5.0] - 2026-12-27
 
 ### Added & Fixed (Milestone M24 — Live AML Prefix Chords, Window Chrome Styles, `ReplaceOpt`/`SaveDialog`, Open `/n`/`/r`, Prompt Word-Editing & Config Hub Expansion)

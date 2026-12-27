@@ -79,12 +79,14 @@ impl EditorKeyStyle {
                 "<ctrl s>" => Some("<f3>"),           // Save
                 "<ctrl o>" => Some("<alt e>"),        // Open
                 "<ctrl z>" => Some("<ctrl u>"),       // Undo
+                "<ctrl shift z>" => Some("<ctrl y>"), // Redo
                 "<ctrl x>" => Some("<grey->"),        // Cut
                 "<ctrl c>" => Some("<grey+>"),        // Copy
                 "<ctrl v>" => Some("<grey*>"),        // Paste
                 "<ctrl h>" => Some("<ctrl g>"),       // Replace
                 "<ctrl a>" => Some("__select_all__"), // Select All
                 "<ctrl w>" => Some("<alt q>"),        // Close Window
+                "<ctrl f4>" => Some("<alt q>"),       // Close Window
                 _ => None,
             },
             Self::Brief => match key {

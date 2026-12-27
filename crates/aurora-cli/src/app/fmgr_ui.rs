@@ -120,6 +120,27 @@ impl AuroraApp {
             }
             "<enter>" | "<ctrl enter>" => {
                 let close_fmgr = key == "<ctrl enter>" || self.config.fmgr_quit;
+                let marked_files: Vec<PathBuf> = self
+                    .fmgr_windows
+                    .get(&top)
+                    .map(|fm| {
+                        fm.entries
+                            .iter()
+                            .filter(|e| e.marked && !e.is_dir)
+                            .map(|e| e.path.clone())
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                if !marked_files.is_empty() {
+                    for p in &marked_files {
+                        let _ = self.open_edit_file(p);
+                    }
+                    if close_fmgr {
+                        self.fmgr_windows.remove(&top);
+                        self.host.wm.destroy_window(top);
+                    }
+                    return;
+                }
                 let row = self.vm.buffers.cursor(cid).map(|c| c.pos.row).unwrap_or(1);
                 let target = self
                     .fmgr_windows
@@ -128,6 +149,10 @@ impl AuroraApp {
                     .cloned();
                 if let Some(entry) = target {
                     if entry.is_dir {
+                        if key == "<ctrl enter>" {
+                            let _ = self.open_file_manager(&entry.path);
+                            return;
+                        }
                         self.fmgr_enter_dir(top, &entry.path);
                     } else {
                         let _ = self.open_edit_file(&entry.path);
@@ -221,6 +246,50 @@ impl AuroraApp {
             _ if ch == Some(' ') => {
                 self.fmgr_toggle_mark_at_cursor(top, cid, max_row);
             }
+            _ if ch == Some('O') => {
+                let close_fmgr = self.config.fmgr_quit;
+                let marked_files: Vec<PathBuf> = self
+                    .fmgr_windows
+                    .get(&top)
+                    .map(|fm| {
+                        fm.entries
+                            .iter()
+                            .filter(|e| e.marked && !e.is_dir)
+                            .map(|e| e.path.clone())
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                if !marked_files.is_empty() {
+                    for p in &marked_files {
+                        let _ = self.open_edit_file(p);
+                    }
+                    if close_fmgr {
+                        self.fmgr_windows.remove(&top);
+                        self.host.wm.destroy_window(top);
+                    }
+                    return;
+                }
+                let row = self.vm.buffers.cursor(cid).map(|c| c.pos.row).unwrap_or(1);
+                let target = self
+                    .fmgr_windows
+                    .get(&top)
+                    .and_then(|fm| fm.entry_at_row(row))
+                    .cloned();
+                if let Some(entry) = target {
+                    if entry.is_dir {
+                        self.fmgr_enter_dir(top, &entry.path);
+                    } else {
+                        let _ = self.open_edit_file(&entry.path);
+                        if close_fmgr {
+                            self.fmgr_windows.remove(&top);
+                            self.host.wm.destroy_window(top);
+                        }
+                        return;
+                    }
+                }
+            }
+            _ if ch == Some('E') => self.fmgr_set_sort(FmgrSort::Extension),
+            _ if ch == Some('G') => self.fmgr_show_statistics(),
             _ if ch == Some('B') => {
                 let blen = self.config.binary_length;
                 let prefill = self
