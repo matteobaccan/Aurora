@@ -1137,13 +1137,14 @@ mod tests {
         app.handle_event(key("<ctrl u>"));
         assert!(!app.vm.buffers.current().unwrap().line(2).unwrap().flags.hidden);
 
-        // 2. Bookmarks: `<ctrl 2>` quickbook on f1 line 4, switch to f2, `<ctrl 6>` jumps back to f1 line 4!
+        // 2. Bookmarks: undo of `<alt f>` (invoked on row 3) restored cursor to row 3 (`USER.DOX` L1531);
+        // `<ctrl 2>` quickbook on f1 line 3, switch to f2, `<ctrl 6>` jumps back to f1 line 3!
         app.handle_event(key("<ctrl 2>"));
         app.handle_event(key("<ctrl a>")); // now on f2
         assert!(app.vm.buffers.current().unwrap().name.ends_with("second.txt"));
         app.handle_event(key("<ctrl 6>")); // jumps back to f1 bookmark!
         assert!(app.vm.buffers.current().unwrap().name.ends_with("fold.txt"));
-        assert_eq!(app.vm.buffers.cursor(app.vm.buffers.current_cursor_id().unwrap()).unwrap().pos.row, 4);
+        assert_eq!(app.vm.buffers.cursor(app.vm.buffers.current_cursor_id().unwrap()).unwrap().pos.row, 3);
 
         // 3. Named Multi-Clipboard: Copy Append (`<ctrl grey+>`) & Paste Over (`<ctrl grey*>`)
         app.handle_event(key("<alt u>")); // clear earlier fold mark
@@ -2225,6 +2226,378 @@ mod tests {
         assert_eq!(
             app.vm.buffers.cursor(app.vm.buffers.current_cursor_id().unwrap()).unwrap().pos.row,
             2
+        );
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn m21_fmgr_intnl_reverse_sort_insabove_formatopt_tabopt_and_config_hub() {
+        let tmp = std::env::temp_dir().join("aurora_rs_m21_test");
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+
+        // 1. `aurora.cfg` round-trip of `InsAbove` and `ThousandSep` (including space `' '`)
+        let cfg = aurora_core::EditorConfig {
+            ins_above: true,
+            thousand_sep: ',',
+            date_opt: "mdy".into(),
+            date_sep: '/',
+            time_opt: "12".into(),
+            time_sep: '.',
+            fmgr_opt: "vdf1".into(), // no 'h' => hide dotfiles
+            tab_opt: "oh".into(),
+            tab_width: 4,
+            format_opt: "kr".into(),
+            rmargin: 22,
+            ..Default::default()
+        };
+        cfg.save_config_file(&tmp.join("aurora.cfg")).unwrap();
+        let mut reloaded = aurora_core::EditorConfig::default();
+        assert!(reloaded.apply_config_file(&tmp.join("aurora.cfg")));
+        assert!(reloaded.ins_above);
+        assert_eq!(reloaded.thousand_sep, ',');
+
+        // Space ThousandSep round-trip
+        let sp_cfg = aurora_core::EditorConfig {
+            thousand_sep: ' ',
+            ..Default::default()
+        };
+        sp_cfg.save_config_file(&tmp.join("space.cfg")).unwrap();
+        let mut sp_reloaded = aurora_core::EditorConfig::default();
+        assert!(sp_reloaded.apply_config_file(&tmp.join("space.cfg")));
+        assert_eq!(sp_reloaded.thousand_sep, ' ');
+
+        // 2. Files for FMGR international formatting, hidden filtering & reverse sort
+        let f_alpha = tmp.join("alpha.txt");
+        let f_zeta = tmp.join("zeta.txt");
+        let f_dot = tmp.join(".secret");
+        std::fs::write(&f_alpha, vec![b'a'; 1234]).unwrap();
+        std::fs::write(&f_zeta, "z\n").unwrap();
+        std::fs::write(&f_dot, "hidden\n").unwrap();
+
+        let mut app = AuroraApp::boot(&tmp, &tmp, &[], 100, 28).unwrap();
+        app.host.use_os_clipboard = false;
+        let fw = app.host.wm.top_window().unwrap();
+        let fb = app.host.wm.get(fw).unwrap().buf_id.unwrap();
+        let lines: Vec<String> = (1..=app.vm.buffers.get(fb).unwrap().line_count())
+            .map(|r| app.vm.buffers.get(fb).unwrap().get_text(r, 1, None))
+            .collect();
+        // ThousandSep=',', DateSep='/', TimeSep='.', 12h ('a'/'p')
+        assert!(
+            lines.iter().any(|l| l.contains("1,234") && l.contains('/') && l.contains('.')),
+            "Expected international FMGR format in {lines:?}"
+        );
+        assert!(
+            lines.iter().any(|l| l.contains('a') || l.contains('p')),
+            "Expected 12-hour am/pm marker in {lines:?}"
+        );
+        // FmgrOpt without 'h' hides dotfiles (only if read_os_attrs marks dotfiles hidden on this OS)
+        if app.fmgr_windows.get(&fw).unwrap().entries.iter().any(|e| e.hidden) {
+            panic!("Hidden entry leaked when FmgrOpt lacks 'h'");
+        }
+
+        // Toggle reverse sort by triggering Name sort twice
+        let first_before = app.fmgr_windows.get(&fw).unwrap().entries.iter().find(|e| !e.is_parent && !e.is_dir).unwrap().name.clone();
+        app.handle_event(key("<alt n>")); // Name ascending (or toggles if already Name)
+        if !app.fmgr_windows.get(&fw).unwrap().sort_descending {
+            app.handle_event(key("<alt n>")); // Name descending
+        }
+        let fm = app.fmgr_windows.get(&fw).unwrap();
+        assert!(fm.sort_descending);
+        assert!(fm.status_right().contains("Sort:Name↓"), "Got: {}", fm.status_right());
+        let first_after = fm.entries.iter().find(|e| !e.is_parent && !e.is_dir).unwrap().name.clone();
+        assert_ne!(first_before, first_after, "Reverse Name sort must flip file order");
+
+        // 3. Edit window: `InsAbove=true` on `<ctrl enter>`, `TabOpt='h'` outdent, `TabOpt='o'` overstrike
+        let edit_f = tmp.join("edit.txt");
+        std::fs::write(&edit_f, "    hello\n        world\n").unwrap();
+        app.open_edit_file(&edit_f).unwrap();
+        app.handle_event(key("<ctrl pgup>"));
+        // `<ctrl enter>` inserts blank line ABOVE line 1 (AutoIndent ON copies 4 leading spaces!)
+        app.handle_event(key("<ctrl enter>"));
+        assert_eq!(app.vm.buffers.current().unwrap().get_text(1, 1, None), "    ");
+        assert_eq!(app.vm.buffers.current().unwrap().get_text(2, 1, None), "    hello");
+
+        // Move to line 2 col 5 (4 leading spaces before 'hello') -> `<backspace>` outdents 4 spaces at once!
+        app.handle_event(key("<down>"));
+        let cid = app.vm.buffers.current_cursor_id().unwrap();
+        app.vm.buffers.cursor_mut(cid).unwrap().move_to(2, 5);
+        app.handle_event(key("<backspace>"));
+        assert_eq!(app.vm.buffers.current().unwrap().get_text(2, 1, None), "hello");
+
+        // Overstrike `<tab>` with `TabOpt="oh"` moves without overwriting characters!
+        app.handle_event(key("<ins>")); // overstrike
+        app.vm.buffers.cursor_mut(cid).unwrap().move_to(2, 1);
+        app.handle_event(key("<tab>"));
+        assert_eq!(app.vm.buffers.current().unwrap().get_text(2, 1, None), "hello");
+        assert_eq!(app.vm.buffers.cursor(cid).unwrap().pos.col, 5);
+
+        // Overstrike `<tab>` WITHOUT `'o'` overwrites characters with spaces!
+        app.config.tab_opt = "".into();
+        app.vm.buffers.cursor_mut(cid).unwrap().move_to(2, 1);
+        app.handle_event(key("<tab>"));
+        assert_eq!(app.vm.buffers.current().unwrap().get_text(2, 1, None), "    o");
+
+        // 4. Interactive Config Hub (`CFG_SEC_EDITING2`, `CFG_SEC_DELIM`, `CFG_SEC_INTNL`, `MarginsTabs`)
+        let mut form_e2 = config_hub::build_config_section_dialog(config_hub::CFG_SEC_EDITING2, &app.config);
+        form_e2.fields[0].value = "i".into(); // EnterIns
+        form_e2.fields[2].value = "c".into(); // OpenOpt
+        form_e2.focus = aurora_tui::FormFocus::OkButton;
+        app.form_dialog = Some(form_e2);
+        app.handle_event(key("<enter>"));
+        assert_eq!(app.config.enter_ins, 'i');
+        assert_eq!(app.config.open_opt, 'c');
+
+        let mut form_dlm = config_hub::build_config_section_dialog(config_hub::CFG_SEC_DELIM, &app.config);
+        form_dlm.fields[0].value = "0A".into();
+        form_dlm.fields[2].value = "=== EOT ===".into();
+        form_dlm.focus = aurora_tui::FormFocus::OkButton;
+        app.form_dialog = Some(form_dlm);
+        app.handle_event(key("<enter>"));
+        assert_eq!(app.config.line_dlm, "0A");
+        assert_eq!(app.vm.buffers.current().unwrap().line_ending, aurora_core::LineEnding::Lf);
+        let top_e = app.host.wm.top_window().unwrap();
+        assert_eq!(app.host.wm.get(top_e).unwrap().eot_string, "=== EOT ===");
+
+        // Margins & Tabs dialog updates `TabOpt` & `show_tab_glyph` live
+        app.open_margins_tabs_dialog();
+        if let Some(ref mut fd) = app.form_dialog {
+            fd.fields[4].value = "ar".into();
+            fd.fields[5].value = "krj".into();
+            fd.focus = aurora_tui::FormFocus::OkButton;
+        }
+        app.handle_event(key("<enter>"));
+        assert_eq!(app.config.tab_opt, "ar");
+        assert_eq!(app.config.format_opt, "krj");
+        assert!(app.host.wm.get(top_e).unwrap().show_tab_glyph);
+
+        // `CFG_SEC_FMGR` with Show Hidden enabled updates FMGR live!
+        let mut form_fm = config_hub::build_config_section_dialog(config_hub::CFG_SEC_FMGR, &app.config);
+        form_fm.checks[5].checked = true; // Show hid
+        form_fm.focus = aurora_tui::FormFocus::OkButton;
+        app.form_dialog = Some(form_fm);
+        app.handle_event(key("<enter>"));
+        assert!(app.config.fmgr_opt.contains('h'));
+
+        // `CFG_SEC_INTNL` updates `thousand_sep` and refreshes FMGR live!
+        let mut form_in = config_hub::build_config_section_dialog(config_hub::CFG_SEC_INTNL, &app.config);
+        form_in.fields[4].value = "_".into();
+        form_in.focus = aurora_tui::FormFocus::OkButton;
+        app.form_dialog = Some(form_in);
+        app.handle_event(key("<enter>"));
+        assert_eq!(app.config.thousand_sep, '_');
+        let lines_after: Vec<String> = (1..=app.vm.buffers.get(fb).unwrap().line_count())
+            .map(|r| app.vm.buffers.get(fb).unwrap().get_text(r, 1, None))
+            .collect();
+        assert!(
+            lines_after.iter().any(|l| l.contains("1_234")),
+            "CFG_SEC_INTNL must refresh live FMGR thousand_sep! Got: {lines_after:?}"
+        );
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn m21_open_empty_fmgr_binary_undo_block_mark_transfer_and_undoable_marks() {
+        let tmp = std::env::temp_dir().join("aurora_rs_m21_fixes_test");
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+
+        let txt_f = tmp.join("notes.txt");
+        std::fs::write(&txt_f, "line1\nline2\nline3\nline4\n").unwrap();
+        let bin_f = tmp.join("sample.bin");
+        let bin_orig: Vec<u8> = (0u8..32u8).collect();
+        std::fs::write(&bin_f, &bin_orig).unwrap();
+
+        let mut app = AuroraApp::boot(&tmp, &tmp, std::slice::from_ref(&txt_f), 96, 28).unwrap();
+        app.host.use_os_clipboard = false;
+
+        // 1. `<ctrl c>` in Aurora style opens a cascaded COPY of the active Edit window (`copywin`)!
+        let w_count_before = app.host.wm.window_count();
+        app.handle_event(key("<ctrl c>"));
+        assert_eq!(
+            app.host.wm.window_count(),
+            w_count_before + 1,
+            "Aurora <ctrl c> must run copywin (Window -> Copy)!"
+        );
+        app.handle_event(key("<alt q>")); // close copied window
+
+        // 2. Empty Open Prompt (`<alt e>` -> `<enter>`) opens File Manager (`USER.DOX` L800-806)!
+        app.handle_event(key("<alt e>"));
+        assert!(app.prompt.is_some());
+        app.handle_event(key("<enter>"));
+        assert_eq!(app.active_window_kind(), Some(WindowKind::FileManager));
+        // Wildcard in Open Prompt (`*.txt`) opens File Manager with filter!
+        app.handle_event(key("<alt e>"));
+        for c in "*.txt".chars() {
+            app.handle_event(ch_key(c));
+        }
+        app.handle_event(key("<enter>"));
+        let fw = app.host.wm.top_window().unwrap();
+        assert_eq!(
+            app.fmgr_windows.get(&fw).unwrap().filter.as_deref(),
+            Some("*.txt")
+        );
+        app.handle_event(key("<alt q>"));
+        app.handle_event(key("<alt q>"));
+
+        // 3. Binary file undo/redo restores `raw_bytes` and serialized bytes cleanly!
+        let bw = app.open_edit_file_with_options(&bin_f, Some(16)).unwrap();
+        let bbid = app.host.wm.get(bw).unwrap().buf_id.unwrap();
+        app.handle_event(key("<ins>")); // overstrike
+        app.handle_event(key("<ctrl pgup>"));
+        app.handle_event(ch_key('Z'));
+        assert_eq!(app.vm.buffers.get(bbid).unwrap().to_bytes()[0], b'Z');
+        app.handle_event(key("<ctrl u>")); // undo!
+        assert_eq!(app.vm.buffers.get(bbid).unwrap().to_bytes(), bin_orig);
+        app.handle_event(key("<ctrl y>")); // redo!
+        assert_eq!(app.vm.buffers.get(bbid).unwrap().to_bytes()[0], b'Z');
+        app.handle_event(key("<ctrl u>")); // back to clean
+        app.handle_event(key("<alt q>"));
+        if app.confirm.is_some() {
+            app.handle_event(ch_key('n'));
+        }
+
+        // 4. Copy block (`<alt c>`) moves selection onto copied block, and Undo removes ghost mark!
+        let top_w = app.host.wm.top_window().unwrap();
+        let bid = app.host.wm.get(top_w).unwrap().buf_id.unwrap();
+        app.goto_line_in_window(top_w, 1);
+        app.handle_event(key("<alt l>")); // open line mark at line 1
+        app.handle_event(key("<down>")); // extend to line 2
+        app.handle_event(key("<alt l>")); // close line mark 1..=2
+        let mid = app.vm.buffers.current_mark_id().unwrap();
+        let top_mark = app.vm.buffers.mark(mid).unwrap();
+        assert_eq!(
+            (top_mark.top(), top_mark.bottom()),
+            (1, 2),
+            "kind={:?} title={} lines={} cursor={:?} m={:?}",
+            app.active_window_kind(),
+            app.host.wm.get(top_w).unwrap().title,
+            app.vm.buffers.get(bid).unwrap().line_count(),
+            app.vm.buffers.cursor(app.host.wm.get(top_w).unwrap().cursor_id.unwrap()).map(|c| c.pos),
+            top_mark
+        );
+        app.goto_line_in_window(top_w, 4);
+        app.handle_event(key("<alt c>")); // copy rows 1..=2 after row 4 -> rows 5..=6 selected!
+        let m_copied = app.vm.buffers.mark(app.vm.buffers.current_mark_id().unwrap()).unwrap();
+        assert_eq!((m_copied.top(), m_copied.bottom()), (5, 6));
+
+        // Undo copy -> back to 4 lines and mark 1..=2; undo close -> open; undo open -> NO mark!
+        app.handle_event(key("<ctrl u>"));
+        assert_eq!(app.vm.buffers.get(bid).unwrap().line_count(), 4);
+        let m_undone = app.vm.buffers.mark(app.vm.buffers.current_mark_id().unwrap()).unwrap();
+        assert_eq!((m_undone.top(), m_undone.bottom()), (1, 2));
+        app.handle_event(key("<ctrl u>")); // undo close mark
+        app.handle_event(key("<ctrl u>")); // undo open mark
+        assert!(
+            app.vm.buffers.current_mark_for_buf(bid).is_none(),
+            "Undoing mark creation must clear mark so no ghost selection reappears!"
+        );
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn m22_win32_multimod_kbd_styles_literal_nul_mouse_undo_and_cursor_undo() {
+        let tmp = std::env::temp_dir().join("aurora_rs_m22_test");
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+
+        let cfg = aurora_core::EditorConfig {
+            binary_length: 32,
+            ..Default::default()
+        };
+        cfg.save_config_file(&tmp.join("aurora.cfg")).unwrap();
+        let f = tmp.join("demo.txt");
+        std::fs::write(&f, "alpha\nbeta\ngamma\ndelta\n").unwrap();
+        let bf = tmp.join("raw.bin");
+        std::fs::write(&bf, b"ABCDEFGH").unwrap();
+
+        let mut app = AuroraApp::boot(&tmp, &tmp, std::slice::from_ref(&f), 96, 28).unwrap();
+        app.host.use_os_clipboard = false;
+
+        // 1. `<alt f10>` reopens last active menu bar index
+        app.handle_event(key("<f10>"));
+        app.handle_event(key("<right>"));
+        app.handle_event(key("<right>")); // bar_index = 2
+        app.handle_event(key("<esc>"));
+        app.handle_event(key("<alt f10>"));
+        assert_eq!(app.host.wm.active_menu.as_ref().unwrap().bar_index, 2);
+        app.handle_event(key("<esc>"));
+
+        // 2. `<alt t>` enables toolbar on Edit window
+        let top_e = app.host.wm.top_window().unwrap();
+        app.handle_event(key("<alt t>"));
+        assert!(app.host.wm.get(top_e).unwrap().has_toolbar);
+
+        // 3. `<ctrl v>` in Aurora style opens `Macro Expression:` prompt (`askeval`)
+        app.handle_event(key("<ctrl v>"));
+        assert_eq!(app.prompt.as_ref().unwrap().kind, app::PromptKind::MacroExpression);
+        app.handle_event(key("<esc>"));
+
+        // 4. Cursor restoration on Undo/Redo (`USER.DOX` L1531)
+        let cid = app.host.wm.get(top_e).unwrap().cursor_id.unwrap();
+        app.goto_line_in_window(top_e, 1);
+        app.handle_event(ch_key('X'));
+        app.handle_event(ch_key('Y'));
+        assert_eq!(app.vm.buffers.cursor(cid).unwrap().pos, aurora_core::Position::new(1, 3));
+        app.handle_event(key("<ctrl u>"));
+        assert_eq!(app.vm.buffers.cursor(cid).unwrap().pos, aurora_core::Position::new(1, 2));
+        app.handle_event(key("<ctrl u>"));
+        assert_eq!(app.vm.buffers.cursor(cid).unwrap().pos, aurora_core::Position::new(1, 1));
+        app.handle_event(key("<ctrl y>"));
+        assert_eq!(app.vm.buffers.cursor(cid).unwrap().pos, aurora_core::Position::new(1, 2));
+        app.handle_event(key("<ctrl u>")); // clean
+
+        // 5. Undoable mouse double-click mark
+        let bid = app.host.wm.get(top_e).unwrap().buf_id.unwrap();
+        app.handle_event(aurora_tui::InputEvent::Mouse {
+            aml_name: "<ldouble>".into(),
+            x: 2,
+            y: 3,
+        });
+        assert!(app.vm.buffers.current_mark_for_buf(bid).is_some());
+        app.handle_event(key("<ctrl u>"));
+        assert!(
+            app.vm.buffers.current_mark_for_buf(bid).is_none(),
+            "Undoing mouse double-click mark must clear mark!"
+        );
+
+        // 6. Expanded WordStar diamond navigation (`<ctrl e>` Up, `<ctrl x>` Down)
+        app.key_style = macros::EditorKeyStyle::WordStar;
+        app.goto_line_in_window(top_e, 2);
+        app.handle_event(key("<ctrl e>")); // Up -> row 1
+        assert_eq!(app.vm.buffers.cursor(cid).unwrap().pos.row, 1);
+        app.handle_event(key("<ctrl x>")); // Down -> row 2
+        assert_eq!(app.vm.buffers.cursor(cid).unwrap().pos.row, 2);
+        app.key_style = macros::EditorKeyStyle::Aurora;
+
+        // 7. Binary `NUL` (`0x00`) literal via `<ctrl [>` + `<shift f1>` in overstrike mode
+        let bw = app.open_edit_file_with_options(&bf, Some(8)).unwrap();
+        let bbid = app.host.wm.get(bw).unwrap().buf_id.unwrap();
+        app.handle_event(key("<ins>")); // overstrike
+        app.handle_event(key("<ctrl pgup>"));
+        app.handle_event(key("<ctrl [>"));
+        app.handle_event(key("<shift f1>"));
+        assert_eq!(app.vm.buffers.get(bbid).unwrap().to_bytes()[0], 0x00);
+        assert_eq!(app.vm.buffers.get(bbid).unwrap().to_bytes()[1], b'B');
+
+        // 8. `Open Binary..` prefill uses `config.binary_length` (32, not hardcoded 16)
+        app.handle_event(key("<alt q>"));
+        if app.confirm.is_some() {
+            app.handle_event(ch_key('n'));
+        }
+        let fm_w = app.open_file_manager(&tmp).unwrap();
+        app.handle_event(key("<alt t>")); // focus drive bar
+        assert!(app.fmgr_drive_focus.is_some());
+        app.handle_event(key("<esc>")); // exit drive bar
+        let _ = fm_w;
+        app.handle_event(ch_key('B'));
+        assert!(
+            app.prompt.as_ref().unwrap().input.ends_with("/b32"),
+            "Expected /b32 prefill, got: {}",
+            app.prompt.as_ref().unwrap().input
         );
 
         let _ = std::fs::remove_dir_all(&tmp);

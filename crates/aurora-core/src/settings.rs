@@ -452,6 +452,7 @@ impl EditorConfig {
              BakOvl={}\n\
              EnterIns={}\n\
              EnterOvl={}\n\
+             InsAbove={}\n\
              OpenOpt={}\n\
              CopyLine={}\n\
              DelLine={}\n\
@@ -490,7 +491,8 @@ impl EditorConfig {
              DateOpt={}\n\
              DateSep={}\n\
              TimeOpt={}\n\
-             TimeSep={}\n",
+             TimeSep={}\n\
+             ThousandSep={}\n",
             self.default_set,
             self.lmargin,
             self.rmargin,
@@ -507,6 +509,7 @@ impl EditorConfig {
             u8::from(self.bak_ovl),
             self.enter_ins,
             self.enter_ovl,
+            u8::from(self.ins_above),
             self.open_opt,
             u8::from(self.copy_line),
             u8::from(self.del_line),
@@ -546,6 +549,7 @@ impl EditorConfig {
             self.date_sep,
             self.time_opt,
             self.time_sep,
+            self.thousand_sep,
         );
         std::fs::write(path, out)
     }
@@ -587,6 +591,7 @@ impl EditorConfig {
                 "BakOvl" => self.bak_ovl = as_bool(val),
                 "EnterIns" => { if let Some(c) = val.chars().next() { self.enter_ins = c.to_ascii_lowercase(); } }
                 "EnterOvl" => { if let Some(c) = val.chars().next() { self.enter_ovl = c.to_ascii_lowercase(); } }
+                "InsAbove" => self.ins_above = as_bool(val),
                 "OpenOpt" => { if let Some(c) = val.chars().next() { self.open_opt = c.to_ascii_lowercase(); } }
                 "CopyLine" => self.copy_line = as_bool(val),
                 "DelLine" => self.del_line = as_bool(val),
@@ -626,6 +631,7 @@ impl EditorConfig {
                 "DateSep" => { if let Some(c) = val.chars().next() { self.date_sep = c; } }
                 "TimeOpt" if !val.is_empty() => self.time_opt = val.to_ascii_lowercase(),
                 "TimeSep" => { if let Some(c) = val.chars().next() { self.time_sep = c; } }
+                "ThousandSep" => { if let Some(c) = v.chars().next() { self.thousand_sep = c; } }
                 _ => {}
             }
         }

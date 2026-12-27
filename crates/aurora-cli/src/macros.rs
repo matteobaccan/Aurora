@@ -80,6 +80,8 @@ impl EditorKeyStyle {
                 "<ctrl o>" => Some("<alt e>"),        // Open
                 "<ctrl z>" => Some("<ctrl u>"),       // Undo
                 "<ctrl x>" => Some("<grey->"),        // Cut
+                "<ctrl c>" => Some("<grey+>"),        // Copy
+                "<ctrl v>" => Some("<grey*>"),        // Paste
                 "<ctrl h>" => Some("<ctrl g>"),       // Replace
                 "<ctrl a>" => Some("__select_all__"), // Select All
                 "<ctrl w>" => Some("<alt q>"),        // Close Window
@@ -91,34 +93,75 @@ impl EditorKeyStyle {
                 "<alt c>" => Some("<alt b>"),         // Mark Column
                 "<alt d>" => Some("<ctrl backspace>"),// Delete Line
                 "<alt u>" => Some("<ctrl u>"),        // Undo
+                "<alt r>" => Some("<alt i>"),         // Read/Insert File
+                "<alt j>" => Some("<ctrl j>"),        // Jump to Line
+                "<alt g>" => Some("<ctrl j>"),        // Goto Line
+                "<alt b>" => Some("<alt ->"),         // Buffer/File List
+                "<alt s>" => Some("<ctrl f>"),        // Search
+                "<alt t>" => Some("<ctrl g>"),        // Translate/Replace
+                "<f5>" => Some("<ctrl f>"),           // Search
                 "<f6>" => Some("<ctrl g>"),           // Replace
+                "<ctrl ->" => Some("<alt q>"),        // Close Window
+                "<ctrl c>" => Some("<center>"),       // Center Cursor Row
+                "<alt f10>" => Some("<alt x>"),       // Exit
                 _ => None,
             },
             Self::WordStar => match key {
+                "<ctrl e>" => Some("<up>"),             // Diamond Up
+                "<ctrl x>" => Some("<down>"),           // Diamond Down
+                "<ctrl s>" => Some("<left>"),           // Diamond Left
+                "<ctrl d>" => Some("<right>"),          // Diamond Right
+                "<ctrl a>" => Some("<ctrl left>"),      // Prev Word
+                "<ctrl f>" => Some("<ctrl right>"),     // Next Word
+                "<ctrl r>" => Some("<pgup>"),           // Page Up
+                "<ctrl c>" => Some("<pgdn>"),           // Page Down
                 "<ctrl y>" => Some("<ctrl backspace>"), // Delete Line
+                "<ctrl t>" => Some("<ctrl t>"),         // Delete Word Right
+                "<ctrl g>" => Some("<del>"),            // Delete Char
+                "<ctrl h>" => Some("<backspace>"),      // Backspace
+                "<ctrl v>" => Some("<ins>"),            // Toggle Insert
+                "<f3>" => Some("<alt e>"),              // Open
+                "<f5>" => Some("<ctrl z>"),             // Maximize
+                "<f6>" => Some("<ctrl a>"),             // Next Window
+                "<alt 0>" => Some("<alt ->"),           // File List
                 _ => None,
             },
             Self::QEdit => match key {
                 "<f2>" => Some("<f3>"),                 // Save
                 "<ctrl y>" => Some("<ctrl backspace>"), // Delete Line
                 "<alt k>" => Some("<alt b>"),           // Column Mark
+                "<alt 0>" => Some("<alt ->"),           // File List
+                "<alt u>" => Some("<ctrl u>"),          // Undo
+                "<ctrl n>" => Some("<alt s>"),          // Split Line
                 _ => None,
             },
             Self::MultiEdit => match key {
                 "<f2>" => Some("<f3>"),                 // Save
+                "<f3>" => Some("<alt e>"),              // Open
+                "<f6>" => Some("<ctrl a>"),             // Next Window
                 "<ctrl y>" => Some("<ctrl backspace>"), // Delete Line
                 "<f7>" => Some("<ctrl f>"),             // Find
                 "<shift f7>" => Some("<ctrl g>"),       // Replace
                 "<alt backspace>" => Some("<ctrl u>"),  // Undo
+                "<ctrl f6>" => Some("<alt w>"),         // Window List
+                "<alt f6>" => Some("<ctrl z>"),         // Maximize
+                "<ctrl home>" => Some("<ctrl pgup>"),   // File Top
+                "<ctrl end>" => Some("<ctrl pgdn>"),    // File Bottom
+                "<ctrl pgup>" => Some("<ctrl home>"),   // Page Top
+                "<ctrl pgdn>" => Some("<ctrl end>"),    // Page Bottom
                 _ => None,
             },
             Self::WordPerfect => match key {
                 "<f10>" => Some("<f3>"),                // Save
+                "<shift f10>" => Some("<alt e>"),       // Open
                 "<f7>" => Some("<alt q>"),              // Close Window
+                "<f5>" => Some("<alt w>"),              // Window List
                 "<f2>" => Some("<ctrl f>"),             // Find
                 "<alt f2>" => Some("<ctrl g>"),         // Replace
-                "<alt f4>" => Some("<alt l>"),          // Mark Line
+                "<alt f4>" => Some("<alt a>"),          // Mark Char
                 "<ctrl f4>" => Some("<grey->"),         // Cut
+                "<shift f3>" => Some("<ctrl a>"),       // Next Window
+                "<ctrl backspace>" => Some("<ctrl t>"), // Delete Word
                 _ => None,
             },
         }
@@ -154,20 +197,26 @@ impl EditorKeyStyle {
                      \x20 <ctrl x> Cut   |  <ctrl h> Replace  |  <ctrl w> Close Window\n\n",
                 ),
                 Self::Brief => out.push_str(
-                    "  <alt w> Save  |  <alt m> Line Mark  |  <alt c> Col Mark\n\
-                     \x20 <alt d> Delete Line  |  <alt u> Undo  |  <f6> Replace\n\n",
+                    "  <alt w> Save  |  <alt m> Line Mark  |  <alt c> Col Mark  |  <alt b> Buf List\n\
+                     \x20 <alt d> Del Line  |  <alt u> Undo  |  <alt s/f5> Find  |  <alt t/f6> Repl\n\
+                     \x20 <alt r> Insert File  |  <alt j/g> Line  |  <ctrl -> Close  |  <alt f10> Exit\n\n",
                 ),
                 Self::WordStar => out.push_str(
-                    "  <ctrl y> Delete Line  |  <ctrl k><s> Save Block  |  <ctrl q><r/c/s/d> Navigate\n\n",
+                    "  <ctrl e/x/s/d> Up/Down/Left/Right  |  <ctrl a/f> Prev/Next Word  |  <ctrl r/c> PgUp/PgDn\n\
+                     \x20 <ctrl y> Del Line  |  <ctrl g> Del  |  <ctrl h> BkSp  |  <ctrl v> Ins  |  <f3> Open\n\n",
                 ),
                 Self::QEdit => out.push_str(
-                    "  <f2> Save  |  <ctrl y> Delete Line  |  <alt k> Column Mark\n\n",
+                    "  <f2> Save  |  <ctrl y> Del Line  |  <alt k> Col Mark  |  <alt 0> List\n\
+                     \x20 <alt u> Undo  |  <ctrl n> Split Line\n\n",
                 ),
                 Self::MultiEdit => out.push_str(
-                    "  <f2> Save  |  <f7> Find  |  <shift f7> Replace  |  <ctrl y> Delete Line  |  <alt backspace> Undo\n\n",
+                    "  <f2> Save  |  <f3> Open  |  <f6> Next Win  |  <ctrl f6> Win List  |  <alt f6> Max\n\
+                     \x20 <f7> Find  |  <shift f7> Replace  |  <ctrl y> Del Line  |  <alt bksp> Undo\n\
+                     \x20 <ctrl home/end> File Top/Bot  |  <ctrl pgup/pgdn> Page Top/Bot\n\n",
                 ),
                 Self::WordPerfect => out.push_str(
-                    "  <f10> Save  |  <f7> Close  |  <f2> Find  |  <alt f2> Replace  |  <alt f4> Mark  |  <ctrl f4> Cut\n\n",
+                    "  <f10> Save  |  <shift f10> Open  |  <f7> Close  |  <f5> Win List  |  <shift f3> Next Win\n\
+                     \x20 <f2> Find  |  <alt f2> Replace  |  <alt f4> Mark Char  |  <ctrl f4> Cut\n\n",
                 ),
                 Self::Aurora => {}
             }

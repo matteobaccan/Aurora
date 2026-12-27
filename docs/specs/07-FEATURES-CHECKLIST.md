@@ -75,3 +75,26 @@ Legend: `[ ]` To do · `[~]` In progress · `[x]` Completed and tested
 - [x] **File Watcher & Auto-Reload** confirmation dialog for externally modified files
 - [x] Optional zero-dependency **Git Integration** (`[git:<branch>]`, File Manager status badges `[M]`/`[A]`/`[?]`/`[D]`, `File -> Git Diff`, `File -> Git Blame`)
 - [x] **Large-File Fast Path** (100k+ lines / 10 MB+): zero-copy UTF-8 load, `large_file_mode` (`LG`), and byte-level `fast_find_literal` search
+
+## 9. v0.4.0–v1.0.0 Complete Aurora/32 v3.3 Parity (`M10`–`M19`)
+- [x] P0 fixes: binary `/b<N>` save sync, exact 20-menu collision-free router, syntax engine fixes, mouse `<lbuttonup>` release, undoable `Swap Lines`, `.AML`-before-`.X` resolution (`M10`)
+- [x] Complete 16-command undoable Folding + automatic `FoldSign` save/reload (`M11`, `M15`)
+- [x] Bookmarks, Named Multi-Clipboard, Split Hex View with nibble editing (`Alt+H` + `Tab`), paginated Print Engine (`M11`)
+- [x] Full editable Prompt (`<tab>` completion, clipboard `<alt c>`/`<grey+>`/`<grey*>`, History Popup), `Default.prj` session, `aurora.hst` & `aurora.mac` (`SaveMac`) persistence (`M12`, `M17`, `M18`)
+- [x] Complete 74-macro suite (`Calcpad`, `Calendar`, `Calen4`, `Clock`, `Clrchart`, `Stopwtch`, `Alarm`, `Globrepl`, `Where`, `Sweep`, `Compress`, `Drawbox`, `Sumblock`, `BeautyCode`, `Slang`, `ZapEm`, `Dlgdemo`, ...) + AML Dialog Builder bridge (`M14`, `M16`)
+- [x] Complete `TRAN.AML` immediate & `*`-delimited translation engine with hot-reload + `Replace/Append/Cancel` save dialog (`M18`)
+- [x] All **7/7 classic `STYLE/*.AML` keyboard styles** (`Aurora`, `CUA`, `Brief`, `WordStar`, `QEdit`, `MultiEdit`, `WordPerfect`) (`M14`, `M19`)
+- [x] **22 built-in standalone syntax languages** + live Syntax Switcher + all 26 `SYN/*.AML` (`M16`, `M19`)
+- [x] 11-language international `Longdate` (`Language = 1..11`), `DefExt` probing, `BootOpt`, `TruncLength`, modified-line highlighting (`M17`, `M18`)
+
+## 10. v1.1.0–v1.2.0 Fine-Grained Editing, International FMGR & Complete Config Hub (`M20`–`M21`)
+- [x] Paired `oncomment` delimiters (`<!-- -->`, `{}`, `/* */`, `//`, `#`, `;`, `::`, `--`) + auto-advance (`M20`)
+- [x] Exact `EnterIns`/`EnterOvl` (`s`/`i`/`n`) + EOL `TRAN.AML` flush, angle-bracket `<>` `gotomatch`, unmarked auto-paragraph reformat (`M20`)
+- [x] `OpenOpt` (`h`/`v`/`c`/`z`/`e`) window layout + `TabOpt` real `\t` (`'r'`) and visible CP437 `'○'` glyph (`'a'`) (`M20`)
+- [x] Full `EditorConfig` persistence (`aurora.cfg`) and complete `CONFIG.AML` VM hydration (`M21`)
+- [x] International FMGR formatting (`DateOpt`/`DateSep`/`TimeOpt`/`TimeSep`/`ThousandSep`), `FmgrOpt` (`h`/`d`), and toggleable reverse sort (`M21`)
+- [x] `InsAbove` on `<ctrl enter>`, multi-paragraph `FormatOpt` (`k`/`r`/`j`), and `TabOpt` overstrike (`'o'`) / leading-space outdent backspace (`'h'`) (`M21`)
+- [x] 100% interactive Configuration Hub (`CFGEDIT1`, `CFGEDIT2`, `CFGSAVE`, `CFGDELIM`, `CFGFMGR`, `CFGMOUSE/PROM`, `CFGINTNL`, expanded `MarginsTabs`) (`M21`)
+- [x] Full Win32/Unix multi-modifier key mapping (`<ctrl space>`, `<ctrl shift ...>`, `<ctrl alt ...>`, AltGr preserved) (`M22`)
+- [x] `<alt f10>`, `<alt t>`, `<ctrl v>` Aurora `askeval`, `<ctrl tab>` prompt completion, expanded `STYLE/*.AML` profiles (`M22`)
+- [x] Binary `NUL` literal (`<ctrl [>` + `<shift f1>`), `/b<BinaryLength>` prefill, undoable mouse marks, and cursor Undo/Redo restoration (`M22`)

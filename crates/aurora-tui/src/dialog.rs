@@ -827,7 +827,14 @@ impl FormDialog {
         }
     }
 
-    pub fn margins_tabs(lmargin: usize, rmargin: usize, tab_width: usize, var_tabs: &str) -> Self {
+    pub fn margins_tabs(
+        lmargin: usize,
+        rmargin: usize,
+        tab_width: usize,
+        var_tabs: &str,
+        tab_opt: &str,
+        format_opt: &str,
+    ) -> Self {
         Self {
             kind: FormKind::MarginsTabs,
             title: "Margins and Tabs".into(),
@@ -836,6 +843,8 @@ impl FormDialog {
                 FormField { label: "RMargin:".into(), value: rmargin.to_string() },
                 FormField { label: "TabWidth:".into(), value: tab_width.to_string() },
                 FormField { label: "VarTabs:".into(), value: var_tabs.into() },
+                FormField { label: "TabOpt:".into(), value: tab_opt.into() },
+                FormField { label: "FormatOpt:".into(), value: format_opt.into() },
             ],
             checks: vec![],
             focus: FormFocus::Field(0),

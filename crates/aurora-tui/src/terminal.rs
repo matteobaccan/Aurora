@@ -144,6 +144,15 @@ pub fn parse_ansi_input(bytes: &[u8]) -> Option<(InputEvent, usize)> {
                 1,
             ));
         }
+        0x00 => {
+            return Some((
+                InputEvent::Key {
+                    aml_name: "<ctrl space>".into(),
+                    ch: None,
+                },
+                1,
+            ));
+        }
         0x08 | 0x7F => {
             return Some((
                 InputEvent::Key {
@@ -187,7 +196,11 @@ fn decode_csi_key(params: &str, final_ch: char) -> Option<String> {
     let mod_prefix = match p2 {
         "2" => "shift ",
         "3" => "alt ",
+        "4" => "shift alt ",
         "5" => "ctrl ",
+        "6" => "ctrl shift ",
+        "7" => "ctrl alt ",
+        "8" => "ctrl shift alt ",
         _ => "",
     };
     let base = match final_ch {
@@ -235,17 +248,29 @@ pub fn map_win32_key(vk: u16, unicode_char: u16, ctrl: bool, alt: bool, shift: b
         return None;
     }
 
-    let mod_prefix = if ctrl && alt {
-        "" // AltGr su tastiere europee (es. `@`, `#`, `[`, `]`, `{`, `}`) -> tratta come carattere normale!
-    } else if ctrl {
-        "ctrl "
-    } else if alt {
-        "alt "
-    } else if shift {
-        "shift "
-    } else {
-        ""
-    };
+    // Distinguish European AltGr (`ctrl && alt` producing a printable Unicode char)
+    // from true `Ctrl+Alt` shortcuts (`<ctrl alt up>`, `<ctrl alt f>`, `<ctrl alt c>`, etc.).
+    let is_altgr = ctrl && alt && unicode_char >= 0x20;
+    let mut mod_prefix = String::new();
+    if !is_altgr {
+        if ctrl {
+            mod_prefix.push_str("ctrl ");
+        }
+        if alt {
+            mod_prefix.push_str("alt ");
+        }
+        if shift {
+            mod_prefix.push_str("shift ");
+        }
+    }
+
+    // Handle `Ctrl+Space` / `Alt+Space` BEFORE printable char fallback (`<ctrl space>` completion!)
+    if !is_altgr && (ctrl || alt) && vk == 0x20 {
+        return Some(InputEvent::Key {
+            aml_name: format!("<{mod_prefix}space>"),
+            ch: None,
+        });
+    }
 
     let special = match vk {
         0x08 => Some("backspace"),
@@ -291,7 +316,7 @@ pub fn map_win32_key(vk: u16, unicode_char: u16, ctrl: bool, alt: bool, shift: b
     }
 
     // Ctrl+simbolo / Alt+simbolo (`KBD.AML`: <ctrl ->, <alt ->, <alt [>, <alt ]>, <alt \>, <ctrl ]>, <ctrl \>)
-    if ctrl ^ alt {
+    if !is_altgr && (ctrl || alt) {
         let sym = match vk {
             0xBD => Some("-"),
             0xBB => Some("="),
@@ -302,28 +327,25 @@ pub fn map_win32_key(vk: u16, unicode_char: u16, ctrl: bool, alt: bool, shift: b
             _ => None,
         };
         if let Some(s) = sym {
-            let pref = if ctrl { "ctrl " } else { "alt " };
             return Some(InputEvent::Key {
-                aml_name: format!("<{pref}{s}>"),
+                aml_name: format!("<{mod_prefix}{s}>"),
                 ch: None,
             });
         }
     }
 
-    // Ctrl+lettera o Alt+lettera (non AltGr)
-    if (ctrl ^ alt) && (0x41..=0x5A).contains(&vk) {
+    // Ctrl+lettera / Alt+lettera / multi-modificatore (es. <ctrl shift o>, <ctrl alt f>, <ctrl alt c>)
+    if !is_altgr && (ctrl || alt) && (0x41..=0x5A).contains(&vk) {
         let letter = (vk as u8 as char).to_ascii_lowercase();
-        let pref = if ctrl { "ctrl " } else { "alt " };
         return Some(InputEvent::Key {
-            aml_name: format!("<{pref}{letter}>"),
+            aml_name: format!("<{mod_prefix}{letter}>"),
             ch: None,
         });
     }
-    if (ctrl ^ alt) && (0x30..=0x39).contains(&vk) {
+    if !is_altgr && (ctrl || alt) && (0x30..=0x39).contains(&vk) {
         let digit = vk as u8 as char;
-        let pref = if ctrl { "ctrl " } else { "alt " };
         return Some(InputEvent::Key {
-            aml_name: format!("<{pref}{digit}>"),
+            aml_name: format!("<{mod_prefix}{digit}>"),
             ch: None,
         });
     }
@@ -697,6 +719,32 @@ mod tests {
         assert_eq!(
             map_win32_key(0x32, '@' as u16, true, true, false),
             Some(InputEvent::Key { aml_name: "<@>".into(), ch: Some('@') })
+        );
+        // Multi-modifier Win32 combos & `<ctrl space>`
+        assert_eq!(
+            map_win32_key(0x20, 0, true, false, false),
+            Some(InputEvent::Key { aml_name: "<ctrl space>".into(), ch: None })
+        );
+        assert_eq!(
+            map_win32_key(0x4F, 0, true, false, true),
+            Some(InputEvent::Key { aml_name: "<ctrl shift o>".into(), ch: None })
+        );
+        assert_eq!(
+            map_win32_key(0x26, 0, true, true, false),
+            Some(InputEvent::Key { aml_name: "<ctrl alt up>".into(), ch: None })
+        );
+        assert_eq!(
+            map_win32_key(0x46, 0, true, true, false),
+            Some(InputEvent::Key { aml_name: "<ctrl alt f>".into(), ch: None })
+        );
+        // Unix ANSI `Ctrl+Space` (`0x00`) and `Ctrl+Alt+Up` (`ESC [ 1 ; 7 A`)
+        assert_eq!(
+            parse_ansi_input(b"\x00").unwrap().0,
+            InputEvent::Key { aml_name: "<ctrl space>".into(), ch: None }
+        );
+        assert_eq!(
+            parse_ansi_input(b"\x1b[1;7A").unwrap().0,
+            InputEvent::Key { aml_name: "<ctrl alt up>".into(), ch: None }
         );
     }
 }

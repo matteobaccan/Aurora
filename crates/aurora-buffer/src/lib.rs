@@ -276,31 +276,253 @@ impl BufferManager {
         removed
     }
 
+    /// Returns the active mark snapshot if it belongs to `buf_id`.
+    pub fn current_mark_for_buf(&self, buf_id: BufId) -> Option<Mark> {
+        self.current_mark
+            .and_then(|id| self.marks.get(&id))
+            .filter(|m| m.buf_id == buf_id)
+            .cloned()
+    }
+
+    /// Restores a previously captured mark snapshot for `buf_id` (used by undo/redo).
+    pub fn restore_mark_snapshot(&mut self, buf_id: BufId, snap: Option<Mark>) {
+        if let Some(cur_id) = self.current_mark
+            && self.marks.get(&cur_id).is_some_and(|m| m.buf_id == buf_id)
+        {
+            self.marks.remove(&cur_id);
+            self.current_mark = None;
+        }
+        if let Some(mut m) = snap {
+            let max_r = self.buffers.get(&m.buf_id).map(|b| b.line_count()).unwrap_or(1);
+            m.anchor.row = m.anchor.row.clamp(1, max_r);
+            m.end.row = m.end.row.clamp(1, max_r);
+            self.next_mark_id = self.next_mark_id.max(m.id.as_u32() + 1);
+            let id = m.id;
+            self.marks.insert(id, m);
+            self.current_mark = Some(id);
+        }
+    }
+
+    /// Clears or clamps the active mark if an undo/redo shrank `buf_id` below the mark range.
+    pub fn clamp_or_clear_stale_marks(&mut self, buf_id: BufId) {
+        let max_r = self.buffers.get(&buf_id).map(|b| b.line_count()).unwrap_or(1);
+        let Some(cur_id) = self.current_mark else { return };
+        let action = self.marks.get(&cur_id).and_then(|m| {
+            if m.buf_id != buf_id {
+                None
+            } else if m.top() > max_r {
+                Some(true)
+            } else if m.bottom() > max_r {
+                Some(false)
+            } else {
+                None
+            }
+        });
+        match action {
+            Some(true) => {
+                self.marks.remove(&cur_id);
+                self.current_mark = None;
+            }
+            Some(false) => {
+                if let Some(m) = self.marks.get_mut(&cur_id) {
+                    m.anchor.row = m.anchor.row.clamp(1, max_r);
+                    m.end.row = m.end.row.clamp(1, max_r);
+                }
+            }
+            None => {}
+        }
+    }
+
     /// Sposta il blocco marcato `mark_id` nella posizione `dest_pos` del buffer `dest_buf` (`moveblock`).
+    /// Per `USER.DOX` L1731-1735, la selezione si sposta sul blocco spostato.
     pub fn move_block(&mut self, mark_id: MarkId, dest_buf: BufId, dest_pos: Position) -> Result<()> {
-        let mark = self
+        let orig_mark = self
             .marks
             .get(&mark_id)
             .cloned()
             .ok_or_else(|| AuroraError::NotFound("Mark not found".into()))?;
+        let same_buf = orig_mark.buf_id == dest_buf;
+        if same_buf && let Some(dst) = self.buffers.get_mut(&dest_buf) {
+            dst.undo.begin_group();
+        }
         self.copy_block(mark_id, dest_buf, dest_pos, false)?;
-        let adjusted_mark = if mark.buf_id == dest_buf && mark.kind == MarkType::Line && dest_pos.row < mark.top() {
-            let delta = mark.bottom() - mark.top() + 1;
-            let mut m2 = mark.clone();
+        let adjusted_src = if same_buf && orig_mark.kind == MarkType::Line && dest_pos.row < orig_mark.top() {
+            let delta = orig_mark.bottom() - orig_mark.top() + 1;
+            let mut m2 = orig_mark.clone();
             m2.anchor.row += delta;
             m2.end.row += delta;
             m2
         } else {
-            mark.clone()
+            orig_mark.clone()
         };
-        if let Some(src) = self.buffers.get_mut(&adjusted_mark.buf_id) {
-            src.delete_block(&adjusted_mark);
+        if let Some(src) = self.buffers.get_mut(&adjusted_src.buf_id) {
+            src.delete_block(&adjusted_src);
         }
-        self.destroy_mark(mark_id);
+        // Adjust destination mark coordinates if source lines above destination were deleted
+        if same_buf && orig_mark.kind == MarkType::Line && dest_pos.row >= orig_mark.top() {
+            let delta = orig_mark.bottom() - orig_mark.top() + 1;
+            let max_r = self.buffers.get(&dest_buf).map(|b| b.line_count()).unwrap_or(1);
+            if let Some(m) = self.marks.get_mut(&mark_id) {
+                m.anchor.row = m.anchor.row.saturating_sub(delta).clamp(1, max_r);
+                m.end.row = m.end.row.saturating_sub(delta).clamp(1, max_r);
+            }
+        } else if let Some(m) = self.marks.get_mut(&mark_id) {
+            let max_r = self.buffers.get(&dest_buf).map(|b| b.line_count()).unwrap_or(1);
+            m.anchor.row = m.anchor.row.clamp(1, max_r);
+            m.end.row = m.end.row.clamp(1, max_r);
+        }
+        self.current_mark = Some(mark_id);
+        let after_mark = self.marks.get(&mark_id).cloned();
+        if let Some(dst) = self.buffers.get_mut(&dest_buf) {
+            dst.undo.record(UndoOp::MarkSnapshot {
+                before: if same_buf { Some(orig_mark) } else { None },
+                after: after_mark,
+            });
+            if same_buf {
+                dst.undo.end_group();
+            }
+        }
         Ok(())
     }
 
+    /// Sposta il blocco marcato sovrascrivendo il testo alla destinazione e riempiendo di spazi la sorgente (`moveblockover`).
+    /// Per `USER.DOX` L1737-1742, la selezione si sposta sul blocco spostato.
+    pub fn move_block_over(&mut self, mark_id: MarkId, dest_buf: BufId, dest_pos: Position) -> Result<()> {
+        let orig_mark = self
+            .marks
+            .get(&mark_id)
+            .cloned()
+            .ok_or_else(|| AuroraError::NotFound("Mark not found".into()))?;
+        let lines = self
+            .buffers
+            .get(&orig_mark.buf_id)
+            .ok_or_else(|| AuroraError::NotFound("Source buffer not found".into()))?
+            .extract_mark_lines(&orig_mark);
+        let same_buf = orig_mark.buf_id == dest_buf;
+        if same_buf && let Some(dst) = self.buffers.get_mut(&dest_buf) {
+            dst.undo.begin_group();
+        }
+        if let Some(src) = self.buffers.get_mut(&orig_mark.buf_id) {
+            src.fill_block(&orig_mark, " ");
+        }
+        let (new_anchor, new_end) = Self::compute_dest_mark_coords(&orig_mark, &lines, dest_pos);
+        {
+            let dst = self
+                .buffers
+                .get_mut(&dest_buf)
+                .ok_or_else(|| AuroraError::NotFound("Destination buffer not found".into()))?;
+            dst.undo.begin_group();
+            Self::write_mark_lines_into(dst, orig_mark.kind, &lines, dest_pos, true);
+            dst.undo.end_group();
+        }
+        if let Some(m) = self.marks.get_mut(&mark_id) {
+            m.buf_id = dest_buf;
+            m.anchor = new_anchor;
+            m.end = new_end;
+            m.extending = false;
+        }
+        self.current_mark = Some(mark_id);
+        let after_mark = self.marks.get(&mark_id).cloned();
+        if let Some(dst) = self.buffers.get_mut(&dest_buf) {
+            dst.undo.record(UndoOp::MarkSnapshot {
+                before: if same_buf { Some(orig_mark) } else { None },
+                after: after_mark,
+            });
+            if same_buf {
+                dst.undo.end_group();
+            }
+        }
+        Ok(())
+    }
+
+    fn compute_dest_mark_coords(mark: &Mark, lines: &[String], dest_pos: Position) -> (Position, Position) {
+        match mark.kind {
+            MarkType::Line => {
+                if lines.is_empty() {
+                    (dest_pos, dest_pos)
+                } else {
+                    (
+                        Position::new(dest_pos.row + 1, 1),
+                        Position::new(dest_pos.row + lines.len(), 1),
+                    )
+                }
+            }
+            MarkType::Column => {
+                let width = mark.right().saturating_sub(mark.left()) + 1;
+                (
+                    dest_pos,
+                    Position::new(
+                        dest_pos.row + lines.len().saturating_sub(1),
+                        dest_pos.col + width.saturating_sub(1),
+                    ),
+                )
+            }
+            MarkType::Char | MarkType::Stream => {
+                if lines.len() <= 1 {
+                    let len = lines.first().map(|s| s.chars().count()).unwrap_or(0);
+                    (
+                        dest_pos,
+                        Position::new(dest_pos.row, dest_pos.col + len.saturating_sub(1)),
+                    )
+                } else {
+                    let last_len = lines.last().map(|s| s.chars().count()).unwrap_or(1);
+                    (
+                        dest_pos,
+                        Position::new(dest_pos.row + lines.len() - 1, last_len.max(1)),
+                    )
+                }
+            }
+        }
+    }
+
+    fn write_mark_lines_into(
+        dst: &mut Buffer,
+        kind: MarkType,
+        lines: &[String],
+        dest_pos: Position,
+        overlay: bool,
+    ) {
+        match kind {
+            MarkType::Line => {
+                for (i, text) in lines.iter().enumerate() {
+                    dst.insert_line_after(dest_pos.row + i, text.clone());
+                }
+            }
+            MarkType::Column => {
+                for (i, text) in lines.iter().enumerate() {
+                    let r = dest_pos.row + i;
+                    while dst.line_count() < r {
+                        dst.add_line("");
+                    }
+                    if overlay {
+                        dst.overlay_text(r, dest_pos.col, text);
+                    } else {
+                        dst.insert_text(r, dest_pos.col, text);
+                    }
+                }
+            }
+            MarkType::Char | MarkType::Stream => {
+                if lines.len() == 1 {
+                    if overlay {
+                        dst.overlay_text(dest_pos.row, dest_pos.col, &lines[0]);
+                    } else {
+                        dst.insert_text(dest_pos.row, dest_pos.col, &lines[0]);
+                    }
+                } else if !lines.is_empty() {
+                    dst.split_line(dest_pos.row, dest_pos.col);
+                    dst.insert_text(dest_pos.row, dest_pos.col, &lines[0]);
+                    for (idx, mid) in lines[1..lines.len() - 1].iter().enumerate() {
+                        dst.insert_line_after(dest_pos.row + idx, mid.clone());
+                    }
+                    let last_row = dest_pos.row + lines.len() - 1;
+                    dst.insert_text(last_row, 1, &lines[lines.len() - 1]);
+                }
+            }
+        }
+    }
+
     /// Copia il blocco marcato `mark_id` nella posizione `dest_pos` del buffer `dest_buf` (`copyblock` / `copyblockover`).
+    /// Per `USER.DOX` L1712-1729, la selezione si sposta sul nuovo blocco copiato.
     pub fn copy_block(
         &mut self,
         mark_id: MarkId,
@@ -318,50 +540,31 @@ impl BufferManager {
             .get(&mark.buf_id)
             .ok_or_else(|| AuroraError::NotFound("Source buffer not found".into()))?
             .extract_mark_lines(&mark);
-        let dst = self
-            .buffers
-            .get_mut(&dest_buf)
-            .ok_or_else(|| AuroraError::NotFound("Destination buffer not found".into()))?;
-
-        dst.undo.begin_group();
-        match mark.kind {
-            MarkType::Line => {
-                for (i, text) in lines.into_iter().enumerate() {
-                    dst.insert_line_after(dest_pos.row + i, text);
-                }
-            }
-            MarkType::Column => {
-                for (i, text) in lines.into_iter().enumerate() {
-                    let r = dest_pos.row + i;
-                    while dst.line_count() < r {
-                        dst.add_line("");
-                    }
-                    if overlay {
-                        dst.overlay_text(r, dest_pos.col, &text);
-                    } else {
-                        dst.insert_text(r, dest_pos.col, &text);
-                    }
-                }
-            }
-            MarkType::Char | MarkType::Stream => {
-                if lines.len() == 1 {
-                    if overlay {
-                        dst.overlay_text(dest_pos.row, dest_pos.col, &lines[0]);
-                    } else {
-                        dst.insert_text(dest_pos.row, dest_pos.col, &lines[0]);
-                    }
-                } else if !lines.is_empty() {
-                    dst.split_line(dest_pos.row, dest_pos.col);
-                    dst.insert_text(dest_pos.row, dest_pos.col, &lines[0]);
-                    for mid in &lines[1..lines.len() - 1] {
-                        dst.insert_line_after(dest_pos.row, mid.clone());
-                    }
-                    let last_row = dest_pos.row + lines.len() - 1;
-                    dst.insert_text(last_row, 1, &lines[lines.len() - 1]);
-                }
-            }
+        let (new_anchor, new_end) = Self::compute_dest_mark_coords(&mark, &lines, dest_pos);
+        let after_mark = {
+            let mut m = mark.clone();
+            m.buf_id = dest_buf;
+            m.anchor = new_anchor;
+            m.end = new_end;
+            m.extending = false;
+            m
+        };
+        let same_buf = mark.buf_id == dest_buf;
+        {
+            let dst = self
+                .buffers
+                .get_mut(&dest_buf)
+                .ok_or_else(|| AuroraError::NotFound("Destination buffer not found".into()))?;
+            dst.undo.begin_group();
+            Self::write_mark_lines_into(dst, mark.kind, &lines, dest_pos, overlay);
+            dst.undo.record(UndoOp::MarkSnapshot {
+                before: if same_buf { Some(mark.clone()) } else { None },
+                after: Some(after_mark.clone()),
+            });
+            dst.undo.end_group();
         }
-        dst.undo.end_group();
+        self.marks.insert(mark_id, after_mark);
+        self.current_mark = Some(mark_id);
         Ok(())
     }
 
@@ -650,5 +853,89 @@ mod tests {
             .unwrap()
             .expect("must find needle in reverse");
         assert_eq!(hit_rev.row, 98_765);
+    }
+
+    #[test]
+    fn format_block_with_opts_preserves_paragraphs_and_indents() {
+        let raw = "  alpha beta gamma delta\n    epsilon zeta eta theta\n\n  one two three four five six\n";
+        let mut buf = Buffer::load_bytes(BufId::new(2), "para.txt", raw.as_bytes(), None, TextEncoding::Utf8);
+        let end = buf.format_block_with_opts(1, 4, 1, 20, "kr");
+        // Expect paragraph 1 wrapped (with first_indent=2, cont_indent=4), blank line preserved, paragraph 2 wrapped!
+        assert!(end >= 4);
+        assert!(buf.get_text(1, 1, None).starts_with("  alpha"));
+        assert!(buf.get_text(2, 1, None).starts_with("    "));
+        let blank_idx = (1..=buf.line_count())
+            .find(|&r| buf.get_text(r, 1, None).is_empty())
+            .expect("blank separator line must be preserved between paragraphs");
+        assert!(buf.get_text(blank_idx + 1, 1, None).starts_with("  one"));
+
+        // Right-justification ('j') adds extra internal spaces on non-final paragraph lines
+        let mut buf_j = Buffer::load_bytes(BufId::new(3), "just.txt", "alpha beta gamma epsilon zeta\n".as_bytes(), None, TextEncoding::Utf8);
+        buf_j.format_block_with_opts(1, 1, 1, 22, "j");
+        assert!(buf_j.get_text(1, 1, None).contains("  "));
+    }
+
+    #[test]
+    fn binary_buffer_undo_and_redo_sync_raw_bytes() {
+        let orig: Vec<u8> = (0u8..=47u8).collect();
+        let mut buf = Buffer::load_bytes(BufId::new(10), "data.bin", &orig, Some(16), TextEncoding::Cp437);
+        assert_eq!(buf.to_bytes(), orig);
+
+        buf.overlay_text(1, 3, "XY");
+        buf.set_raw_byte(2, 0, 0xAB);
+        let edited = buf.to_bytes();
+        assert_ne!(edited, orig);
+        assert_eq!(buf.line(1).unwrap().raw_bytes.as_ref().unwrap()[2], b'X');
+        assert_eq!(buf.line(2).unwrap().raw_bytes.as_ref().unwrap()[0], 0xAB);
+
+        buf.undo();
+        assert_eq!(buf.line(2).unwrap().raw_bytes.as_ref().unwrap()[0], 16u8);
+        buf.undo();
+        assert_eq!(buf.to_bytes(), orig);
+        buf.redo();
+        buf.redo();
+        assert_eq!(buf.to_bytes(), edited);
+    }
+
+    #[test]
+    fn copy_and_move_block_move_mark_to_destination() {
+        let mut mgr = BufferManager::new();
+        let bid = mgr.create_buf("blk.txt");
+        {
+            let b = mgr.get_mut(bid).unwrap();
+            b.insert_text(1, 1, "one");
+            b.add_line("two");
+            b.add_line("three");
+            b.add_line("four");
+        }
+        // Line mark rows 1..=2 copied after row 4 -> new mark sits on rows 5..=6!
+        let mid = mgr.start_mark(bid, MarkType::Line, Position::new(1, 1));
+        mgr.mark_mut(mid).unwrap().end = Position::new(2, 1);
+        mgr.mark_mut(mid).unwrap().extending = false;
+        mgr.copy_block(mid, bid, Position::new(4, 1), false).unwrap();
+        let m_after_copy = mgr.mark(mid).unwrap().clone();
+        assert_eq!((m_after_copy.top(), m_after_copy.bottom()), (5, 6));
+        assert!(!m_after_copy.extending);
+
+        // Undo reverts both copied lines AND mark back to rows 1..=2!
+        let (_, m_snap) = mgr.get_mut(bid).unwrap().undo_with_mark();
+        mgr.restore_mark_snapshot(bid, m_snap.unwrap());
+        assert_eq!(mgr.get(bid).unwrap().line_count(), 4);
+        assert_eq!((mgr.mark(mid).unwrap().top(), mgr.mark(mid).unwrap().bottom()), (1, 2));
+
+        // Move block moves mark onto destination rows 3..=4!
+        mgr.move_block(mid, bid, Position::new(4, 1)).unwrap();
+        let m_after_move = mgr.mark(mid).unwrap().clone();
+        assert_eq!((m_after_move.top(), m_after_move.bottom()), (3, 4));
+        assert_eq!(mgr.get(bid).unwrap().get_text(1, 1, None), "three");
+        assert_eq!(mgr.get(bid).unwrap().get_text(3, 1, None), "one");
+
+        // Column mark copy moves mark onto destination rectangle!
+        let cmid = mgr.start_mark(bid, MarkType::Column, Position::new(1, 1));
+        mgr.mark_mut(cmid).unwrap().end = Position::new(2, 2);
+        mgr.mark_mut(cmid).unwrap().extending = false;
+        mgr.move_block_over(cmid, bid, Position::new(3, 5)).unwrap();
+        let cm = mgr.mark(cmid).unwrap().clone();
+        assert_eq!((cm.top(), cm.bottom(), cm.left(), cm.right()), (3, 4, 5, 6));
     }
 }

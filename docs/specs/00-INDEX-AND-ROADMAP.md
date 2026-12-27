@@ -29,6 +29,8 @@
 | 16 | [16-TRAN-MOUSE-RAC-SAVEMAC-TRUNC-SPEC.md](./16-TRAN-MOUSE-RAC-SAVEMAC-TRUNC-SPEC.md) | Spec for Complete `TRAN.AML` Engine (Immediate/`*`-Delimited/Hot-Reload), Full `MOUSE.AML` (`MouMarkD`/`<ltriple>`/FMGR), `Replace/Append/Cancel` Save Dialog, `SaveMac` (`aurora.mac`), `TruncLength` & `<shift f12>`/`<ctrl f1>` (**M18 / v0.9.0**) |
 | 17 | [17-V100-FINAL-PARITY-SPEC.md](./17-V100-FINAL-PARITY-SPEC.md) | Spec for Final Aurora/32 v3.3 Parity: All 7 `STYLE/*.AML` Keyboard Profiles, 22 Built-In Syntax Languages, Complete `CONFIG.AML` Behavior Flags (`MultCopy`/`CurHigh`/`CopyLine`/`DelLine`/`ClipLine`/`BakOvl`/`EOTLine`/`ExitOpen`/`ConTch`/`LineDlm`/`NameStyle`) (**M19 / v1.0.0**) |
 | 18 | [18-EXT-ENTER-COMMENT-FORMAT-OPENOPT-TABOPT-SPEC.md](./18-EXT-ENTER-COMMENT-FORMAT-OPENOPT-TABOPT-SPEC.md) | Spec for Paired `oncomment` (`<!-- -->`/`{}`/`/* */`), `EnterIns`/`EnterOvl` (`s`/`i`/`n`) + EOL Translation, `<>` `gotomatch`, Auto-Paragraph Reformat, `OpenOpt` Placement & Real/Visible Tabs (**M20 / v1.1.0**) |
+| 19 | [19-CONFIG-HUB-FMGR-INTNL-FORMAT-TABOPT-SPEC.md](./19-CONFIG-HUB-FMGR-INTNL-FORMAT-TABOPT-SPEC.md) | Spec for International FMGR Formatting, `FmgrOpt` (`h`/`d`), Reverse Sort, `InsAbove`, Multi-Paragraph `FormatOpt` (`k`/`r`/`j`), `TabOpt` (`o`/`h`), Complete Config Hub (`CFG/*.AML`) & Full `CONFIG.AML` Hydration (**M21 / v1.2.0**) |
+| 20 | [20-WIN32-KEYS-STYLES-LITERAL-CURSOR-UNDO-SPEC.md](./20-WIN32-KEYS-STYLES-LITERAL-CURSOR-UNDO-SPEC.md) | Spec for Win32/Unix Multi-Modifier Keys, `KBD.AML` (`<alt f10>`, `<alt t>`, `<ctrl v>` `askeval`, `<ctrl tab>`), Expanded `STYLE/*.AML`, Binary `NUL` Literal, `BinaryLength` Prefill, Mouse-Mark Undo & Cursor Undo Restoration (**M22 / v1.3.0**) |
 
 ---
 
@@ -167,3 +169,14 @@ Each milestone produces **compilable, tested, and independently verifiable** sof
 - Angle-bracket `<>` support in `gotomatch2` (`<alt f3>` / `<ctrl ]>`).
 - Automatic enclosing-paragraph reformat on `<alt r>` / `<alt y>` when unmarked.
 - `OpenOpt` (`z`/`c`/`h`/`v`/`e`) window layout on file open + `TabOpt` real `\t` insertion (`'r'`) and CP437 ASCII-9 visible tab glyph (`'a'`).
+
+### Milestone M21 — International FMGR, Reverse Sort, `InsAbove`, Multi-Paragraph `FormatOpt`, `TabOpt` (`o`/`h`) & Complete Config Hub *(v1.2.0, spec [19](./19-CONFIG-HUB-FMGR-INTNL-FORMAT-TABOPT-SPEC.md))*
+- Persist `InsAbove` and `ThousandSep` in `aurora.cfg` and hydrate all remaining 14 `CONFIG.AML` variables from the AML VM.
+- International FMGR `DateOpt`/`DateSep`/`TimeOpt`/`TimeSep`/`ThousandSep`, `FmgrOpt` (`'h'` hidden / `'d'` dirs first), and toggleable ascending/descending sort (`Sort:Name↓`).
+- Honor `InsAbove` on `<ctrl enter>`, multi-paragraph `format_block_with_opts` preserving blank separators with `'k'`/`'r'`/`'j'`, and `TabOpt` overstrike (`'o'`) & leading-space tab-stop backspace outdent (`'h'`).
+- Expand interactive Configuration Hub (`CFGEDIT2`, `CFGDELIM`, full `CFGEDIT1`/`CFGSAVE`/`CFGFMGR`/`CFGMOUSE`/`CFGINTNL`, plus `TabOpt`/`FormatOpt` in Margins & Tabs).
+
+### Milestone M22 — Win32/Unix Multi-Modifier Keys, `KBD.AML` & `STYLE/*.AML` Parity, Binary `NUL` Literal, Mouse-Mark Undo & Cursor Undo *(v1.3.0, spec [20](./20-WIN32-KEYS-STYLES-LITERAL-CURSOR-UNDO-SPEC.md))*
+- Full multi-modifier Win32 & Unix terminal decoding (`<ctrl space>`, `<ctrl shift o>`, `<ctrl alt up/down/f/c>`, AltGr preserved).
+- `<alt f10>` last menu bar column, `<alt t>` toolbar/drive bar focus, `<ctrl v>` `askeval` in Aurora mode, `<ctrl tab>` prompt completion, and expanded `Brief`/`WordStar`/`QEdit`/`MultiEdit`/`WordPerfect` profiles.
+- `<ctrl [>` + `<shift f1>` binary `NUL` (`0x00`) literal insertion, Insert/Overstrike-aware literal & ASCII Chart insertion, `/b<BinaryLength>` prefill, undoable mouse marks, and automatic cursor restoration on Undo/Redo.

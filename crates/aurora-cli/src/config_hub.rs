@@ -14,21 +14,24 @@ pub const CFG_SEC_SAVING: u8 = 3;
 pub const CFG_SEC_FMGR: u8 = 4;
 pub const CFG_SEC_MOUSE_PROMPT: u8 = 5;
 pub const CFG_SEC_INTNL: u8 = 6;
+pub const CFG_SEC_EDITING2: u8 = 7;
+pub const CFG_SEC_DELIM: u8 = 8;
 
-/// Returns the 12 classic `CFGMAIN.AML` categories for `Set -> Configuration and Setup..`.
+/// Returns the classic `CFGMAIN.AML` categories for `Set -> Configuration and Setup..`.
 pub fn config_hub_entries() -> Vec<PopupEntry> {
     const ITEMS: &[(&str, &str)] = &[
         ("1. Default Window Settings   (DefaultSet: A/B/I/L/M/S/T/U/V/W/X)", "defaults"),
-        ("2. Margins & Tabs              (LMargin, RMargin, TabWidth, VarTabs)", "margins"),
-        ("3. Editing Behavior            (DelJoin, BakJoin, Undo, Binary, FoldSign)", "editing"),
-        ("4. Saving & Backups            (SaveOpt, BackupDir/Ext, AutoSave, Folds)", "saving"),
-        ("5. Line Delimiters             (Cycle CRLF / LF / CR)", "delim"),
-        ("6. File Manager Options        (Sort, Case, Confirm Delete/Replace)", "fmgr"),
-        ("7. Mouse, Borders & Prompts    (MouMark, WinBorder, PromptStyle, History)", "mouse"),
-        ("8. International Date & Time   (DateOpt, DateSep, TimeOpt, TimeSep)", "intnl"),
+        ("2. Margins & Tabs              (LMargin, RMargin, TabWidth, TabOpt, FormatOpt)", "margins"),
+        ("3. Editing Behavior            (DelJoin, BakJoin, BakOvl, InsAbove, Undo, Fold)", "editing"),
+        ("3b. Advanced Editing & Windows (EnterIns/Ovl, OpenOpt, Copy/Del, ExitOpen)", "editing2"),
+        ("4. Saving & Backups            (SaveOpt, BackupDir/Ext, AutoSave, DefExt)", "saving"),
+        ("5. Line Delimiters & Titles    (LineDlm hex, NameStyle, EOTLine)", "delim"),
+        ("6. File Manager Options        (Sort, Case, BootOpt, FmgrOpt, Confirm)", "fmgr"),
+        ("7. Mouse, Borders & Prompts    (MouMark/D, WinBorder, PromptStyle, Hist)", "mouse"),
+        ("8. International Date & Time   (DateOpt, DateSep, TimeOpt, ThousSep, Lang)", "intnl"),
         ("9. Printer Settings            (Device, PageLen, Header/Footer, Flags)", "print"),
         ("10. Color Palette              (6 VGA Themes with Live Preview)", "palette"),
-        ("11. Keyboard Style             (Aurora, CUA, Brief, WordStar, QEdit)", "style"),
+        ("11. Keyboard Style             (Aurora/CUA/Brief/WordStar/QEdit/ME/WP)", "style"),
         ("12. Save Configuration Now     (Write aurora.cfg & default.prj)", "save"),
     ];
     ITEMS
@@ -67,7 +70,7 @@ pub fn build_config_section_dialog(section: u8, cfg: &EditorConfig) -> FormDialo
         }
         CFG_SEC_EDITING => FormDialog {
             kind: FormKind::ConfigSection(CFG_SEC_EDITING),
-            title: "Editing Behavior (CFGEDIT1/2)".into(),
+            title: "Editing Behavior (CFGEDIT1)".into(),
             fields: vec![
                 FormField { label: "UndoSize:".into(), value: cfg.undo_size.to_string() },
                 FormField { label: "BinLen:".into(), value: cfg.binary_length.to_string() },
@@ -75,10 +78,31 @@ pub fn build_config_section_dialog(section: u8, cfg: &EditorConfig) -> FormDialo
                 FormField { label: "FoldSign:".into(), value: cfg.fold_sign.clone() },
             ],
             checks: vec![
-                FormCheck { label: "Del joins lines".into(), checked: cfg.del_join, hotkey: 'd' },
-                FormCheck { label: "BkSp joins lines".into(), checked: cfg.bak_join, hotkey: 'b' },
-                FormCheck { label: "Auto-load folds".into(), checked: cfg.auto_load_folds, hotkey: 'f' },
-                FormCheck { label: "Highlight modified lines".into(), checked: cfg.mod_line_high, hotkey: 'm' },
+                FormCheck { label: "Del joins".into(), checked: cfg.del_join, hotkey: 'd' },
+                FormCheck { label: "BkSp joins".into(), checked: cfg.bak_join, hotkey: 'b' },
+                FormCheck { label: "BkSp ovl sp".into(), checked: cfg.bak_ovl, hotkey: 'o' },
+                FormCheck { label: "Ins above".into(), checked: cfg.ins_above, hotkey: 'i' },
+                FormCheck { label: "Auto folds".into(), checked: cfg.auto_load_folds, hotkey: 'f' },
+                FormCheck { label: "Mod lines".into(), checked: cfg.mod_line_high, hotkey: 'm' },
+            ],
+            focus: FormFocus::Field(0),
+        },
+        CFG_SEC_EDITING2 => FormDialog {
+            kind: FormKind::ConfigSection(CFG_SEC_EDITING2),
+            title: "Advanced Editing & Windows (CFGEDIT2)".into(),
+            fields: vec![
+                FormField { label: "EnterIns:".into(), value: cfg.enter_ins.to_string() },
+                FormField { label: "EnterOvl:".into(), value: cfg.enter_ovl.to_string() },
+                FormField { label: "OpenOpt:".into(), value: cfg.open_opt.to_string() },
+                FormField { label: "TruncLen:".into(), value: cfg.trunc_length.to_string() },
+            ],
+            checks: vec![
+                FormCheck { label: "Cur high".into(), checked: cfg.cur_high, hotkey: 'h' },
+                FormCheck { label: "Mult copy".into(), checked: cfg.mult_copy, hotkey: 'm' },
+                FormCheck { label: "Copy line".into(), checked: cfg.copy_line, hotkey: 'c' },
+                FormCheck { label: "Del line".into(), checked: cfg.del_line, hotkey: 'd' },
+                FormCheck { label: "Clip line".into(), checked: cfg.clip_line, hotkey: 'l' },
+                FormCheck { label: "Exit open".into(), checked: cfg.exit_open, hotkey: 'e' },
             ],
             focus: FormFocus::Field(0),
         },
@@ -90,9 +114,23 @@ pub fn build_config_section_dialog(section: u8, cfg: &EditorConfig) -> FormDialo
                 FormField { label: "BakDir:".into(), value: cfg.backup_dir.clone() },
                 FormField { label: "BakExt:".into(), value: cfg.backup_ext.clone() },
                 FormField { label: "AutoMin:".into(), value: cfg.auto_save_mins.to_string() },
+                FormField { label: "DefExt:".into(), value: cfg.def_ext.clone() },
             ],
             checks: vec![
-                FormCheck { label: "Auto-load folds".into(), checked: cfg.auto_load_folds, hotkey: 'f' },
+                FormCheck { label: "Auto folds".into(), checked: cfg.auto_load_folds, hotkey: 'f' },
+            ],
+            focus: FormFocus::Field(0),
+        },
+        CFG_SEC_DELIM => FormDialog {
+            kind: FormKind::ConfigSection(CFG_SEC_DELIM),
+            title: "Line Delimiters & Titles (CFGDELIM)".into(),
+            fields: vec![
+                FormField { label: "LineDlm:".into(), value: cfg.line_dlm.clone() },
+                FormField { label: "NameSty:".into(), value: cfg.name_style.to_string() },
+                FormField { label: "EOTLine:".into(), value: cfg.eot_line.clone() },
+            ],
+            checks: vec![
+                FormCheck { label: "Apply to current buf".into(), checked: true, hotkey: 'a' },
             ],
             focus: FormFocus::Field(0),
         },
@@ -100,15 +138,18 @@ pub fn build_config_section_dialog(section: u8, cfg: &EditorConfig) -> FormDialo
             kind: FormKind::ConfigSection(CFG_SEC_FMGR),
             title: "File Manager Configuration (CFGFMGR)".into(),
             fields: vec![
-                FormField { label: "Sort(nesdo):".into(), value: cfg.fmgr_sort.to_string() },
-                FormField { label: "Case(oluc):".into(), value: cfg.fmgr_name_case.to_string() },
-                FormField { label: "BootOpt(fndot):".into(), value: cfg.boot_opt.to_string() },
+                FormField { label: "Sort:".into(), value: cfg.fmgr_sort.to_string() },
+                FormField { label: "Case:".into(), value: cfg.fmgr_name_case.to_string() },
+                FormField { label: "BootOpt:".into(), value: cfg.boot_opt.to_string() },
+                FormField { label: "FmgrOpt:".into(), value: cfg.fmgr_opt.clone() },
             ],
             checks: vec![
-                FormCheck { label: "Confirm Delete".into(), checked: cfg.con_del, hotkey: 'd' },
-                FormCheck { label: "Confirm Replace".into(), checked: cfg.con_rpl, hotkey: 'r' },
-                FormCheck { label: "Quit on Open".into(), checked: cfg.fmgr_quit, hotkey: 'q' },
-                FormCheck { label: "Variable format".into(), checked: cfg.fmgr_opt.to_ascii_lowercase().contains('v'), hotkey: 'v' },
+                FormCheck { label: "Conf Del".into(), checked: cfg.con_del, hotkey: 'd' },
+                FormCheck { label: "Conf Rpl".into(), checked: cfg.con_rpl, hotkey: 'r' },
+                FormCheck { label: "Conf Tch".into(), checked: cfg.con_tch, hotkey: 't' },
+                FormCheck { label: "Quit Open".into(), checked: cfg.fmgr_quit, hotkey: 'q' },
+                FormCheck { label: "Var fmt".into(), checked: cfg.fmgr_opt.to_ascii_lowercase().contains('v'), hotkey: 'v' },
+                FormCheck { label: "Show hid".into(), checked: cfg.fmgr_opt.to_ascii_lowercase().contains('h'), hotkey: 'h' },
             ],
             focus: FormFocus::Field(0),
         },
@@ -116,15 +157,16 @@ pub fn build_config_section_dialog(section: u8, cfg: &EditorConfig) -> FormDialo
             kind: FormKind::ConfigSection(CFG_SEC_MOUSE_PROMPT),
             title: "Mouse, Borders & Prompts (CFGMOUSE/CFGPROM)".into(),
             fields: vec![
-                FormField { label: "MouMark(skl):".into(), value: cfg.mou_mark.to_string() },
-                FormField { label: "Border(1/2/n):".into(), value: cfg.win_border.to_string() },
-                FormField { label: "PrmStyle(dc12):".into(), value: cfg.prompt_style.to_string() },
+                FormField { label: "MouMark:".into(), value: cfg.mou_mark.to_string() },
+                FormField { label: "MouMarkD:".into(), value: cfg.mou_mark_d.to_string() },
+                FormField { label: "Border:".into(), value: cfg.win_border.to_string() },
+                FormField { label: "PrmStyle:".into(), value: cfg.prompt_style.to_string() },
                 FormField { label: "HistSize:".into(), value: cfg.hist_size.to_string() },
             ],
             checks: vec![
-                FormCheck { label: "Save History".into(), checked: cfg.save_history, hotkey: 'h' },
-                FormCheck { label: "Save Position".into(), checked: cfg.save_position, hotkey: 'p' },
-                FormCheck { label: "Save Key Macros".into(), checked: cfg.save_mac, hotkey: 'm' },
+                FormCheck { label: "Save Hist".into(), checked: cfg.save_history, hotkey: 'h' },
+                FormCheck { label: "Save Pos".into(), checked: cfg.save_position, hotkey: 'p' },
+                FormCheck { label: "Save Mac".into(), checked: cfg.save_mac, hotkey: 'm' },
             ],
             focus: FormFocus::Field(0),
         },
@@ -132,10 +174,12 @@ pub fn build_config_section_dialog(section: u8, cfg: &EditorConfig) -> FormDialo
             kind: FormKind::ConfigSection(CFG_SEC_INTNL),
             title: "International Date & Time (CFGINTNL)".into(),
             fields: vec![
-                FormField { label: "Date(dmy/mdy):".into(), value: cfg.date_opt.clone() },
+                FormField { label: "DateOpt:".into(), value: cfg.date_opt.clone() },
                 FormField { label: "DateSep:".into(), value: cfg.date_sep.to_string() },
-                FormField { label: "Time(24/12):".into(), value: cfg.time_opt.clone() },
-                FormField { label: "Lang(1-11,7=IT):".into(), value: cfg.language.to_string() },
+                FormField { label: "TimeOpt:".into(), value: cfg.time_opt.clone() },
+                FormField { label: "TimeSep:".into(), value: cfg.time_sep.to_string() },
+                FormField { label: "ThousSep:".into(), value: cfg.thousand_sep.to_string() },
+                FormField { label: "Lang(1-11):".into(), value: cfg.language.to_string() },
             ],
             checks: vec![],
             focus: FormFocus::Field(0),
@@ -176,9 +220,44 @@ pub fn apply_config_section_dialog(section: u8, form: &FormDialog, cfg: &mut Edi
             }
             cfg.del_join = form.checks.first().is_some_and(|c| c.checked);
             cfg.bak_join = form.checks.get(1).is_some_and(|c| c.checked);
-            cfg.auto_load_folds = form.checks.get(2).is_some_and(|c| c.checked);
-            cfg.mod_line_high = form.checks.get(3).is_some_and(|c| c.checked);
+            cfg.bak_ovl = form.checks.get(2).is_some_and(|c| c.checked);
+            cfg.ins_above = form.checks.get(3).is_some_and(|c| c.checked);
+            cfg.auto_load_folds = form.checks.get(4).is_some_and(|c| c.checked);
+            cfg.mod_line_high = form.checks.get(5).is_some_and(|c| c.checked);
             "Updated editing behavior settings".into()
+        }
+        CFG_SEC_EDITING2 => {
+            if let Some(c) = form.fields.first().and_then(|f| f.value.trim().chars().next()) {
+                let lc = c.to_ascii_lowercase();
+                if matches!(lc, 's' | 'i' | 'n') {
+                    cfg.enter_ins = lc;
+                }
+            }
+            if let Some(c) = form.fields.get(1).and_then(|f| f.value.trim().chars().next()) {
+                let lc = c.to_ascii_lowercase();
+                if matches!(lc, 's' | 'i' | 'n') {
+                    cfg.enter_ovl = lc;
+                }
+            }
+            if let Some(c) = form.fields.get(2).and_then(|f| f.value.trim().chars().next()) {
+                let lc = c.to_ascii_lowercase();
+                if matches!(lc, 'z' | 'c' | 'h' | 'v' | 'e') {
+                    cfg.open_opt = lc;
+                }
+            }
+            if let Some(v) = form.fields.get(3).and_then(|f| f.value.trim().parse::<usize>().ok()) {
+                cfg.trunc_length = v;
+            }
+            cfg.cur_high = form.checks.first().is_some_and(|c| c.checked);
+            cfg.mult_copy = form.checks.get(1).is_some_and(|c| c.checked);
+            cfg.copy_line = form.checks.get(2).is_some_and(|c| c.checked);
+            cfg.del_line = form.checks.get(3).is_some_and(|c| c.checked);
+            cfg.clip_line = form.checks.get(4).is_some_and(|c| c.checked);
+            cfg.exit_open = form.checks.get(5).is_some_and(|c| c.checked);
+            format!(
+                "Updated EnterIns='{}' EnterOvl='{}' OpenOpt='{}'",
+                cfg.enter_ins, cfg.enter_ovl, cfg.open_opt
+            )
         }
         CFG_SEC_SAVING => {
             if let Some(f) = form.fields.first() {
@@ -195,8 +274,33 @@ pub fn apply_config_section_dialog(section: u8, form: &FormDialog, cfg: &mut Edi
             if let Some(v) = form.fields.get(3).and_then(|f| f.value.trim().parse::<u64>().ok()) {
                 cfg.auto_save_mins = v;
             }
+            if let Some(f) = form.fields.get(4) {
+                cfg.def_ext = f.value.trim().to_string();
+            }
             cfg.auto_load_folds = form.checks.first().is_some_and(|c| c.checked);
             format!("Updated saving options (SaveOpt=\"{}\")", cfg.save_opt)
+        }
+        CFG_SEC_DELIM => {
+            if let Some(f) = form.fields.first()
+                && !f.value.trim().is_empty()
+            {
+                cfg.line_dlm = f.value.trim().to_ascii_uppercase();
+            }
+            if let Some(f) = form.fields.get(1) {
+                cfg.name_style = f
+                    .value
+                    .chars()
+                    .next()
+                    .map(|c| c.to_ascii_lowercase())
+                    .unwrap_or(' ');
+            }
+            if let Some(f) = form.fields.get(2) {
+                cfg.eot_line = f.value.clone();
+            }
+            format!(
+                "Updated LineDlm={} NameStyle='{}'",
+                cfg.line_dlm, cfg.name_style
+            )
         }
         CFG_SEC_FMGR => {
             if let Some(c) = form.fields.first().and_then(|f| f.value.trim().chars().next()) {
@@ -211,16 +315,28 @@ pub fn apply_config_section_dialog(section: u8, form: &FormDialog, cfg: &mut Edi
                     cfg.boot_opt = lc;
                 }
             }
+            if let Some(f) = form.fields.get(3) {
+                cfg.fmgr_opt = f.value.trim().to_ascii_lowercase();
+            }
             cfg.con_del = form.checks.first().is_some_and(|c| c.checked);
             cfg.con_rpl = form.checks.get(1).is_some_and(|c| c.checked);
-            cfg.fmgr_quit = form.checks.get(2).is_some_and(|c| c.checked);
-            let var_fmt = form.checks.get(3).is_some_and(|c| c.checked);
-            let mut opt: String = cfg.fmgr_opt.chars().filter(|c| !c.eq_ignore_ascii_case(&'v')).collect();
+            cfg.con_tch = form.checks.get(2).is_some_and(|c| c.checked);
+            cfg.fmgr_quit = form.checks.get(3).is_some_and(|c| c.checked);
+            let var_fmt = form.checks.get(4).is_some_and(|c| c.checked);
+            let show_hid = form.checks.get(5).is_some_and(|c| c.checked);
+            let mut opt: String = cfg
+                .fmgr_opt
+                .chars()
+                .filter(|c| !matches!(c.to_ascii_lowercase(), 'v' | 'h'))
+                .collect();
+            if show_hid {
+                opt.push('h');
+            }
             if var_fmt {
                 opt.insert(0, 'v');
             }
             cfg.fmgr_opt = opt;
-            "Updated File Manager configuration".into()
+            format!("Updated File Manager config (FmgrOpt=\"{}\")", cfg.fmgr_opt)
         }
         CFG_SEC_MOUSE_PROMPT => {
             if let Some(c) = form.fields.first().and_then(|f| f.value.trim().chars().next()) {
@@ -231,25 +347,31 @@ pub fn apply_config_section_dialog(section: u8, form: &FormDialog, cfg: &mut Edi
             }
             if let Some(c) = form.fields.get(1).and_then(|f| f.value.trim().chars().next()) {
                 let lc = c.to_ascii_lowercase();
+                if matches!(lc, 's' | 'k' | 'l') {
+                    cfg.mou_mark_d = lc;
+                }
+            }
+            if let Some(c) = form.fields.get(2).and_then(|f| f.value.trim().chars().next()) {
+                let lc = c.to_ascii_lowercase();
                 if matches!(lc, '1' | '2' | 'n') {
                     cfg.win_border = lc;
                 }
             }
-            if let Some(c) = form.fields.get(2).and_then(|f| f.value.trim().chars().next()) {
+            if let Some(c) = form.fields.get(3).and_then(|f| f.value.trim().chars().next()) {
                 let lc = c.to_ascii_lowercase();
                 if matches!(lc, 'd' | 'c' | '1' | '2') {
                     cfg.prompt_style = lc;
                 }
             }
-            if let Some(v) = form.fields.get(3).and_then(|f| f.value.trim().parse::<usize>().ok()) {
+            if let Some(v) = form.fields.get(4).and_then(|f| f.value.trim().parse::<usize>().ok()) {
                 cfg.hist_size = v.max(4);
             }
             cfg.save_history = form.checks.first().is_some_and(|c| c.checked);
             cfg.save_position = form.checks.get(1).is_some_and(|c| c.checked);
             cfg.save_mac = form.checks.get(2).is_some_and(|c| c.checked);
             format!(
-                "Updated Mouse='{}' Border='{}' Prompt='{}'",
-                cfg.mou_mark, cfg.win_border, cfg.prompt_style
+                "Updated Mouse='{}/{}' Border='{}' Prompt='{}'",
+                cfg.mou_mark, cfg.mou_mark_d, cfg.win_border, cfg.prompt_style
             )
         }
         _ => {
@@ -266,10 +388,19 @@ pub fn apply_config_section_dialog(section: u8, form: &FormDialog, cfg: &mut Edi
             {
                 cfg.time_opt = f.value.trim().to_ascii_lowercase();
             }
-            if let Some(v) = form.fields.get(3).and_then(|f| f.value.trim().parse::<u8>().ok()) {
+            if let Some(c) = form.fields.get(3).and_then(|f| f.value.chars().next()) {
+                cfg.time_sep = c;
+            }
+            if let Some(c) = form.fields.get(4).and_then(|f| f.value.chars().next()) {
+                cfg.thousand_sep = c;
+            }
+            if let Some(v) = form.fields.get(5).and_then(|f| f.value.trim().parse::<u8>().ok()) {
                 cfg.language = v.clamp(1, 11);
             }
-            format!("Updated Date={} Time={} Lang={}", cfg.date_opt, cfg.time_opt, cfg.language)
+            format!(
+                "Updated Date={} Time={} Sep='{}' Lang={}",
+                cfg.date_opt, cfg.time_opt, cfg.thousand_sep, cfg.language
+            )
         }
     }
 }

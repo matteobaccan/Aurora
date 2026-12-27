@@ -5,6 +5,7 @@
 //! Stack Undo/Redo multi-livello con grouping programmabile (`undobegin`/`undoend`/`undocursor`).
 
 use crate::line::LineFlags;
+use crate::mark::Mark;
 use aurora_core::Position;
 
 /// Singola operazione atomica reversibile sul buffer.
@@ -35,6 +36,11 @@ pub enum UndoOp {
     FoldSnapshot {
         before: Vec<LineFlags>,
         after: Vec<LineFlags>,
+    },
+    /// Snapshot of the active mark on this buffer (`USER.DOX` L1515: block marking is undoable).
+    MarkSnapshot {
+        before: Option<Mark>,
+        after: Option<Mark>,
     },
 }
 
@@ -150,6 +156,16 @@ impl UndoStack {
         let g = self.undo.pop()?;
         self.redo.push(g.clone());
         Some(g)
+    }
+
+    /// Attaches a `CursorPos` snapshot to the most recently recorded undo group
+    /// if it does not already carry one (`USER.DOX` L1531).
+    pub fn attach_cursor_to_last(&mut self, before: Position, after: Position) {
+        if let Some(last) = self.undo.last_mut()
+            && !last.ops.iter().any(|op| matches!(op, UndoOp::CursorPos { .. }))
+        {
+            last.ops.push(UndoOp::CursorPos { before, after });
+        }
     }
 
     pub fn pop_redo(&mut self) -> Option<UndoGroup> {

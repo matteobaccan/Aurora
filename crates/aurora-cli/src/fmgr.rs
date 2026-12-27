@@ -73,6 +73,18 @@ pub struct FmgrFormatOptions {
     pub show_date: bool,
     pub show_time: bool,
     pub show_attr: bool,
+    /// Include hidden/system entries (`FmgrOpt` `'h'`).
+    pub show_hidden: bool,
+    /// List directories before files (`FmgrOpt` `'d'`).
+    pub dirs_first: bool,
+    /// International date order (`"dmy"`, `"mdy"`, `"ymd"`).
+    pub date_opt: String,
+    pub date_sep: char,
+    /// Time format (`"24"` or `"12"`).
+    pub time_opt: String,
+    pub time_sep: char,
+    /// Thousands separator for file sizes (e.g. `'.'`, `','`, `' '`, `'\0'`).
+    pub thousand_sep: char,
 }
 
 impl Default for FmgrFormatOptions {
@@ -84,6 +96,13 @@ impl Default for FmgrFormatOptions {
             show_date: true,
             show_time: true,
             show_attr: true,
+            show_hidden: true,
+            dirs_first: true,
+            date_opt: "dmy".into(),
+            date_sep: '-',
+            time_opt: "24".into(),
+            time_sep: ':',
+            thousand_sep: '.',
         }
     }
 }
@@ -98,6 +117,13 @@ impl FmgrFormatOptions {
             show_date: true,
             show_time: true,
             show_attr: true,
+            show_hidden: opt_low.contains('h'),
+            dirs_first: opt_low.contains('d'),
+            date_opt: cfg.date_opt.clone(),
+            date_sep: cfg.date_sep,
+            time_opt: cfg.time_opt.clone(),
+            time_sep: cfg.time_sep,
+            thousand_sep: cfg.thousand_sep,
         }
     }
 }
@@ -131,6 +157,7 @@ pub struct FileManagerState {
     pub dir: PathBuf,
     pub entries: Vec<FmgrEntry>,
     pub sort: FmgrSort,
+    pub sort_descending: bool,
     pub filter: Option<String>,
     pub git: Option<crate::git::GitDirStatus>,
     pub fmt_opts: FmgrFormatOptions,
@@ -138,14 +165,19 @@ pub struct FileManagerState {
 
 impl FileManagerState {
     pub fn load(dir: &Path, sort: FmgrSort) -> Result<Self> {
+        Self::load_with_opts(dir, sort, FmgrFormatOptions::default())
+    }
+
+    pub fn load_with_opts(dir: &Path, sort: FmgrSort, fmt_opts: FmgrFormatOptions) -> Result<Self> {
         let canonical = clean_display_path(fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf()));
         let mut st = Self {
             dir: canonical,
             entries: Vec::new(),
             sort,
+            sort_descending: false,
             filter: None,
             git: None,
-            fmt_opts: FmgrFormatOptions::default(),
+            fmt_opts,
         };
         st.refresh()?;
         Ok(st)
@@ -204,6 +236,9 @@ impl FileManagerState {
                 .map(|d| d.as_secs())
                 .unwrap_or(0);
             let (readonly, hidden, system, archive) = read_os_attrs(&path, is_dir, &name, meta.as_ref());
+            if !self.fmt_opts.show_hidden && (hidden || system) {
+                continue;
+            }
             let entry = FmgrEntry {
                 name,
                 path,
@@ -227,33 +262,50 @@ impl FileManagerState {
         // Mantieni `..` sempre in cima, poi ordina cartelle e file
         let has_parent = dirs.first().is_some_and(|e| e.is_parent);
         let dir_start = if has_parent { 1 } else { 0 };
-        dirs[dir_start..].sort_by_key(|a| a.name.to_lowercase());
-
-        match self.sort {
-            FmgrSort::Name => {
-                files.sort_by_key(|a| a.name.to_lowercase());
-            }
-            FmgrSort::Extension => {
-                files.sort_by(|a, b| {
+        let sort_mode = self.sort;
+        let desc = self.sort_descending;
+        let cmp_entries = |a: &FmgrEntry, b: &FmgrEntry| {
+            let ord = match sort_mode {
+                FmgrSort::Name => a.name.to_lowercase().cmp(&b.name.to_lowercase()),
+                FmgrSort::Extension => {
                     let ea = a.path.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
                     let eb = b.path.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
                     ea.cmp(&eb).then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
-                });
+                }
+                FmgrSort::Size => b.size.cmp(&a.size).then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase())),
+                FmgrSort::Date => b.modified_secs.cmp(&a.modified_secs).then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase())),
+                FmgrSort::DefaultOrder => std::cmp::Ordering::Equal,
+            };
+            if desc && sort_mode != FmgrSort::DefaultOrder {
+                ord.reverse()
+            } else {
+                ord
             }
-            FmgrSort::Size => {
-                files.sort_by(|a, b| b.size.cmp(&a.size).then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase())));
-            }
-            FmgrSort::Date => {
-                files.sort_by(|a, b| b.modified_secs.cmp(&a.modified_secs).then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase())));
-            }
-            FmgrSort::DefaultOrder => {
-                // Keep natural OS filesystem order
-            }
-        }
+        };
 
         self.entries.clear();
-        self.entries.extend(dirs);
-        self.entries.extend(files);
+        if self.fmt_opts.dirs_first {
+            if sort_mode == FmgrSort::Name && desc {
+                dirs[dir_start..].sort_by_key(|a| std::cmp::Reverse(a.name.to_lowercase()));
+            } else {
+                dirs[dir_start..].sort_by_key(|a| a.name.to_lowercase());
+            }
+            if sort_mode != FmgrSort::DefaultOrder {
+                files.sort_by(cmp_entries);
+            }
+            self.entries.extend(dirs);
+            self.entries.extend(files);
+        } else {
+            if has_parent {
+                self.entries.push(dirs.remove(0));
+            }
+            let mut combined = dirs;
+            combined.extend(files);
+            if sort_mode != FmgrSort::DefaultOrder {
+                combined.sort_by(cmp_entries);
+            }
+            self.entries.extend(combined);
+        }
         self.git = crate::git::query_dir_status(&self.dir);
         Ok(())
     }
@@ -416,10 +468,24 @@ impl FileManagerState {
                 marked_bytes += e.size;
             }
         }
-        if marked_cnt > 0 {
-            format!(" {marked_cnt} marked ({} B)  {file_cnt} files ", format_size(marked_bytes))
+        let dir_sfx = if self.sort_descending && self.sort != FmgrSort::DefaultOrder {
+            "↓"
         } else {
-            format!(" {file_cnt} files ({} B) ", format_size(total_bytes))
+            ""
+        };
+        let sep = self.fmt_opts.thousand_sep;
+        if marked_cnt > 0 {
+            format!(
+                " {marked_cnt} marked ({} B)  {file_cnt} files  Sort:{}{dir_sfx} ",
+                format_size_sep(marked_bytes, sep),
+                self.sort.label()
+            )
+        } else {
+            format!(
+                " {file_cnt} files ({} B)  Sort:{}{dir_sfx} ",
+                format_size_sep(total_bytes, sep),
+                self.sort.label()
+            )
         }
     }
 
@@ -445,11 +511,17 @@ impl FileManagerState {
                 marked_bytes += e.size;
             }
         }
+        let sep = self.fmt_opts.thousand_sep;
+        let dir_sfx = if self.sort_descending && self.sort != FmgrSort::DefaultOrder {
+            "↓"
+        } else {
+            ""
+        };
         format!(
-            "Directory: {}\nDirectories: {dirs}\nFiles: {files} ({} bytes)\nMarked: {marked} ({} bytes)\nSort: {}",
+            "Directory: {}\nDirectories: {dirs}\nFiles: {files} ({} bytes)\nMarked: {marked} ({} bytes)\nSort: {}{dir_sfx}",
             self.dir.display(),
-            format_size(bytes),
-            format_size(marked_bytes),
+            format_size_sep(bytes, sep),
+            format_size_sep(marked_bytes, sep),
             self.sort.label()
         )
     }
@@ -566,7 +638,7 @@ impl FileManagerState {
             return;
         }
         for e in &self.entries {
-            let (date_str, time_str) = format_unix_datetime(e.modified_secs);
+            let (date_str, time_str) = format_unix_datetime_opts(e.modified_secs, opts);
             let attr_str = format!(
                 "{}{}{}{}",
                 if e.archive { 'A' } else { '─' },
@@ -597,7 +669,7 @@ impl FileManagerState {
             let size_col = if e.is_dir {
                 String::new()
             } else {
-                format_size(e.size)
+                format_size_sep(e.size, opts.thousand_sep)
             };
 
             let line_text = if opts.var_format {
@@ -667,9 +739,17 @@ pub fn detect_drives() -> Vec<String> {
     }
 }
 
-fn format_unix_datetime(secs: u64) -> (String, String) {
+fn format_unix_datetime_opts(secs: u64, opts: &FmgrFormatOptions) -> (String, String) {
+    let ds = opts.date_sep;
+    let ts = opts.time_sep;
+    let is_12h = opts.time_opt.contains("12");
     if secs == 0 {
-        return ("01-01-00".into(), "00:00:00".into());
+        let t = if is_12h {
+            format!("12{ts}00{ts}00a")
+        } else {
+            format!("00{ts}00{ts}00")
+        };
+        return (format!("01{ds}01{ds}00"), t);
     }
     let s = secs as i64;
     let days = s.div_euclid(86_400);
@@ -687,7 +767,26 @@ fn format_unix_datetime(secs: u64) -> (String, String) {
     let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
     let m = (if mp < 10 { mp + 3 } else { mp - 9 }) as u32;
     let year = (y + if m <= 2 { 1 } else { 0 }).rem_euclid(100);
-    (format!("{d:02}-{m:02}-{year:02}"), format!("{hh:02}:{mm:02}:{ss:02}"))
+    let date_s = match opts.date_opt.to_ascii_lowercase().as_str() {
+        "mdy" => format!("{m:02}{ds}{d:02}{ds}{year:02}"),
+        "ymd" => format!("{year:02}{ds}{m:02}{ds}{d:02}"),
+        _ => format!("{d:02}{ds}{m:02}{ds}{year:02}"),
+    };
+    let time_s = if is_12h {
+        let (h12, ap) = if hh == 0 {
+            (12, 'a')
+        } else if hh < 12 {
+            (hh, 'a')
+        } else if hh == 12 {
+            (12, 'p')
+        } else {
+            (hh - 12, 'p')
+        };
+        format!("{h12:02}{ts}{mm:02}{ts}{ss:02}{ap}")
+    } else {
+        format!("{hh:02}{ts}{mm:02}{ts}{ss:02}")
+    };
+    (date_s, time_s)
 }
 
 /// Matching wildcard case-insensitive (`*` e `?`) per il filtro File Manager.
@@ -718,12 +817,15 @@ pub fn wildcard_match(pattern: &str, text: &str) -> bool {
     pi == p.len()
 }
 
-fn format_size(n: u64) -> String {
+fn format_size_sep(n: u64, sep: char) -> String {
     let s = n.to_string();
+    if sep == '\0' {
+        return s;
+    }
     let mut out = String::new();
     for (i, ch) in s.chars().rev().enumerate() {
         if i > 0 && i % 3 == 0 {
-            out.push('.');
+            out.push(sep);
         }
         out.push(ch);
     }

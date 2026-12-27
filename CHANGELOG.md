@@ -4,6 +4,54 @@ All notable changes to **Aurora-RS** ([https://github.com/matteobaccan/Aurora](h
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.0] - 2026-12-27
+
+### Added & Fixed (Milestone M22 — Win32/Unix Multi-Modifier Keys, `KBD.AML` & `STYLE/*.AML` Parity, Binary Literal `NUL`, Mouse-Mark Undo & Cursor Undo Restoration)
+- **Full Win32 & Unix Multi-Modifier Key Mapping (`terminal.rs`)**:
+  - Distinguished European **AltGr** (`ctrl && alt && unicode_char >= 0x20`) from true `Ctrl+Alt` shortcuts (`<ctrl alt up/down/f/c>`).
+  - Added `<ctrl space>` (`VK_SPACE` with Ctrl on Win32, `0x00` on Unix), `<ctrl shift ...>` (e.g. `<ctrl shift o>`), and full xterm CSI modifier codes `2..=8`.
+- **Missing Classic `KBD.AML` Bindings (`app.rs`)**:
+  - `<alt f10>` reopens the last active menubar column (`gotomenu`).
+  - `<alt t>` focuses the File Manager drive bar or activates the Edit toolbar (`gotobar2`).
+  - `<ctrl v>` in Aurora style now opens `Macro Expression:` (`askeval`, `KBD.AML` L78), while CUA style keeps `<ctrl v>` as Paste.
+  - `<ctrl tab>` triggers filename completion in Prompts (`USER.DOX` L581).
+- **Expanded `STYLE/*.AML` Emulation Profiles (`macros.rs`, `app.rs`)**:
+  - Expanded **WordStar** (full diamond `Ctrl+E/X/S/D`, `Ctrl+A/F` words, `Ctrl+R/C` page scroll with Edit-mode macro guard), **Brief**, **QEdit**, **MultiEdit**, and **WordPerfect**, plus routing for global style-translated keys (`<alt ->`, `<alt w>`, `<alt x>`, `<ctrl a>`, `<ctrl z>`).
+- **Binary Literal `NUL` (`0x00`) & `BinaryLength` Prefill**:
+  - `<ctrl [>` + `<shift f1>` inserts binary zero (`0x00`, `USER.DOX` L1482); `<ctrl [>` now supports `<tab>`, `<enter>`, `<esc>`, `<backspace>`, and `<ctrl a..z>`.
+  - `insert_literal_char` and `ASCII Chart` now honor Insert/Overstrike mode.
+  - `Open Binary..` and FMGR `Shift+B` prefill `/b<BinaryLength>` from `EditorConfig`.
+- **Undoable Mouse Marks & Automatic Cursor Undo Restoration (`undo.rs`, `buffer.rs`, `app.rs`)**:
+  - Mouse drag and double-click marks now record `UndoOp::MarkSnapshot`.
+  - Every edit undo group now attaches `UndoOp::CursorPos { before, after }` so `<ctrl u>` / `<ctrl y>` restore the exact cursor position (`USER.DOX` L1531).
+
+## [1.2.0] - 2026-12-27
+
+### Added (Milestone M21 — International FMGR Formatting, Reverse Sort, `InsAbove`, Multi-Paragraph `FormatOpt`, `TabOpt` (`o`/`h`), Complete Config Hub & `CONFIG.AML` Hydration Parity)
+- **Full `EditorConfig` Persistence & `CONFIG.AML` Hydration**: persisted `InsAbove` and `ThousandSep` in `aurora.cfg` (preserving space separators) and hydrated all remaining 14 `CONFIG.AML` variables (`InsAbove`, `BakOvl`, `CopyLine`, `DelLine`, `ClipLine`, `CurHigh`, `MultCopy`, `ExitOpen`, `ConTch`, `FmgrOpt`, `FmgrQuit`, `ThousandSep`, `MouMark`, `WinBorder`) from the AML VM.
+- **International File Manager Formatting, `FmgrOpt` (`h`/`d`) & Reverse Sort (`fmgr.rs`, `app.rs`)**:
+  - Live `DateOpt` (`dmy`/`mdy`/`ymd`), `DateSep`, `TimeOpt` (`24`/`12` with `a`/`p`), `TimeSep`, and `ThousandSep` formatting across entries, status bar totals, and statistics reports.
+  - Honored `FmgrOpt` `'h'` (show/hide hidden & system entries) and `'d'` (directories first vs mixed sort).
+  - Pressing the same sort key twice now toggles ascending/descending order (`Sort:Name↓`), reflected in Row 0 status and `Statistics`.
+- **Classic `InsAbove` & Multi-Paragraph `FormatOpt` (`k`/`r`/`j`)**:
+  - `<ctrl enter>` now inserts a blank line above the current line when `InsAbove` is enabled.
+  - `format_block_with_opts` preserves blank separator lines between paragraphs and honors `'k'` (keep paragraph first-line and continuation indents), `'r'` (retain first-line indent), and `'j'` (justify non-final lines).
+- **`TabOpt` Overstrike (`'o'`) & Tab-Stop Backspace Outdent (`'h'`)**:
+  - In overstrike mode, `<tab>` moves without modifying text when `'o'` is set and overwrites with spaces/tab when omitted.
+  - In insert mode, `<backspace>` inside leading spaces outdents a full tab stop when `'h'` is set.
+- **Complete Interactive Configuration Hub (`CFG/*.AML`) & Expanded Margins/Tabs Dialog**:
+  - Added `TabOpt` and `FormatOpt` fields to Margins & Tabs (`MarginsTabs`) with live `show_tab_glyph` sync.
+  - Added `3b. Advanced Editing & Windows (CFGEDIT2)` (`EnterIns`, `EnterOvl`, `OpenOpt`, `TruncLen`, `CurHigh`, `MultCopy`, `CopyLine`, `DelLine`, `ClipLine`, `ExitOpen`) and `5. Line Delimiters & Titles (CFGDELIM)` (`LineDlm`, `NameStyle`, `EOTLine`, optional apply-to-current-buffer).
+  - Expanded `Editing`, `Saving`, `File Manager`, `Mouse & Prompts`, and `International` dialogs so every `EditorConfig` setting is editable live and updates open windows & FMGR immediately.
+
+### Fixed (Aurora/32 Parity Fixes — Verified Against `USER.DOX` & `KBD.AML`)
+- **`<ctrl c>` Copy Window (`copywin`) & CUA Clipboard**: restored `<ctrl c>` in Aurora keyboard style to `Window -> Copy` (`KBD.AML` L261, `USER.DOX` L368); clipboard copy remains `<grey+>`/`<ctrl ins>` in Aurora style and `<ctrl c>`/`<ctrl v>` in CUA style.
+- **Empty Open Prompt & Wildcards (`Alt+E` → `Enter`)**: pressing `<enter>` on an empty Open Prompt now opens a File Manager window on the current directory (`USER.DOX` L800–806), and wildcard patterns (e.g. `*.txt`) open File Manager with that filter applied.
+- **Binary File Undo/Redo (`raw_bytes` Sync)**: `Buffer::undo_with_mark` (`ModifyLine`/`DeleteLine`), `redo_with_mark` (`InsertLine`), `add_line`, `insert_line_*`, `join_line`, and `replace` now keep `Line::raw_bytes` synchronized on `TextEncoding::Binary` buffers so Undo/Redo visually and structurally restores binary/hex edits.
+- **Copy/Move Block Moves Selection to Destination**: `copy_block`, `move_block`, and `move_block_over` now move the active mark onto the newly copied or moved block (`USER.DOX` L1712–1742) instead of leaving it on the source or destroying it (also fixing middle-line insertion order for multi-line char/stream blocks).
+- **Undoable Block Marking (`UndoOp::MarkSnapshot`)**: mark open/close/adjust/unmark/word/EOL/paragraph/select-all/delete-block and copy/move block operations now record `MarkSnapshot` undo entries (`USER.DOX` L1513–1517), eliminating stale "ghost" selections when undoing and continuing to type.
+- **Shared-Buffer Window Close Safety**: closing a copied or split Edit window (`<ctrl c>` / `Split`) no longer destroys the underlying buffer while another window still references it.
+
 ## [1.1.0] - 2026-12-25
 
 ### Added (Milestone M20 — Paired `oncomment`, `EnterIns`/`EnterOvl`, `<>` Match, Auto-Paragraph Reformat, `OpenOpt` & Real/Visible Tabs)

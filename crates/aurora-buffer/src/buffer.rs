@@ -567,10 +567,19 @@ impl Buffer {
             .unwrap_or_default()
     }
 
+    fn make_line(&self, text: impl Into<String>) -> Line {
+        let s = text.into();
+        if self.encoding == TextEncoding::Binary {
+            Line::from_raw(aurora_core::encode_cp437(&s))
+        } else {
+            Line::new(s)
+        }
+    }
+
     pub fn add_line(&mut self, text: impl Into<String>) {
         let s = text.into();
         let row_0 = self.lines.len();
-        self.lines.push(Line::new(s.clone()));
+        self.lines.push(self.make_line(s.clone()));
         self.undo.record(UndoOp::InsertLine { row_0, text: s });
         self.changed = true;
     }
@@ -578,7 +587,7 @@ impl Buffer {
     pub fn insert_line_after(&mut self, row_1: usize, text: impl Into<String>) {
         let s = text.into();
         let row_0 = row_1.min(self.lines.len());
-        self.lines.insert(row_0, Line::new(s.clone()));
+        self.lines.insert(row_0, self.make_line(s.clone()));
         self.undo.record(UndoOp::InsertLine { row_0, text: s });
         self.changed = true;
     }
@@ -586,7 +595,7 @@ impl Buffer {
     pub fn insert_line_above(&mut self, row_1: usize, text: impl Into<String>) {
         let s = text.into();
         let row_0 = row_1.saturating_sub(1).min(self.lines.len());
-        self.lines.insert(row_0, Line::new(s.clone()));
+        self.lines.insert(row_0, self.make_line(s.clone()));
         self.undo.record(UndoOp::InsertLine { row_0, text: s });
         self.changed = true;
     }
@@ -598,6 +607,7 @@ impl Buffer {
         let row_0 = row_1 - 1;
         if self.lines.len() == 1 {
             let old = std::mem::take(&mut self.lines[0].text);
+            self.lines[0].sync_raw_bytes();
             self.undo.record(UndoOp::ModifyLine {
                 row_0: 0,
                 old_text: old.clone(),
@@ -687,6 +697,7 @@ impl Buffer {
         let next = self.delete_line(row_1 + 1).unwrap_or_default();
         let old_text = self.lines[row_1 - 1].text.clone();
         self.lines[row_1 - 1].text.push_str(&next);
+        self.lines[row_1 - 1].sync_raw_bytes();
         self.lines[row_1 - 1].flags.modified = true;
         let new_text = self.lines[row_1 - 1].text.clone();
         self.undo.record(UndoOp::ModifyLine {
@@ -704,13 +715,32 @@ impl Buffer {
     // -----------------------------------------------------------------------
 
     pub fn undo(&mut self) -> Option<Position> {
-        let group = self.undo.pop_undo()?;
+        self.undo_with_mark().0
+    }
+
+    pub fn redo(&mut self) -> Option<Position> {
+        self.redo_with_mark().0
+    }
+
+    /// Attaches cursor `before`/`after` coordinates to the latest undo group.
+    pub fn attach_cursor_to_last_undo(&mut self, before: Position, after: Position) {
+        self.undo.attach_cursor_to_last(before, after);
+    }
+
+    /// Undoes the latest undo group, returning optional restored cursor position
+    /// and optional mark snapshot (`Some(None)` means clear active mark).
+    pub fn undo_with_mark(&mut self) -> (Option<Position>, Option<Option<Mark>>) {
+        let Some(group) = self.undo.pop_undo() else {
+            return (None, None);
+        };
         let mut cursor_pos = None;
+        let mut mark_restore = None;
         for op in group.ops.into_iter().rev() {
             match op {
                 UndoOp::ModifyLine { row_0, old_text, .. } => {
                     if let Some(l) = self.lines.get_mut(row_0) {
                         l.text = old_text;
+                        l.sync_raw_bytes();
                         l.flags.modified = true;
                     }
                 }
@@ -721,7 +751,8 @@ impl Buffer {
                 }
                 UndoOp::DeleteLine { row_0, old_text } => {
                     let idx = row_0.min(self.lines.len());
-                    self.lines.insert(idx, Line::new(old_text));
+                    let line = self.make_line(old_text);
+                    self.lines.insert(idx, line);
                 }
                 UndoOp::CursorPos { before, .. } => {
                     cursor_pos = Some(before);
@@ -731,18 +762,26 @@ impl Buffer {
                         line.flags = flags;
                     }
                 }
+                UndoOp::MarkSnapshot { before, .. } => {
+                    mark_restore = Some(before);
+                }
             }
         }
         if self.lines.is_empty() {
-            self.lines.push(Line::new(""));
+            self.lines.push(self.make_line(""));
         }
         self.changed = true;
-        cursor_pos
+        (cursor_pos, mark_restore)
     }
 
-    pub fn redo(&mut self) -> Option<Position> {
-        let group = self.undo.pop_redo()?;
+    /// Redoes the latest undone group, returning optional restored cursor position
+    /// and optional mark snapshot (`Some(None)` means clear active mark).
+    pub fn redo_with_mark(&mut self) -> (Option<Position>, Option<Option<Mark>>) {
+        let Some(group) = self.undo.pop_redo() else {
+            return (None, None);
+        };
         let mut cursor_pos = None;
+        let mut mark_restore = None;
         for op in group.ops {
             match op {
                 UndoOp::ModifyLine { row_0, new_text, .. } => {
@@ -754,7 +793,8 @@ impl Buffer {
                 }
                 UndoOp::InsertLine { row_0, text } => {
                     let idx = row_0.min(self.lines.len());
-                    self.lines.insert(idx, Line::new(text));
+                    let line = self.make_line(text);
+                    self.lines.insert(idx, line);
                 }
                 UndoOp::DeleteLine { row_0, .. } => {
                     if row_0 < self.lines.len() {
@@ -769,13 +809,16 @@ impl Buffer {
                         line.flags = flags;
                     }
                 }
+                UndoOp::MarkSnapshot { after, .. } => {
+                    mark_restore = Some(after);
+                }
             }
         }
         if self.lines.is_empty() {
-            self.lines.push(Line::new(""));
+            self.lines.push(self.make_line(""));
         }
         self.changed = true;
-        cursor_pos
+        (cursor_pos, mark_restore)
     }
 
     // -----------------------------------------------------------------------
@@ -1046,28 +1089,7 @@ impl Buffer {
         let max_w = rm - lm + 1;
         let justify = format_opt.chars().any(|c| c.eq_ignore_ascii_case(&'j'));
         let retain_first = format_opt.chars().any(|c| c.eq_ignore_ascii_case(&'r'));
-
-        let first_indent = if retain_first {
-            let col = self.lines[top - 1].first_non_blank_col();
-            if col > 0 { col - 1 } else { lm - 1 }
-        } else {
-            lm - 1
-        };
-
-        let mut words: Vec<String> = Vec::new();
-        for r in top..=bot {
-            for w in self.lines[r - 1].text.split_whitespace() {
-                words.push(w.to_string());
-            }
-        }
-        if words.is_empty() {
-            return top;
-        }
-
-        let mut out_lines: Vec<String> = Vec::new();
-        let mut cur_words: Vec<String> = Vec::new();
-        let mut cur_len = 0usize;
-        let mut is_first_line = true;
+        let keep_indent = format_opt.chars().any(|c| c.eq_ignore_ascii_case(&'k'));
 
         let flush_line = |words_in: &[String], indent: usize, target_w: usize, do_just: bool| -> String {
             let prefix = " ".repeat(indent);
@@ -1093,25 +1115,75 @@ impl Buffer {
             s
         };
 
-        for w in words {
-            let wl = w.chars().count();
-            let line_indent = if is_first_line { first_indent } else { lm - 1 };
-            let eff_max = rm.saturating_sub(line_indent).max(10).min(max_w.max(10));
-            let needed = if cur_words.is_empty() { wl } else { cur_len + 1 + wl };
-            if !cur_words.is_empty() && needed > eff_max {
-                out_lines.push(flush_line(&cur_words, line_indent, eff_max, justify));
-                cur_words.clear();
-                is_first_line = false;
-                cur_words.push(w);
-                cur_len = wl;
+        let mut out_lines: Vec<String> = Vec::new();
+        let mut r = top;
+        while r <= bot {
+            if self.lines[r - 1].text.trim().is_empty() {
+                out_lines.push(String::new());
+                r += 1;
+                continue;
+            }
+            let p_start = r;
+            while r <= bot && !self.lines[r - 1].text.trim().is_empty() {
+                r += 1;
+            }
+            let p_end = r - 1;
+
+            let first_indent = if retain_first || keep_indent {
+                let col = self.lines[p_start - 1].first_non_blank_col();
+                if col > 0 { col - 1 } else { lm - 1 }
             } else {
-                cur_len = needed;
-                cur_words.push(w);
+                lm - 1
+            };
+            let cont_indent = if keep_indent {
+                if p_end > p_start {
+                    let col = self.lines[p_start].first_non_blank_col();
+                    if col > 0 { col - 1 } else { first_indent }
+                } else {
+                    first_indent
+                }
+            } else {
+                lm - 1
+            };
+
+            let mut words: Vec<String> = Vec::new();
+            for pr in p_start..=p_end {
+                for w in self.lines[pr - 1].text.split_whitespace() {
+                    words.push(w.to_string());
+                }
+            }
+            if words.is_empty() {
+                out_lines.push(String::new());
+                continue;
+            }
+
+            let mut cur_words: Vec<String> = Vec::new();
+            let mut cur_len = 0usize;
+            let mut is_first_line = true;
+            for w in words {
+                let wl = w.chars().count();
+                let line_indent = if is_first_line { first_indent } else { cont_indent };
+                let eff_max = rm.saturating_sub(line_indent).max(10).min(max_w.max(10));
+                let needed = if cur_words.is_empty() { wl } else { cur_len + 1 + wl };
+                if !cur_words.is_empty() && needed > eff_max {
+                    out_lines.push(flush_line(&cur_words, line_indent, eff_max, justify));
+                    cur_words.clear();
+                    is_first_line = false;
+                    cur_words.push(w);
+                    cur_len = wl;
+                } else {
+                    cur_len = needed;
+                    cur_words.push(w);
+                }
+            }
+            if !cur_words.is_empty() {
+                let line_indent = if is_first_line { first_indent } else { cont_indent };
+                out_lines.push(flush_line(&cur_words, line_indent, max_w, false));
             }
         }
-        if !cur_words.is_empty() {
-            let line_indent = if is_first_line { first_indent } else { lm - 1 };
-            out_lines.push(flush_line(&cur_words, line_indent, max_w, false));
+
+        if out_lines.is_empty() {
+            return top;
         }
 
         self.undo.begin_group();
@@ -1122,7 +1194,7 @@ impl Buffer {
                 old_text: old,
             });
         }
-        let end_row = top + out_lines.len() - 1;
+        let end_row = top + out_lines.len().saturating_sub(1);
         for (i, text) in out_lines.into_iter().enumerate() {
             let mut nl = Line::new(text.clone());
             nl.flags.modified = true;
@@ -1703,6 +1775,7 @@ impl Buffer {
             new_line.replace_range(found.matched.start_byte..found.matched.end_byte, &expanded);
 
             self.lines[found.row - 1].text = new_line.clone();
+            self.lines[found.row - 1].sync_raw_bytes();
             self.lines[found.row - 1].flags.modified = true;
             self.undo.record(UndoOp::ModifyLine {
                 row_0: found.row - 1,

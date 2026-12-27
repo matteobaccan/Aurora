@@ -12,9 +12,9 @@
 //! - Menu bar e menu a tendina reali da `MENU.AML` (`F10`, `Alt+<lettera>`, click mouse) e Popup modal (`PopupList`).
 
 use crate::config_hub::{
-    CFG_SEC_DEFAULTS, CFG_SEC_EDITING, CFG_SEC_FMGR, CFG_SEC_INTNL, CFG_SEC_MOUSE_PROMPT,
-    CFG_SEC_SAVING, apply_config_section_dialog, build_config_section_dialog, config_hub_entries,
-    lookup_aml_word_help,
+    CFG_SEC_DEFAULTS, CFG_SEC_DELIM, CFG_SEC_EDITING, CFG_SEC_EDITING2, CFG_SEC_FMGR,
+    CFG_SEC_INTNL, CFG_SEC_MOUSE_PROMPT, CFG_SEC_SAVING, apply_config_section_dialog,
+    build_config_section_dialog, config_hub_entries, lookup_aml_word_help,
 };
 use crate::extras::{
     FileStamp, SessionState, SessionWindow, TranslationTable, complete_path,
@@ -193,11 +193,17 @@ pub enum ResizeEdge {
     BottomRight,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MouseDrag {
     Move { win_id: WinId, grab_dx: i32, grab_dy: i32 },
     Resize { win_id: WinId, edge: ResizeEdge },
-    Mark { win_id: WinId, bid: BufId, anchor: Position, started: bool },
+    Mark {
+        win_id: WinId,
+        bid: BufId,
+        anchor: Position,
+        started: bool,
+        before_mark: Option<aurora_buffer::Mark>,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -958,6 +964,8 @@ pub struct AuroraApp {
     pub repkey_sequence: Vec<(String, Option<char>)>,
     /// Active `<ctrl space>` buffer word completion cycle state: `(buf_id, start_pos, cur_inserted_len, candidates, idx)`.
     pub word_complete_state: Option<(BufId, Position, usize, Vec<String>, usize)>,
+    /// Last menubar column index reopened by `<alt f10>` (`KBD.AML` L25 `gotomenu`).
+    pub last_menu_bar_index: usize,
 }
 
 impl AuroraApp {
@@ -1071,6 +1079,7 @@ impl AuroraApp {
             repkey_recording: false,
             repkey_sequence: Vec::new(),
             word_complete_state: None,
+            last_menu_bar_index: 0,
         };
 
         // 3. Comportamento classico Aurora (`CONFIG.AML` `BootOpt`: f=fmgr, n=new, d=desk, o=open, t=tree)!
@@ -1154,8 +1163,11 @@ impl AuroraApp {
             'o' => FmgrSort::DefaultOrder,
             _ => FmgrSort::Name,
         };
-        let mut fmgr = FileManagerState::load(dir, default_sort)?;
-        fmgr.fmt_opts = FmgrFormatOptions::from_config(&self.config);
+        let fmgr = FileManagerState::load_with_opts(
+            dir,
+            default_sort,
+            FmgrFormatOptions::from_config(&self.config),
+        )?;
         let bid = self.vm.buffers.create_buf(fmgr.dir.to_string_lossy().to_string());
         if let Some(buf) = self.vm.buffers.get_mut(bid) {
             fmgr.populate_buffer(buf);
@@ -1630,7 +1642,9 @@ impl AuroraApp {
     pub fn handle_event(&mut self, ev: InputEvent) {
         // Registrazione macro da tastiera (`KBD.AML`: `<ctrl r>` record toggle, `<ctrl e>` play!)
         if let InputEvent::Key { ref aml_name, .. } = ev {
-            if aml_name == "<ctrl r>" {
+            let ws_edit = self.key_style == EditorKeyStyle::WordStar
+                && self.active_window_kind() == Some(WindowKind::Edit);
+            if !ws_edit && aml_name == "<ctrl r>" {
                 self.recording_macro = !self.recording_macro;
                 if self.recording_macro {
                     self.recorded_macro.clear();
@@ -1643,7 +1657,7 @@ impl AuroraApp {
                 }
                 return;
             }
-            if aml_name == "<ctrl e>" && !self.recording_macro {
+            if !ws_edit && aml_name == "<ctrl e>" && !self.recording_macro {
                 let seq = self.recorded_macro.clone();
                 if seq.is_empty() {
                     self.set_status("No key macro recorded (press <ctrl r> to record)");
@@ -1769,7 +1783,23 @@ impl AuroraApp {
                 }
                 if self.pending_literal {
                     self.pending_literal = false;
-                    if let Some(c) = ch {
+                    let lit = match aml_name.as_str() {
+                        "<shift f1>" => Some('\0'), // USER.DOX L1482: binary zero (NUL)
+                        "<tab>" => Some('\t'),
+                        "<enter>" => Some('\r'),
+                        "<esc>" => Some('\x1b'),
+                        "<backspace>" => Some('\x08'),
+                        s if s.starts_with("<ctrl ") && s.ends_with('>') && s.len() == 8 => {
+                            let c = s.as_bytes()[6];
+                            if c.is_ascii_lowercase() {
+                                Some(((c - b'a') + 1) as char)
+                            } else {
+                                ch
+                            }
+                        }
+                        _ => ch,
+                    };
+                    if let Some(c) = lit {
                         self.insert_literal_char(c);
                     }
                     return;
@@ -2091,8 +2121,8 @@ impl AuroraApp {
                     pr.history_idx = None;
                 }
             }
-            "<tab>" => {
-                // Filename tab-completion in file prompts!
+            "<tab>" | "<ctrl tab>" => {
+                // Filename tab-completion in file prompts (`KBD.AML` L183 / `USER.DOX` L581)!
                 let is_file_prompt = self.prompt.as_ref().is_some_and(|p| {
                     matches!(
                         p.kind,
@@ -2300,50 +2330,68 @@ impl AuroraApp {
         let base_dir = self.current_working_dir();
         match pr.kind {
             PromptKind::OpenFile => {
-                if !val.is_empty() {
-                    let spec = parse_open_spec_full(&val, self.config.binary_length);
-                    let full = if spec.path.is_absolute() {
+                if val.is_empty() {
+                    // Per `USER.DOX` L800-806: pressing Enter on empty Open Prompt opens File Manager.
+                    let _ = self.open_file_manager(&base_dir);
+                    return;
+                }
+                let spec = parse_open_spec_full(&val, self.config.binary_length);
+                let raw_spec = spec.path.to_string_lossy().to_string();
+                if !spec.force_edit && (raw_spec.contains('*') || raw_spec.contains('?')) {
+                    let p = if spec.path.is_absolute() {
                         spec.path.clone()
                     } else {
                         base_dir.join(&spec.path)
                     };
-                    if spec.project_file {
-                        let _ = self.load_desktop(&full);
-                        return;
+                    let dir = p.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(&base_dir).to_path_buf();
+                    let pat = p.file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_else(|| "*.*".into());
+                    let _ = self.open_file_manager(&dir);
+                    if pat != "*" && pat != "*.*" {
+                        self.fmgr_apply_filter(Some(pat));
                     }
-                    if spec.insert_into_current {
-                        self.insert_file_at_cursor(&full);
-                        return;
+                    return;
+                }
+                let full = if spec.path.is_absolute() {
+                    spec.path.clone()
+                } else {
+                    base_dir.join(&spec.path)
+                };
+                if spec.project_file {
+                    let _ = self.load_desktop(&full);
+                    return;
+                }
+                if spec.insert_into_current {
+                    self.insert_file_at_cursor(&full);
+                    return;
+                }
+                if full.is_dir() && !spec.force_edit {
+                    let _ = self.open_file_manager(&full);
+                    return;
+                }
+                if spec.reuse_window {
+                    self.close_active_window();
+                }
+                if let Ok(wid) = self.open_edit_file_with_options(&full, spec.binary_len) {
+                    if spec.hex_view
+                        && let Some(w) = self.host.wm.get_mut(wid)
+                    {
+                        w.settings.hex_view = true;
                     }
-                    if full.is_dir() && !spec.force_edit {
-                        let _ = self.open_file_manager(&full);
-                        return;
+                    if spec.view_only
+                        && let Some(bid) = self.host.wm.get(wid).and_then(|w| w.buf_id)
+                        && let Some(b) = self.vm.buffers.get_mut(bid)
+                    {
+                        b.readonly = true;
                     }
-                    if spec.reuse_window {
-                        self.close_active_window();
+                    if spec.maximize {
+                        let r = self.desktop_rect();
+                        if let Some(w) = self.host.wm.get_mut(wid) {
+                            w.maximized = true;
+                            w.rect = r;
+                        }
                     }
-                    if let Ok(wid) = self.open_edit_file_with_options(&full, spec.binary_len) {
-                        if spec.hex_view
-                            && let Some(w) = self.host.wm.get_mut(wid)
-                        {
-                            w.settings.hex_view = true;
-                        }
-                        if spec.view_only
-                            && let Some(bid) = self.host.wm.get(wid).and_then(|w| w.buf_id)
-                            && let Some(b) = self.vm.buffers.get_mut(bid)
-                        {
-                            b.readonly = true;
-                        }
-                        if spec.maximize {
-                            let r = self.desktop_rect();
-                            if let Some(w) = self.host.wm.get_mut(wid) {
-                                w.maximized = true;
-                                w.rect = r;
-                            }
-                        }
-                        if let Some(l) = spec.line {
-                            self.goto_line_in_window(wid, l);
-                        }
+                    if let Some(l) = spec.line {
+                        self.goto_line_in_window(wid, l);
                     }
                 }
             }
@@ -2874,11 +2922,13 @@ impl AuroraApp {
             "<right>" => {
                 st.move_bar_right(&bar);
                 st.pulldown_open = true;
+                self.last_menu_bar_index = st.bar_index;
                 self.host.wm.active_menu = Some(st);
             }
             "<left>" => {
                 st.move_bar_left(&bar);
                 st.pulldown_open = true;
+                self.last_menu_bar_index = st.bar_index;
                 self.host.wm.active_menu = Some(st);
             }
             "<down>" => {
@@ -2954,10 +3004,11 @@ impl AuroraApp {
                 self.open_prompt(PromptKind::OpenFile, "[file/ibcenz] Open:", "", "open");
             }
             MenuAction::OpenBinaryPrompt => {
+                let blen = self.config.binary_length;
                 let prefill = self
                     .selected_fmgr_file_path()
-                    .map(|p| format!("{}/b16", p.display()))
-                    .unwrap_or_else(|| "/b16".into());
+                    .map(|p| format!("{}/b{blen}", p.display()))
+                    .unwrap_or_else(|| format!("/b{blen}"));
                 self.open_prompt(PromptKind::OpenFile, "[file/ibcenz] Open:", &prefill, "open");
             }
             MenuAction::OpenAndInsertPrompt => {
@@ -3685,6 +3736,7 @@ impl AuroraApp {
                     if let Some(top) = self.host.wm.top_window()
                         && let Some(bid) = self.host.wm.get(top).and_then(|w| w.buf_id)
                     {
+                        let before = self.vm.buffers.current_mark_for_buf(bid);
                         let last_r = self.vm.buffers.get(bid).map(|b| b.line_count()).unwrap_or(1);
                         if let Some(old) = self.vm.buffers.current_mark_id() {
                             self.vm.buffers.destroy_mark(old);
@@ -3694,6 +3746,7 @@ impl AuroraApp {
                             m.end = Position::new(last_r, 1);
                             m.extending = false;
                         }
+                        self.record_mark_undo(bid, before);
                         self.set_status("Selected all lines");
                     }
                     return;
@@ -3704,6 +3757,29 @@ impl AuroraApp {
                 }
                 "<alt q>" => {
                     self.request_close_active_window();
+                    return;
+                }
+                "<alt x>" => {
+                    self.request_quit();
+                    return;
+                }
+                "<alt w>" => {
+                    self.open_window_list_popup(PopupAction::WindowList, "Windows");
+                    return;
+                }
+                "<alt ->" => {
+                    self.open_file_list_popup();
+                    return;
+                }
+                "<ctrl a>" => {
+                    self.cycle_window();
+                    return;
+                }
+                "<ctrl z>" => {
+                    if let Some(top) = self.host.wm.top_window() {
+                        let r = self.desktop_rect();
+                        self.host.wm.toggle_maximize(top, r);
+                    }
                     return;
                 }
                 other => {
@@ -3725,6 +3801,31 @@ impl AuroraApp {
             }
             "<f10>" | "<esc>" => {
                 self.open_menubar(0);
+                return;
+            }
+            "<alt f10>" => {
+                self.open_menubar(self.last_menu_bar_index);
+                return;
+            }
+            "<alt t>" => {
+                if self.active_window_kind() == Some(WindowKind::FileManager) {
+                    self.fmgr_drive_focus = if self.fmgr_drive_focus.is_some() {
+                        None
+                    } else {
+                        Some(0)
+                    };
+                    self.set_status(if self.fmgr_drive_focus.is_some() {
+                        "Drive bar active (Left/Right/Enter, Tab/Esc=Exit)"
+                    } else {
+                        "Drive bar focus off"
+                    });
+                } else if let Some(top) = self.host.wm.top_window()
+                    && let Some(w) = self.host.wm.get_mut(top)
+                {
+                    w.has_toolbar = true;
+                    w.resize_video_surface();
+                    self.set_status("Toolbar active (click icons or <ctrl f8> to hide)");
+                }
                 return;
             }
             "<f1>" => {
@@ -3904,9 +4005,13 @@ impl AuroraApp {
         } else {
             self.host.wm.edit_menubar.as_ref()
         };
-        let sub = bar.and_then(|b| b.items.get(bar_index)).and_then(|i| i.submenu.clone());
+        let clamped = bar
+            .map(|b| bar_index.min(b.items.len().saturating_sub(1)))
+            .unwrap_or(0);
+        self.last_menu_bar_index = clamped;
+        let sub = bar.and_then(|b| b.items.get(clamped)).and_then(|i| i.submenu.clone());
         self.host.wm.active_menu = Some(ActiveMenuState {
-            bar_index,
+            bar_index: clamped,
             pulldown_open: true,
             item_index: 0,
             active_menu_name: sub,
@@ -4130,10 +4235,11 @@ impl AuroraApp {
                 self.fmgr_toggle_mark_at_cursor(top, cid, max_row);
             }
             _ if ch == Some('B') => {
+                let blen = self.config.binary_length;
                 let prefill = self
                     .selected_fmgr_file_path()
-                    .map(|p| format!("{}/b16", p.display()))
-                    .unwrap_or_else(|| "/b16".into());
+                    .map(|p| format!("{}/b{blen}", p.display()))
+                    .unwrap_or_else(|| format!("/b{blen}"));
                 self.open_prompt(PromptKind::OpenFile, "[file/ibcenz] Open:", &prefill, "open");
             }
             _ if ch == Some('C') => {
@@ -4377,9 +4483,15 @@ impl AuroraApp {
     fn fmgr_set_sort(&mut self, sort: FmgrSort) {
         if let Some(top) = self.host.wm.top_window()
             && let Some(fm) = self.fmgr_windows.get_mut(&top) {
-                fm.sort = sort;
+                if fm.sort == sort && sort != FmgrSort::DefaultOrder {
+                    fm.sort_descending = !fm.sort_descending;
+                } else {
+                    fm.sort = sort;
+                    fm.sort_descending = false;
+                }
                 let _ = fm.refresh();
                 let sr = fm.status_right();
+                let desc = fm.sort_descending && sort != FmgrSort::DefaultOrder;
                 if let Some(bid) = self.host.wm.get(top).and_then(|w| w.buf_id)
                     && let Some(buf) = self.vm.buffers.get_mut(bid) {
                         fm.populate_buffer(buf);
@@ -4387,7 +4499,11 @@ impl AuroraApp {
                 if let Some(w) = self.host.wm.get_mut(top) {
                     w.fmgr_status_right = sr;
                 }
-                self.set_status(&format!("Sorted by {}", sort.label()));
+                if desc {
+                    self.set_status(&format!("Sorted by {} (desc)", sort.label()));
+                } else {
+                    self.set_status(&format!("Sorted by {}", sort.label()));
+                }
             }
     }
 
@@ -4721,6 +4837,7 @@ impl AuroraApp {
             .unwrap_or_default();
         let hex_nibble = self.host.wm.get(top).and_then(|w| w.hex_nibble);
         let old_vt = self.host.wm.get(top).map(|w| w.view_top).unwrap_or(1);
+        let undo_before = self.vm.buffers.get(bid).map(|b| b.undo.undo_count()).unwrap_or(0);
 
         // Split Hex View nibble-editing mode: Tab/Shift+Tab toggles pane, 0-9A-F edits raw bytes directly!
         if settings.hex_view && key == "<tab>" || (settings.hex_view && key == "<shift tab>") {
@@ -4885,7 +5002,9 @@ impl AuroraApp {
             "<shift left>" | "<shift right>" | "<shift up>" | "<shift down>" | "<shift home>"
             | "<shift end>" => {
                 if self.vm.buffers.current_mark_id().is_none() {
+                    let before = self.vm.buffers.current_mark_for_buf(bid);
                     self.vm.buffers.start_mark(bid, MarkType::Stream, pos);
+                    self.record_mark_undo(bid, before);
                 }
                 match key {
                     "<shift left>" => {
@@ -5082,16 +5201,38 @@ impl AuroraApp {
             }
             "<backspace>" => {
                 if pos.col > 1 {
-                    if !insert_mode && self.config.bak_ovl {
-                        // `CONFIG.AML` `BakOvl`: overstrike backspace replaces previous char with space
+                    let only_spaces_before = insert_mode
+                        && self.config.tab_opt.to_ascii_lowercase().contains('h')
+                        && self
+                            .vm
+                            .buffers
+                            .get(bid)
+                            .and_then(|b| b.line(pos.row))
+                            .is_some_and(|l| {
+                                pos.col - 1 <= l.char_len()
+                                    && l.text.chars().take(pos.col - 1).all(|c| c == ' ')
+                            });
+                    if only_spaces_before {
+                        let prev_col = self.config.prev_tab_col(pos.col, &settings);
+                        let del_cnt = pos.col.saturating_sub(prev_col).max(1);
                         if let Some(b) = self.vm.buffers.get_mut(bid) {
-                            b.overlay_text(pos.row, pos.col - 1, " ");
+                            b.delete_chars(pos.row, prev_col, del_cnt);
                         }
-                    } else if let Some(b) = self.vm.buffers.get_mut(bid) {
-                        b.delete_chars(pos.row, pos.col - 1, 1);
-                    }
-                    if let Some(c) = self.vm.buffers.cursor_mut(cid) {
-                        c.move_to(pos.row, pos.col - 1);
+                        if let Some(c) = self.vm.buffers.cursor_mut(cid) {
+                            c.move_to(pos.row, prev_col);
+                        }
+                    } else {
+                        if !insert_mode && self.config.bak_ovl {
+                            // `CONFIG.AML` `BakOvl`: overstrike backspace replaces previous char with space
+                            if let Some(b) = self.vm.buffers.get_mut(bid) {
+                                b.overlay_text(pos.row, pos.col - 1, " ");
+                            }
+                        } else if let Some(b) = self.vm.buffers.get_mut(bid) {
+                            b.delete_chars(pos.row, pos.col - 1, 1);
+                        }
+                        if let Some(c) = self.vm.buffers.cursor_mut(cid) {
+                            c.move_to(pos.row, pos.col - 1);
+                        }
                     }
                 } else if pos.row > 1 && self.config.bak_join {
                     let prev_len = self
@@ -5132,15 +5273,29 @@ impl AuroraApp {
                     self.ensure_cursor_visible();
                     return;
                 }
-                if self.config.tab_opt.to_ascii_lowercase().contains('r') {
-                    // `CONFIG.AML` `TabOpt` `'r'`: insert genuine ASCII 9 (`\t`) character
-                    if insert_mode
-                        && let Some(b) = self.vm.buffers.get_mut(bid)
-                    {
-                        b.insert_text(pos.row, pos.col, "\t");
-                    }
-                    if let Some(c) = self.vm.buffers.cursor_mut(cid) {
-                        c.move_to(pos.row, pos.col + 1);
+                let tab_low = self.config.tab_opt.to_ascii_lowercase();
+                let ovl_move_only = tab_low.contains('o');
+                if tab_low.contains('r') {
+                    // `CONFIG.AML` `TabOpt` `'r'`: insert/overlay genuine ASCII 9 (`\t`) character
+                    if insert_mode {
+                        if let Some(b) = self.vm.buffers.get_mut(bid) {
+                            b.insert_text(pos.row, pos.col, "\t");
+                        }
+                        if let Some(c) = self.vm.buffers.cursor_mut(cid) {
+                            c.move_to(pos.row, pos.col + 1);
+                        }
+                    } else if !ovl_move_only {
+                        if let Some(b) = self.vm.buffers.get_mut(bid) {
+                            b.overlay_text(pos.row, pos.col, "\t");
+                        }
+                        if let Some(c) = self.vm.buffers.cursor_mut(cid) {
+                            c.move_to(pos.row, pos.col + 1);
+                        }
+                    } else {
+                        let next_col = self.compute_next_tab_col(bid, pos.row, pos.col, &settings);
+                        if let Some(c) = self.vm.buffers.cursor_mut(cid) {
+                            c.move_to(pos.row, next_col);
+                        }
                     }
                 } else {
                     let next_col = self.compute_next_tab_col(bid, pos.row, pos.col, &settings);
@@ -5149,6 +5304,11 @@ impl AuroraApp {
                         let spaces = " ".repeat(delta);
                         if let Some(b) = self.vm.buffers.get_mut(bid) {
                             b.insert_text(pos.row, pos.col, &spaces);
+                        }
+                    } else if !ovl_move_only {
+                        let spaces = " ".repeat(delta);
+                        if let Some(b) = self.vm.buffers.get_mut(bid) {
+                            b.overlay_text(pos.row, pos.col, &spaces);
                         }
                     }
                     if let Some(c) = self.vm.buffers.cursor_mut(cid) {
@@ -5178,11 +5338,20 @@ impl AuroraApp {
                 } else {
                     String::new()
                 };
-                if let Some(b) = self.vm.buffers.get_mut(bid) {
-                    b.insert_line_after(pos.row, &indent);
-                }
-                if let Some(c) = self.vm.buffers.cursor_mut(cid) {
-                    c.move_to(pos.row + 1, 1 + indent.chars().count());
+                if self.config.ins_above {
+                    if let Some(b) = self.vm.buffers.get_mut(bid) {
+                        b.insert_line_above(pos.row, &indent);
+                    }
+                    if let Some(c) = self.vm.buffers.cursor_mut(cid) {
+                        c.move_to(pos.row, 1 + indent.chars().count());
+                    }
+                } else {
+                    if let Some(b) = self.vm.buffers.get_mut(bid) {
+                        b.insert_line_after(pos.row, &indent);
+                    }
+                    if let Some(c) = self.vm.buffers.cursor_mut(cid) {
+                        c.move_to(pos.row + 1, 1 + indent.chars().count());
+                    }
                 }
             }
             "<f6>" => {
@@ -5209,18 +5378,34 @@ impl AuroraApp {
                 return;
             }
             "<ctrl u>" => {
-                if let Some(b) = self.vm.buffers.get_mut(bid)
-                    && let Some(p) = b.undo()
-                    && let Some(c) = self.vm.buffers.cursor_mut(cid) {
+                let undo_res = self.vm.buffers.get_mut(bid).map(|b| b.undo_with_mark());
+                if let Some((maybe_pos, maybe_mark)) = undo_res {
+                    if let Some(p) = maybe_pos
+                        && let Some(c) = self.vm.buffers.cursor_mut(cid)
+                    {
                         c.move_to(p.row, p.col);
                     }
+                    if let Some(snap) = maybe_mark {
+                        self.vm.buffers.restore_mark_snapshot(bid, snap);
+                    } else {
+                        self.vm.buffers.clamp_or_clear_stale_marks(bid);
+                    }
+                }
             }
             "<ctrl y>" => {
-                if let Some(b) = self.vm.buffers.get_mut(bid)
-                    && let Some(p) = b.redo()
-                    && let Some(c) = self.vm.buffers.cursor_mut(cid) {
+                let redo_res = self.vm.buffers.get_mut(bid).map(|b| b.redo_with_mark());
+                if let Some((maybe_pos, maybe_mark)) = redo_res {
+                    if let Some(p) = maybe_pos
+                        && let Some(c) = self.vm.buffers.cursor_mut(cid)
+                    {
                         c.move_to(p.row, p.col);
                     }
+                    if let Some(snap) = maybe_mark {
+                        self.vm.buffers.restore_mark_snapshot(bid, snap);
+                    } else {
+                        self.vm.buffers.clamp_or_clear_stale_marks(bid);
+                    }
+                }
             }
             "<ctrl backspace>" => {
                 if let Some(b) = self.vm.buffers.get_mut(bid) {
@@ -5353,8 +5538,8 @@ impl AuroraApp {
             "<grey*>" | "<shift ins>" => self.clip_paste(false, false),
             "<ctrl grey*>" => self.clip_paste(true, false),
             "<ctrl grey/>" => self.clip_clear(),
-            "<ctrl c>" => self.clip_copy_or_cut(false, false, false),
-            "<ctrl v>" => self.clip_paste(false, false),
+            "<ctrl c>" => self.copy_active_window(),
+            "<ctrl v>" => self.open_prompt(PromptKind::MacroExpression, "Macro Expression:", "", "eval"),
             // --- Print keys ---
             "<ctrl p>" => self.print_active_buffer(false),
             "<alt p>" => self.print_active_buffer(true),
@@ -5442,8 +5627,10 @@ impl AuroraApp {
             "<alt 2>" => self.mark_to_eol(bid, pos),
             "<alt 3>" => self.mark_paragraph_at_cursor(bid, pos),
             "<alt u>" => {
+                let before = self.vm.buffers.current_mark_for_buf(bid);
                 if let Some(mid) = self.vm.buffers.current_mark_id() {
                     self.vm.buffers.destroy_mark(mid);
+                    self.record_mark_undo(bid, before);
                     self.set_status("Unmarked");
                 }
             }
@@ -5474,13 +5661,7 @@ impl AuroraApp {
             }
             "<ctrl m>" => {
                 if let Some(mid) = self.vm.buffers.current_mark_id() {
-                    let _ = self.vm.buffers.copy_block(mid, bid, pos, true);
-                    if let Some(m) = self.vm.buffers.mark(mid).cloned()
-                        && let Some(b) = self.vm.buffers.get_mut(m.buf_id)
-                    {
-                        b.delete_block(&m);
-                    }
-                    self.vm.buffers.destroy_mark(mid);
+                    let _ = self.vm.buffers.move_block_over(mid, bid, pos);
                     self.set_status("Block moved over");
                 }
             }
@@ -5492,8 +5673,15 @@ impl AuroraApp {
                     .and_then(|id| self.vm.buffers.mark(id))
                     .cloned()
                 {
-                    if let Some(b) = self.vm.buffers.get_mut(bid) {
+                    let before = self.vm.buffers.current_mark_for_buf(m.buf_id);
+                    if let Some(b) = self.vm.buffers.get_mut(m.buf_id) {
+                        b.undo.begin_group();
                         b.delete_block(&m);
+                        b.undo.record(aurora_buffer::UndoOp::MarkSnapshot {
+                            before,
+                            after: None,
+                        });
+                        b.undo.end_group();
                     }
                     self.vm.buffers.destroy_mark(m.id);
                     self.set_status("Block deleted");
@@ -5584,6 +5772,14 @@ impl AuroraApp {
             && m.buf_id == bid && m.extending
         {
             m.end = new_pos;
+        }
+        // Attach pre/post cursor position to any newly created undo group (`USER.DOX` L1531)
+        if !matches!(key, "<ctrl u>" | "<ctrl y>")
+            && let Some(new_pos) = self.vm.buffers.cursor(cid).map(|c| c.pos)
+            && let Some(b) = self.vm.buffers.get_mut(bid)
+            && b.undo.undo_count() > undo_before
+        {
+            b.attach_cursor_to_last_undo(pos, new_pos);
         }
         self.ensure_cursor_visible();
         // Synchronized Scrolling (`Synch`): mirror scroll delta to other synced Edit windows!
@@ -5679,7 +5875,17 @@ impl AuroraApp {
     /// - 1st press: opens mark at cursor (`extending = true`, cursor movement resizes it).
     /// - 2nd press: fixes end at cursor and CLOSES mark (`extending = false`, cursor can move freely for Alt+C/M/D).
     /// - Press on closed mark of same type: adjusts end boundary to cursor (stays closed).
+    fn record_mark_undo(&mut self, bid: aurora_core::BufId, before: Option<aurora_buffer::Mark>) {
+        let after = self.vm.buffers.current_mark_for_buf(bid);
+        if before != after
+            && let Some(b) = self.vm.buffers.get_mut(bid)
+        {
+            b.undo.record(aurora_buffer::UndoOp::MarkSnapshot { before, after });
+        }
+    }
+
     fn handle_mark_toggle(&mut self, bid: aurora_core::BufId, kind: MarkType, pos: Position) {
+        let before = self.vm.buffers.current_mark_for_buf(bid);
         let label = match kind {
             MarkType::Line => "Line",
             MarkType::Column => "Column",
@@ -5698,6 +5904,7 @@ impl AuroraApp {
                     m.end = pos;
                     m.extending = false;
                 }
+                self.record_mark_undo(bid, before);
                 self.set_status(&format!("{label} mark closed"));
                 return;
             }
@@ -5721,6 +5928,7 @@ impl AuroraApp {
                         }
                     }
                 }
+                self.record_mark_undo(bid, before);
                 self.set_status(&format!("{label} mark adjusted"));
                 return;
             }
@@ -5728,6 +5936,7 @@ impl AuroraApp {
             self.vm.buffers.destroy_mark(mid);
         }
         self.vm.buffers.start_mark(bid, kind, pos);
+        self.record_mark_undo(bid, before);
         self.set_status(&format!("{label} mark opened"));
     }
 
@@ -6056,13 +6265,22 @@ impl AuroraApp {
 
         // Release mouse drag (accept BOTH `<lrelease>` and `<lbuttonup>` — P0 fix + MOUSE.AML stopmark!)
         if event == "<lrelease>" || event == "<lbuttonup>" {
-            if let Some(MouseDrag::Mark { started: true, .. }) = self.drag_state
-                && let Some(mid) = self.vm.buffers.current_mark_id()
-                && let Some(m) = self.vm.buffers.mark_mut(mid)
+            if let Some(MouseDrag::Mark {
+                bid,
+                started: true,
+                before_mark,
+                ..
+            }) = self.drag_state.take()
             {
-                m.extending = false;
+                if let Some(mid) = self.vm.buffers.current_mark_id()
+                    && let Some(m) = self.vm.buffers.mark_mut(mid)
+                {
+                    m.extending = false;
+                }
+                self.record_mark_undo(bid, before_mark);
+            } else {
+                self.drag_state = None;
             }
-            self.drag_state = None;
             return;
         }
         // Right-click (`MOUSE.AML`: client area -> menubar, title bar -> File Manager)
@@ -6078,7 +6296,7 @@ impl AuroraApp {
             return;
         }
         if event == "<lmouse>" || event == "<mmouse>" {
-            if let Some(drag) = self.drag_state {
+            if let Some(drag) = self.drag_state.clone() {
                 let desk = self.desktop_rect();
                 match drag {
                     MouseDrag::Mark {
@@ -6086,6 +6304,7 @@ impl AuroraApp {
                         bid,
                         anchor,
                         started,
+                        before_mark,
                     } => {
                         if let Some(win) = self.host.wm.get(win_id).cloned() {
                             let cr = win.client_rect();
@@ -6111,6 +6330,7 @@ impl AuroraApp {
                                     bid,
                                     anchor,
                                     started: true,
+                                    before_mark,
                                 });
                             } else if started
                                 && let Some(mid) = self.vm.buffers.current_mark_id()
@@ -6357,6 +6577,7 @@ impl AuroraApp {
                             self.mark_word_at_cursor(bid, Position::new(clamped_row, click_col));
                         } else if event == "<ldouble>" {
                             // `MOUSE.AML` L138-150: double-click marks according to `MouMarkD` (`l`/`k`/`s`)
+                            let before = self.vm.buffers.current_mark_for_buf(bid);
                             if let Some(old_mid) = self.vm.buffers.current_mark_id() {
                                 self.vm.buffers.destroy_mark(old_mid);
                             }
@@ -6370,12 +6591,15 @@ impl AuroraApp {
                             if let Some(m) = self.vm.buffers.mark_mut(mid) {
                                 m.extending = false;
                             }
+                            self.record_mark_undo(bid, before);
                         } else if event == "<lbutton>" {
+                            let before_mark = self.vm.buffers.current_mark_for_buf(bid);
                             self.drag_state = Some(MouseDrag::Mark {
                                 win_id: wid,
                                 bid,
                                 anchor: Position::new(clamped_row, click_col),
                                 started: false,
+                                before_mark,
                             });
                         }
                     }
@@ -6765,7 +6989,15 @@ impl AuroraApp {
             self.host.wm.destroy_window(top);
             self.fmgr_windows.remove(&top);
             if let Some(bid) = buf_id {
-                self.vm.buffers.destroy_buf(bid);
+                let still_used = self
+                    .host
+                    .wm
+                    .z_order_ids()
+                    .iter()
+                    .any(|&wid| self.host.wm.get(wid).and_then(|w| w.buf_id) == Some(bid));
+                if !still_used {
+                    self.vm.buffers.destroy_buf(bid);
+                }
             }
         }
         if self.host.wm.top_window().is_none() {
@@ -7463,29 +7695,59 @@ impl AuroraApp {
                         self.config.var_tabs = parsed;
                     }
                 }
+                if let Some(f) = form.fields.get(4) {
+                    self.config.tab_opt = f.value.trim().to_ascii_lowercase();
+                    let show_tab = self.config.tab_opt.contains('a');
+                    for &wid in &self.host.wm.z_order_ids().to_vec() {
+                        if let Some(w) = self.host.wm.get_mut(wid) {
+                            w.show_tab_glyph = show_tab;
+                        }
+                    }
+                }
+                if let Some(f) = form.fields.get(5) {
+                    self.config.format_opt = f.value.trim().to_ascii_lowercase();
+                }
                 self.set_status(&format!(
-                    "Margins {}..{}  TabWidth={}",
-                    self.config.lmargin, self.config.rmargin, self.config.tab_width
+                    "Margins {}..{}  TabWidth={}  TabOpt={}  Fmt={}",
+                    self.config.lmargin,
+                    self.config.rmargin,
+                    self.config.tab_width,
+                    self.config.tab_opt,
+                    self.config.format_opt
                 ));
             }
             FormKind::ConfigSection(sec) => {
                 let msg = apply_config_section_dialog(sec, &form, &mut self.config);
-                // Apply border style immediately to open windows
+                // Apply live visual flags immediately to open windows
                 let has_b = self.config.win_border != 'n';
                 let bstyle = if self.config.win_border == '2' {
                     aurora_tui::BorderStyle::DOUBLE
                 } else {
                     aurora_tui::BorderStyle::SINGLE
                 };
+                let eot_str = if self.config.eot_line.is_empty() {
+                    String::from("------ End of Text ------")
+                } else {
+                    self.config.eot_line.clone()
+                };
+                let show_tab = self.config.tab_opt.to_ascii_lowercase().contains('a');
                 for &wid in &self.host.wm.z_order_ids().to_vec() {
                     if let Some(w) = self.host.wm.get_mut(wid) {
                         w.has_border = has_b;
                         w.border = bstyle;
                         w.highlight_modified = self.config.mod_line_high;
                         w.highlight_cursor_line = self.config.cur_high;
+                        w.eot_string = eot_str.clone();
+                        w.show_tab_glyph = show_tab;
                     }
                 }
-                if sec == CFG_SEC_FMGR {
+                if sec == CFG_SEC_DELIM && form.checks.first().is_some_and(|c| c.checked) {
+                    let le = self.config.default_line_ending();
+                    if let Some(b) = self.vm.buffers.current_mut() {
+                        b.line_ending = le;
+                    }
+                }
+                if sec == CFG_SEC_FMGR || sec == CFG_SEC_INTNL {
                     self.refresh_all_fmgr_formatting();
                 }
                 self.set_status(&msg);
@@ -7674,10 +7936,20 @@ impl AuroraApp {
                     && win.kind == WindowKind::Edit
                     && let (Some(bid), Some(cid)) = (win.buf_id, win.cursor_id)
                 {
-                    let pos = self.vm.buffers.cursor(cid).map(|c| c.pos).unwrap_or(Position::new(1, 1));
+                    let (pos, insert_mode) = self
+                        .vm
+                        .buffers
+                        .cursor(cid)
+                        .map(|c| (c.pos, c.insert_mode))
+                        .unwrap_or((Position::new(1, 1), true));
                     let s = ch.to_string();
                     if let Some(b) = self.vm.buffers.get_mut(bid) {
-                        b.insert_text(pos.row, pos.col, &s);
+                        if insert_mode {
+                            b.insert_text(pos.row, pos.col, &s);
+                        } else {
+                            b.overlay_text(pos.row, pos.col, &s);
+                        }
+                        b.attach_cursor_to_last_undo(pos, Position::new(pos.row, pos.col + 1));
                     }
                     if let Some(c) = self.vm.buffers.cursor_mut(cid) {
                         c.move_to(pos.row, pos.col + 1);
@@ -8168,6 +8440,7 @@ impl AuroraApp {
         while idx + 1 < chars.len() && is_w(chars[idx + 1]) {
             idx += 1;
         }
+        let before = self.vm.buffers.current_mark_for_buf(bid);
         if let Some(old) = self.vm.buffers.current_mark_id() {
             self.vm.buffers.destroy_mark(old);
         }
@@ -8179,6 +8452,7 @@ impl AuroraApp {
             m.end = Position::new(pos.row, idx + 1);
             m.extending = false;
         }
+        self.record_mark_undo(bid, before);
         self.set_status("Marked word");
     }
 
@@ -8191,6 +8465,7 @@ impl AuroraApp {
             .map(|l| l.char_len())
             .unwrap_or(1)
             .max(pos.col);
+        let before = self.vm.buffers.current_mark_for_buf(bid);
         if let Some(old) = self.vm.buffers.current_mark_id() {
             self.vm.buffers.destroy_mark(old);
         }
@@ -8199,6 +8474,7 @@ impl AuroraApp {
             m.end = Position::new(pos.row, len);
             m.extending = false;
         }
+        self.record_mark_undo(bid, before);
         self.set_status("Marked to EOL");
     }
 
@@ -8213,6 +8489,7 @@ impl AuroraApp {
         while bot < max_r && b.line(bot + 1).is_some_and(|l| !l.text.trim().is_empty()) {
             bot += 1;
         }
+        let before = self.vm.buffers.current_mark_for_buf(bid);
         if let Some(old) = self.vm.buffers.current_mark_id() {
             self.vm.buffers.destroy_mark(old);
         }
@@ -8224,6 +8501,7 @@ impl AuroraApp {
             m.end = Position::new(bot, 1);
             m.extending = false;
         }
+        self.record_mark_undo(bid, before);
         self.set_status(&format!("Marked paragraph (L{top}..L{bot})"));
     }
 
@@ -8467,9 +8745,20 @@ impl AuroraApp {
         let Some((bid, cid)) = self.host.wm.get(top).and_then(|w| Some((w.buf_id?, w.cursor_id?))) else {
             return;
         };
-        let pos = self.vm.buffers.cursor(cid).map(|cu| cu.pos).unwrap_or(Position::new(1, 1));
+        let (pos, insert_mode) = self
+            .vm
+            .buffers
+            .cursor(cid)
+            .map(|cu| (cu.pos, cu.insert_mode))
+            .unwrap_or((Position::new(1, 1), true));
         if let Some(b) = self.vm.buffers.get_mut(bid) {
-            b.insert_text(pos.row, pos.col, &c.to_string());
+            let s = c.to_string();
+            if insert_mode {
+                b.insert_text(pos.row, pos.col, &s);
+            } else {
+                b.overlay_text(pos.row, pos.col, &s);
+            }
+            b.attach_cursor_to_last_undo(pos, Position::new(pos.row, pos.col + 1));
         }
         if let Some(cu) = self.vm.buffers.cursor_mut(cid) {
             cu.move_to(pos.row, pos.col + 1);
@@ -9125,7 +9414,7 @@ impl AuroraApp {
         ));
     }
 
-    fn open_margins_tabs_dialog(&mut self) {
+    pub fn open_margins_tabs_dialog(&mut self) {
         let vt = self
             .config
             .var_tabs
@@ -9138,6 +9427,8 @@ impl AuroraApp {
             self.config.rmargin,
             self.config.tab_width,
             &vt,
+            &self.config.tab_opt,
+            &self.config.format_opt,
         ));
     }
 
@@ -9736,17 +10027,9 @@ impl AuroraApp {
             "defaults" => self.form_dialog = Some(build_config_section_dialog(CFG_SEC_DEFAULTS, &self.config)),
             "margins" => self.open_margins_tabs_dialog(),
             "editing" => self.form_dialog = Some(build_config_section_dialog(CFG_SEC_EDITING, &self.config)),
+            "editing2" => self.form_dialog = Some(build_config_section_dialog(CFG_SEC_EDITING2, &self.config)),
             "saving" => self.form_dialog = Some(build_config_section_dialog(CFG_SEC_SAVING, &self.config)),
-            "delim" => {
-                if let Some(b) = self.vm.buffers.current_mut() {
-                    b.line_ending = match b.line_ending {
-                        LineEnding::CrLf => LineEnding::Lf,
-                        LineEnding::Lf => LineEnding::Cr,
-                        _ => LineEnding::CrLf,
-                    };
-                    self.set_status("Cycled active buffer line delimiter");
-                }
-            }
+            "delim" => self.form_dialog = Some(build_config_section_dialog(CFG_SEC_DELIM, &self.config)),
             "fmgr" => self.form_dialog = Some(build_config_section_dialog(CFG_SEC_FMGR, &self.config)),
             "mouse" => self.form_dialog = Some(build_config_section_dialog(CFG_SEC_MOUSE_PROMPT, &self.config)),
             "intnl" => self.form_dialog = Some(build_config_section_dialog(CFG_SEC_INTNL, &self.config)),
@@ -10125,13 +10408,22 @@ impl AuroraApp {
             .map(|&wid| (wid, self.host.wm.get(wid).and_then(|w| w.buf_id)))
             .collect();
         for (wid, maybe_bid) in pairs {
-            if let Some(fm) = self.fmgr_windows.get_mut(&wid) {
+            let sr = if let Some(fm) = self.fmgr_windows.get_mut(&wid) {
                 fm.fmt_opts = opts.clone();
+                let _ = fm.refresh();
                 if let Some(bid) = maybe_bid
                     && let Some(buf) = self.vm.buffers.get_mut(bid)
                 {
                     fm.populate_buffer(buf);
                 }
+                Some(fm.status_right())
+            } else {
+                None
+            };
+            if let Some(sr) = sr
+                && let Some(w) = self.host.wm.get_mut(wid)
+            {
+                w.fmgr_status_right = sr;
             }
         }
     }
@@ -10527,6 +10819,56 @@ fn load_editor_config_from_vm(vm: &AmlVm) -> EditorConfig {
         && let Some(c) = s.chars().next()
     {
         cfg.enter_ovl = c.to_ascii_lowercase();
+    }
+    if let Some(b) = get_b("InsAbove") {
+        cfg.ins_above = b;
+    }
+    if let Some(b) = get_b("BakOvl") {
+        cfg.bak_ovl = b;
+    }
+    if let Some(b) = get_b("CopyLine") {
+        cfg.copy_line = b;
+    }
+    if let Some(b) = get_b("DelLine") {
+        cfg.del_line = b;
+    }
+    if let Some(b) = get_b("ClipLine") {
+        cfg.clip_line = b;
+    }
+    if let Some(b) = get_b("CurHigh") {
+        cfg.cur_high = b;
+    }
+    if let Some(b) = get_b("MultCopy") {
+        cfg.mult_copy = b;
+    }
+    if let Some(b) = get_b("ExitOpen") {
+        cfg.exit_open = b;
+    }
+    if let Some(b) = get_b("ConTch") {
+        cfg.con_tch = b;
+    }
+    if let Some(s) = get_s("FmgrOpt")
+        && !s.trim().is_empty()
+    {
+        cfg.fmgr_opt = s.trim().to_ascii_lowercase();
+    }
+    if let Some(b) = get_b("FmgrQuit") {
+        cfg.fmgr_quit = b;
+    }
+    if let Some(s) = get_s("ThousandSep")
+        && let Some(c) = s.chars().next()
+    {
+        cfg.thousand_sep = c;
+    }
+    if let Some(s) = get_s("MouMark")
+        && let Some(c) = s.chars().next()
+    {
+        cfg.mou_mark = c.to_ascii_lowercase();
+    }
+    if let Some(s) = get_s("WinBorder")
+        && let Some(c) = s.chars().next()
+    {
+        cfg.win_border = c.to_ascii_lowercase();
     }
     cfg
 }
