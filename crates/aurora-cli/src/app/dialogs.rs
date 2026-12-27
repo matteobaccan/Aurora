@@ -573,6 +573,13 @@ impl AuroraApp {
                     && let Ok(v) = f.value.trim().parse::<usize>()
                 {
                     self.config.tab_width = v.clamp(1, 32);
+                    let tw = self.config.tab_width;
+                    let bids = self.vm.buffers.buf_ids().to_vec();
+                    for bid in bids {
+                        if let Some(b) = self.vm.buffers.get_mut(bid) {
+                            b.tab_width = tw;
+                        }
+                    }
                 }
                 if let Some(f) = form.fields.get(3) {
                     let parsed = EditorConfig::parse_var_tabs(&f.value);
@@ -735,7 +742,21 @@ impl AuroraApp {
         let Some(cid) = self.host.wm.get(top).and_then(|w| w.cursor_id) else { return };
         let pos = self.vm.buffers.cursor(cid).map(|c| c.pos).unwrap_or(Position::new(1, 1));
         let start = if opt.reverse {
-            Position::new(pos.row, pos.col.saturating_sub(1).max(1))
+            if pos.col > 1 {
+                Position::new(pos.row, pos.col - 1)
+            } else if pos.row > 1 {
+                let prev_len = self
+                    .vm
+                    .buffers
+                    .current()
+                    .and_then(|b| b.line(pos.row - 1))
+                    .map(|l| l.char_len())
+                    .unwrap_or(0);
+                Position::new(pos.row - 1, prev_len + 1)
+            } else {
+                self.set_status(&format!("Not found: {query}"));
+                return;
+            }
         } else {
             Position::new(pos.row, pos.col + 1)
         };

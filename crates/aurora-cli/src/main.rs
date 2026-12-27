@@ -2987,4 +2987,148 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&tmp);
     }
+
+    #[test]
+    fn m26_reverse_search_col1_undoable_cut_search_opts_copywin_tabwidth_and_insabove_insert() {
+        let tmp = std::env::temp_dir().join("aurora_rs_m26_test");
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+
+        let f = tmp.join("m26.txt");
+        let ins_f = tmp.join("snippet.txt");
+        std::fs::write(&f, "line one\nalpha two\nALPHA three\nalpha four\n").unwrap();
+        std::fs::write(&ins_f, "INS_A\nINS_B\n").unwrap();
+
+        let cfg = aurora_core::EditorConfig {
+            tab_width: 8,
+            edit_style: "mt".into(),
+            tab_opt: "a".into(),
+            eot_line: "=== END ===".into(),
+            ins_above: true,
+            ..Default::default()
+        };
+        cfg.save_config_file(&tmp.join("aurora.cfg")).unwrap();
+
+        let mut app = AuroraApp::boot(&tmp, &tmp, std::slice::from_ref(&f), 96, 28).unwrap();
+        app.host.use_os_clipboard = false;
+        let top_e = app.host.wm.top_window().unwrap();
+        let bid = app.host.wm.get(top_e).unwrap().buf_id.unwrap();
+        let cid = app.host.wm.get(top_e).unwrap().cursor_id.unwrap();
+
+        // 1. Reverse search from col 1 of row 4 ("alpha four") jumps to row 3 ("ALPHA three") with ignore_case,
+        //    then to row 2 ("alpha two"), and at (1, 1) reports "Not found".
+        app.last_search = "alpha".into();
+        app.search_opts = aurora_regex::SearchOptions::from_aml_flags("i");
+        app.goto_line_in_window(top_e, 4);
+        app.handle_event(key("<ctrl shift l>"));
+        assert_eq!(app.vm.buffers.cursor(cid).unwrap().pos.row, 3);
+        app.handle_event(key("<ctrl shift l>"));
+        assert_eq!(app.vm.buffers.cursor(cid).unwrap().pos.row, 2);
+        app.vm.buffers.cursor_mut(cid).unwrap().move_to(1, 1);
+        app.handle_event(key("<ctrl shift l>"));
+        assert!(app.host.wm.get(top_e).unwrap().status_msg.contains("Not found"));
+
+        // Case-insensitive reverse `fast_find_literal` must NOT match byte 0 when from_byte < needle.len()
+        app.vm.buffers.cursor_mut(cid).unwrap().move_to(2, 1);
+        let match_at_1 = app
+            .vm
+            .buffers
+            .get(bid)
+            .unwrap()
+            .find("line", aurora_core::Position::new(1, 2), app.search_opts, None, false)
+            .unwrap();
+        assert!(match_at_1.is_none(), "Reverse fast_find_literal must not match past start col");
+
+        // 2. Undoable Cut (`<grey->`) restores BOTH deleted lines AND active mark!
+        app.goto_line_in_window(top_e, 2);
+        app.handle_event(key("<alt l>")); // open mark row 2
+        app.handle_event(key("<alt l>")); // close mark row 2
+        assert_eq!(app.vm.buffers.current_mark_for_buf(bid).unwrap().top(), 2);
+        app.handle_event(key("<grey->")); // cut marked row 2
+        assert_eq!(app.vm.buffers.get(bid).unwrap().line_count(), 3);
+        assert!(app.vm.buffers.current_mark_for_buf(bid).is_none());
+        app.handle_event(key("<ctrl u>")); // undo cut!
+        assert_eq!(app.vm.buffers.get(bid).unwrap().line_count(), 4);
+        assert_eq!(app.vm.buffers.get(bid).unwrap().get_text(2, 1, None), "alpha two");
+        assert!(
+            app.vm.buffers.current_mark_for_buf(bid).is_some(),
+            "Undoing Cut must restore the active mark!"
+        );
+        app.handle_event(key("<alt u>")); // clear mark
+
+        // 3. `Find Occurrences` (`<ctrl h>`) respects case sensitivity & `search_block_only`
+        app.search_opts = aurora_regex::SearchOptions::from_aml_flags(""); // case-sensitive
+        app.search_block_only = false;
+        app.handle_event(key("<ctrl h>"));
+        assert_eq!(
+            app.popup.as_ref().unwrap().list.entries.len(),
+            2,
+            "Case-sensitive Find Occurrences for 'alpha' must match only 2 rows, not 'ALPHA'"
+        );
+        app.handle_event(key("<esc>"));
+
+        // Block-only Find Occurrences restricted to rows 1..=2 -> 1 hit
+        app.goto_line_in_window(top_e, 1);
+        app.handle_event(key("<alt l>"));
+        app.handle_event(key("<down>"));
+        app.handle_event(key("<alt l>"));
+        app.search_block_only = true;
+        app.handle_event(key("<ctrl h>"));
+        assert_eq!(app.popup.as_ref().unwrap().list.entries.len(), 1);
+        app.handle_event(key("<esc>"));
+        app.handle_event(key("<alt u>"));
+        app.search_block_only = false;
+
+        // `Scan Files` (`<ctrl s>`) respects case sensitivity (`ignore_case = false`)
+        app.handle_event(key("<ctrl s>"));
+        app.handle_event(key("<enter>")); // reuse last_search = "alpha"
+        assert_eq!(
+            app.popup.as_ref().unwrap().list.entries.len(),
+            2,
+            "Case-sensitive Scan Files for 'alpha' must find only 2 lines"
+        );
+        app.handle_event(key("<esc>"));
+
+        // 4. `copy_active_window` (`<ctrl c>`) preserves visual chrome & cursor position
+        app.vm.buffers.cursor_mut(cid).unwrap().move_to(3, 4);
+        app.handle_event(key("<ctrl c>"));
+        let copied_w = app.host.wm.top_window().unwrap();
+        assert_ne!(copied_w, top_e);
+        {
+            let cw = app.host.wm.get(copied_w).unwrap();
+            assert!(cw.has_menubar);
+            assert!(cw.has_toolbar);
+            assert!(cw.show_tab_glyph);
+            assert_eq!(cw.eot_string, "=== END ===");
+            let ccid = cw.cursor_id.unwrap();
+            assert_eq!(
+                app.vm.buffers.cursor(ccid).unwrap().pos,
+                aurora_core::Position::new(3, 4)
+            );
+        }
+        app.handle_event(key("<alt q>")); // close copied view
+
+        // 5. `tab_width` hydrated at boot (8) and propagated live by `MarginsTabs` (2)
+        assert_eq!(app.vm.buffers.get(bid).unwrap().tab_width, 8);
+        app.open_margins_tabs_dialog();
+        if let Some(ref mut fd) = app.form_dialog {
+            fd.fields[2].value = "2".into();
+            fd.focus = aurora_tui::FormFocus::OkButton;
+        }
+        app.handle_event(key("<enter>"));
+        assert_eq!(app.vm.buffers.get(bid).unwrap().tab_width, 2);
+
+        // 6. `insert_file_at_cursor` honors `InsAbove = true` (inserts above current line 2)
+        app.goto_line_in_window(top_e, 2);
+        app.handle_event(key("<alt i>"));
+        for c in ins_f.to_string_lossy().chars() {
+            app.handle_event(ch_key(c));
+        }
+        app.handle_event(key("<enter>"));
+        assert_eq!(app.vm.buffers.get(bid).unwrap().get_text(2, 1, None), "INS_A");
+        assert_eq!(app.vm.buffers.get(bid).unwrap().get_text(3, 1, None), "INS_B");
+        assert_eq!(app.vm.buffers.get(bid).unwrap().get_text(4, 1, None), "alpha two");
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
 }

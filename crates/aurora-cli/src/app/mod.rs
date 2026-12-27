@@ -698,6 +698,7 @@ impl AuroraApp {
 
         let win_settings = WindowSettings::from_default_set(&self.config.default_set);
         if let Some(b) = self.vm.buffers.get_mut(bid) {
+            b.tab_width = self.config.tab_width.max(1);
             b.undo.set_size(if win_settings.undo_enabled {
                 self.config.undo_size.max(16)
             } else {

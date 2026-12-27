@@ -1658,7 +1658,11 @@ impl Buffer {
                     return None;
                 }
                 if reverse {
-                    let max_start = from_byte.min(hb.len()).saturating_sub(n_len);
+                    let limit = from_byte.min(hb.len());
+                    if limit < n_len {
+                        return None;
+                    }
+                    let max_start = limit - n_len;
                     for i in (0..=max_start).rev() {
                         if hb[i..i + n_len].eq_ignore_ascii_case(n_bytes) {
                             return Some(i);

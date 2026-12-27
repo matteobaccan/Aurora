@@ -1225,12 +1225,22 @@ impl AuroraApp {
     }
 
     pub(super) fn open_find_occurrences_popup(&mut self, query: &str) {
-        let opts = SearchOptions::from_aml_flags("ix");
+        let mut opts = self.search_opts;
+        opts.reverse = false;
+        let mark_bound = if self.search_block_only {
+            self.vm
+                .buffers
+                .current_mark_id()
+                .and_then(|id| self.vm.buffers.mark(id))
+                .cloned()
+        } else {
+            None
+        };
         let hits = self
             .vm
             .buffers
             .current()
-            .and_then(|b| b.find_all(query, opts, None).ok())
+            .and_then(|b| b.find_all(query, opts, mark_bound.as_ref()).ok())
             .unwrap_or_default();
         let entries: Vec<PopupEntry> = hits
             .into_iter()
@@ -1266,7 +1276,17 @@ impl AuroraApp {
             .and_then(|wid| self.fmgr_windows.get(&wid))
             .map(|fm| fm.dir.clone())
             .unwrap_or_else(|| self.start_dir.clone());
-        let hits = scan_directory(&root, pattern, "ix", 200);
+        let mut flags = String::new();
+        if self.search_opts.ignore_case {
+            flags.push('i');
+        }
+        if self.search_opts.regexp {
+            flags.push('x');
+        }
+        if self.search_opts.whole_word {
+            flags.push('w');
+        }
+        let hits = scan_directory(&root, pattern, &flags, 200);
         let count = hits.len();
         let entries: Vec<PopupEntry> = hits
             .into_iter()
@@ -1466,20 +1486,32 @@ impl AuroraApp {
     pub(super) fn request_close_active_window(&mut self) {
         if let Some(top) = self.host.wm.top_window()
             && let Some(win) = self.host.wm.get(top)
-                && win.kind == WindowKind::Edit
-                    && let Some(buf) = win.buf_id.and_then(|bid| self.vm.buffers.get(bid))
-                        && buf.changed && !buf.readonly {
-                            let fname = Path::new(&buf.name)
-                                .file_name()
-                                .and_then(|n| n.to_str())
-                                .unwrap_or(&buf.name);
-                            self.confirm = Some(ConfirmState::ync(
-                                ConfirmAction::CloseActiveWindow,
-                                "Confirm",
-                                format!("Save changes to {fname}?"),
-                            ));
-                            return;
-                        }
+            && win.kind == WindowKind::Edit
+            && let Some(bid) = win.buf_id
+        {
+            let other_view_open = self
+                .host
+                .wm
+                .z_order_ids()
+                .iter()
+                .any(|&wid| wid != top && self.host.wm.get(wid).and_then(|w| w.buf_id) == Some(bid));
+            if !other_view_open
+                && let Some(buf) = self.vm.buffers.get(bid)
+                && buf.changed
+                && !buf.readonly
+            {
+                let fname = Path::new(&buf.name)
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or(&buf.name);
+                self.confirm = Some(ConfirmState::ync(
+                    ConfirmAction::CloseActiveWindow,
+                    "Confirm",
+                    format!("Save changes to {fname}?"),
+                ));
+                return;
+            }
+        }
         self.close_active_window();
     }
 
@@ -1791,9 +1823,14 @@ impl AuroraApp {
                     .unwrap_or_else(|e| aurora_core::decode_cp437(e.as_bytes()));
                 let lines: Vec<&str> = text.lines().collect();
                 if let Some(b) = self.vm.buffers.get_mut(bid) {
+                    let base_row = if self.config.ins_above {
+                        pos.row.saturating_sub(1)
+                    } else {
+                        pos.row
+                    };
                     b.undo.begin_group();
                     for (i, line) in lines.iter().enumerate() {
-                        b.insert_line_after(pos.row + i, *line);
+                        b.insert_line_after(base_row + i, *line);
                     }
                     b.undo.end_group();
                 }
@@ -1866,12 +1903,32 @@ impl AuroraApp {
         if let Some(bid) = orig.buf_id
             && let Ok(new_cid) = self.vm.buffers.create_cursor(bid)
         {
+            if let Some(orig_cid) = orig.cursor_id
+                && let Some((opos, oins)) = self
+                    .vm
+                    .buffers
+                    .cursor(orig_cid)
+                    .map(|c| (c.pos, c.insert_mode))
+                && let Some(nc) = self.vm.buffers.cursor_mut(new_cid)
+            {
+                nc.move_to(opos.row, opos.col);
+                nc.insert_mode = oins;
+            }
             let new_wid = self
                 .host
                 .wm
                 .create_window_of_kind(self.desktop_rect(), WindowKind::Edit);
             if let Some(nw) = self.host.wm.get_mut(new_wid) {
                 nw.maximized = orig.maximized;
+                nw.has_menubar = orig.has_menubar;
+                nw.has_toolbar = orig.has_toolbar;
+                nw.has_border = orig.has_border;
+                nw.border = orig.border;
+                nw.highlight_modified = orig.highlight_modified;
+                nw.highlight_cursor_line = orig.highlight_cursor_line;
+                nw.show_tab_glyph = orig.show_tab_glyph;
+                nw.eot_string = orig.eot_string;
+                nw.mode_flags = orig.mode_flags;
                 nw.title = orig.title;
                 nw.buf_id = Some(bid);
                 nw.cursor_id = Some(new_cid);
@@ -2613,8 +2670,15 @@ impl AuroraApp {
                 .map(|b| b.extract_mark_lines(&m))
                 .unwrap_or_default();
             if cut {
+                let before = self.vm.buffers.current_mark_for_buf(bid);
                 if let Some(b) = self.vm.buffers.get_mut(bid) {
+                    b.undo.begin_group();
                     b.delete_block(&m);
+                    b.undo.record(aurora_buffer::UndoOp::MarkSnapshot {
+                        before,
+                        after: None,
+                    });
+                    b.undo.end_group();
                 }
                 self.vm.buffers.destroy_mark(m.id);
             }

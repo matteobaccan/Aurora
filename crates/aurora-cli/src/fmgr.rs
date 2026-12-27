@@ -164,6 +164,7 @@ pub struct FileManagerState {
 }
 
 impl FileManagerState {
+    #[cfg(test)]
     pub fn load(dir: &Path, sort: FmgrSort) -> Result<Self> {
         Self::load_with_opts(dir, sort, FmgrFormatOptions::default())
     }

@@ -790,7 +790,11 @@ impl AuroraApp {
 
     pub(super) fn fmgr_open_file_list(&mut self, path: &Path, replace: bool) {
         let base_dir = self.current_working_dir();
-        let Ok(mut fm) = FileManagerState::load(&base_dir, FmgrSort::Name) else {
+        let Ok(mut fm) = FileManagerState::load_with_opts(
+            &base_dir,
+            FmgrSort::Name,
+            FmgrFormatOptions::from_config(&self.config),
+        ) else {
             return;
         };
         match fm.load_file_list(path) {

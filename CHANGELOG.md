@@ -4,6 +4,15 @@ All notable changes to **Aurora-RS** ([https://github.com/matteobaccan/Aurora](h
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.7.0] - 2026-12-27
+
+### Added & Fixed (Milestone M26 — Reverse Search at Col 1, Undoable Cut Marks, Search-Options-Aware Occurrences/Scan, Complete `copywin` & Live `tab_width` Sync)
+- **Reverse Search Fix (`buffer.rs`, `app/dialogs.rs`)**: fixed `fast_find_literal` case-insensitive reverse bounds check (`limit < n_len`) and `run_search_with_opts` column-1 rollover to previous line end (no longer sticks on current match at col 1; reports `"Not found"` at `(1, 1)`).
+- **Undoable Cut Mark Snapshot (`app/edit.rs`)**: cutting a marked block (`<grey->` / `<shift del>` / CUA `<ctrl x>`) now records `UndoOp::MarkSnapshot` so `<ctrl u>` restores both text and mark.
+- **Search-Options-Aware `Find Occurrences` & `Scan Files` (`app/edit.rs`)**: `open_find_occurrences_popup` honors `search_opts` and `search_block_only`, and `open_scan_results_popup` builds flags dynamically from `search_opts`.
+- **Complete `copy_active_window` & `InsAbove` Insert (`app/edit.rs`)**: `copy_active_window` now copies full chrome/visual state and cursor position/insert mode; `insert_file_at_cursor` honors `InsAbove`; `request_close_active_window` skips the save prompt when another window still holds the same shared buffer.
+- **Live `tab_width` Sync & International File List (`app/mod.rs`, `app/dialogs.rs`, `app/fmgr_ui.rs`)**: applied `config.tab_width` on file open and live across all buffers from `MarginsTabs`; `fmgr_open_file_list` now uses `FmgrFormatOptions::from_config`.
+
 ## [1.6.0] - 2026-12-27
 
 ### Added & Fixed (Milestone M25 — Real Host UI Built-Ins, Extended Shift Stream Marks, Goto Column & FMGR Batch Open)
