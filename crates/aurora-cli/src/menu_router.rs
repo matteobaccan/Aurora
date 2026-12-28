@@ -157,6 +157,7 @@ pub enum MenuAction {
     ClipPasteWindows,
     ClipClear,
     ClipSelectCurrent,
+    ClipView,
 
     // --- Print ---
     PrintBuffer,
@@ -228,6 +229,7 @@ pub enum MenuAction {
     OpenDesktop,
 
     // --- Help ---
+    InfoDialog,
     HelpTopic(String),
 
     // --- Fallback to VM AML execution ---
@@ -425,6 +427,7 @@ pub fn resolve_menu_action(menu_name: &str, display_label: &str) -> MenuAction {
         ("editclip", "paste from windows") => MenuAction::ClipPasteWindows,
         ("editclip", "clear") => MenuAction::ClipClear,
         ("editclip", "current clipboard") => MenuAction::ClipSelectCurrent,
+        ("editclip", "clipboard viewer") => MenuAction::ClipView,
 
         // ---- editPrint & fmgrPrint ----
         ("editprint", "print") => MenuAction::PrintBuffer,
@@ -524,7 +527,7 @@ pub fn resolve_menu_action(menu_name: &str, display_label: &str) -> MenuAction {
         ("edithelp", "language reference") => MenuAction::HelpTopic("lang".into()),
         ("edithelp", "function reference") => MenuAction::HelpTopic("func".into()),
         ("edithelp", "function quick reference") => MenuAction::HelpTopic("quickref".into()),
-        ("edithelp", "ordering information") => MenuAction::HelpTopic("order".into()),
+        ("edithelp", "info") | ("edithelp", "ordering information") => MenuAction::InfoDialog,
 
         _ => MenuAction::FallbackAml,
     }

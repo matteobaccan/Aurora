@@ -19,7 +19,8 @@ use crate::config_hub::{
 };
 use crate::extras::{
     FileStamp, SessionState, SessionWindow, TranslationTable, complete_path,
-    extract_error_location, file_stamp, format_datetime_stamp, load_key_macros_file,
+    extract_error_location, file_stamp, format_datetime_stamp, is_clipboard_path,
+    is_clipboard_spec, load_key_macros_file,
     load_macro_catalog, load_prompt_history_file, load_session_file, load_translation_table,
     parse_open_spec_full, save_key_macros_file, save_macro_catalog, save_prompt_history_file,
     save_session_file, scan_directory,
@@ -31,8 +32,8 @@ use crate::fmgr::{
 use crate::help::load_help_topics;
 use crate::linedraw::{DrawDir, LineDrawStyle, merge_with_neighbors, opposite};
 use crate::macros::{
-    CalcPadState, CalendarState, ColorChartState, EditorKeyStyle, InteractiveTool, KeyCodesState,
-    StopwatchState, ToolOutcome, ZapEmState, beauty_code_clipper, capital_buffer,
+    CalcPadState, CalendarState, ClipViewState, ColorChartState, EditorKeyStyle, InteractiveTool,
+    KeyCodesState, StopwatchState, ToolOutcome, ZapEmState, beauty_code_clipper, capital_buffer,
     collect_word_completions, compress_buffer, count_chars, count_lines_recursive, count_words,
     current_hhmm, cycle_word_case, delete_blank_lines, delete_duplicate_lines,
     draw_box_around_mark, expand_code_template, extract_word_path_at_cursor, fill_numbers,
@@ -65,7 +66,7 @@ use aurora_tui::{
     render_form_dialog, render_form_dialog_at, render_popup_list, render_popup_list_at,
     render_prompt_dialog_styled, render_prompt_dialog_styled_at, set_system_clipboard,
 };
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -186,6 +187,7 @@ pub enum ConfirmAction {
         path: PathBuf,
         block_only: bool,
     },
+    InfoDismiss,
     ReplaceConfirm {
         pattern: String,
         replacement: String,
@@ -275,6 +277,8 @@ pub struct AuroraApp {
     /// Named multi-clipboards preserving `MarkType` (`ClipName` + `Current Clipboard..`).
     pub named_clipboards: HashMap<String, (MarkType, Vec<String>)>,
     pub active_clip_name: String,
+    /// Named clipboards explicitly cleared by the user (prevents leaking OS clipboard on paste).
+    pub cleared_clipboards: HashSet<String>,
     /// Stack of recently closed files for `<alt z>` Open Last.
     pub closed_files_stack: Vec<PathBuf>,
     /// Per-file last cursor positions (`SavePosition`).
@@ -453,6 +457,7 @@ impl AuroraApp {
             pending_literal: false,
             named_clipboards: HashMap::new(),
             active_clip_name,
+            cleared_clipboards: HashSet::new(),
             closed_files_stack: Vec::new(),
             saved_positions: HashMap::new(),
             kbd_move_size_mode: false,
@@ -515,8 +520,31 @@ impl AuroraApp {
             for f in initial_files {
                 let raw = f.to_string_lossy();
                 let spec = parse_open_spec_full(&raw, app.config.binary_length);
+                let raw_spec = spec.path.to_string_lossy().to_string();
                 if spec.project_file && spec.path.is_file() {
                     let _ = app.load_desktop(&spec.path);
+                } else if !spec.force_edit
+                    && !is_clipboard_path(&spec.path)
+                    && (raw_spec.contains('*') || raw_spec.contains('?'))
+                {
+                    let p = if spec.path.is_absolute() {
+                        spec.path.clone()
+                    } else {
+                        start_dir.join(&spec.path)
+                    };
+                    let dir = p
+                        .parent()
+                        .filter(|d| !d.as_os_str().is_empty())
+                        .unwrap_or(start_dir)
+                        .to_path_buf();
+                    let pat = p
+                        .file_name()
+                        .map(|n| n.to_string_lossy().to_string())
+                        .unwrap_or_else(|| "*.*".into());
+                    app.open_file_manager(&dir)?;
+                    if pat != "*" && pat != "*.*" {
+                        app.fmgr_apply_filter(Some(pat));
+                    }
                 } else if spec.path.is_dir() && !spec.force_edit {
                     app.open_file_manager(&spec.path)?;
                 } else {
@@ -630,6 +658,111 @@ impl AuroraApp {
         force_new: bool,
         reload: bool,
     ) -> Result<WinId> {
+        // Aurora/32 virtual OS clipboard device (`^:` or `^:c`)
+        if is_clipboard_path(path) {
+            let name = path.to_string_lossy().to_string();
+            let existing = self.host.wm.z_order_ids().iter().copied().find_map(|wid| {
+                let w = self.host.wm.get(wid)?;
+                if w.kind != WindowKind::Edit {
+                    return None;
+                }
+                let bid = w.buf_id?;
+                if self.vm.buffers.get(bid)?.name == name {
+                    Some((wid, bid))
+                } else {
+                    None
+                }
+            });
+            if let Some((wid, bid)) = existing {
+                if reload && !force_new {
+                    let clip_text = self.host.get_system_clipboard().unwrap_or_default();
+                    if let Some(b) = self.vm.buffers.get_mut(bid) {
+                        b.reload_from_bytes(clip_text.as_bytes(), TextEncoding::Utf8);
+                    }
+                    self.bring_window_to_front_with_focus(wid);
+                    self.set_status(&format!("Reloaded OS clipboard ({name})"));
+                    return Ok(wid);
+                }
+                if !force_new && !self.config.mult_copy {
+                    let is_changed = self.vm.buffers.get(bid).is_some_and(|b| b.changed);
+                    if !is_changed {
+                        let clip_text = self.host.get_system_clipboard().unwrap_or_default();
+                        if let Some(b) = self.vm.buffers.get_mut(bid) {
+                            b.reload_from_bytes(clip_text.as_bytes(), TextEncoding::Utf8);
+                        }
+                    }
+                    self.bring_window_to_front_with_focus(wid);
+                    self.set_status(&format!("Switched to OS clipboard ({name})"));
+                    return Ok(wid);
+                }
+            }
+            let clip_text = self.host.get_system_clipboard().unwrap_or_default();
+            let bid = if let Some(blen) = binary_len
+                && clip_text.is_empty()
+            {
+                self.vm.buffers.create_binary_buf(name.clone(), blen)
+            } else {
+                self.vm.buffers.load_bytes(
+                    name.clone(),
+                    clip_text.as_bytes(),
+                    binary_len,
+                    TextEncoding::Utf8,
+                )
+            };
+            let cid = self.vm.buffers.create_cursor(bid)?;
+            self.vm.buffers.set_current_cursor(cid);
+            let win_settings = WindowSettings::from_default_set(&self.config.default_set);
+            if let Some(b) = self.vm.buffers.get_mut(bid) {
+                b.tab_width = self.config.tab_width.max(1);
+                b.undo.set_size(if win_settings.undo_enabled {
+                    self.config.undo_size.max(16)
+                } else {
+                    0
+                });
+            }
+            if let Some(c) = self.vm.buffers.cursor_mut(cid) {
+                c.insert_mode = win_settings.insert_mode;
+            }
+            let has_edit_bar = self.host.wm.edit_menubar.is_some();
+            let wid = self
+                .host
+                .wm
+                .create_window_of_kind(self.desktop_rect(), WindowKind::Edit);
+            if let Some(win) = self.host.wm.get_mut(wid) {
+                win.maximized = true;
+                win.has_border = self.config.win_border != 'n';
+                win.border = if self.config.win_border == '2' {
+                    aurora_tui::BorderStyle::DOUBLE
+                } else {
+                    aurora_tui::BorderStyle::SINGLE
+                };
+                win.title = name.clone();
+                win.has_shadow = false;
+                win.highlight_modified = self.config.mod_line_high;
+                win.highlight_cursor_line = self.config.cur_high;
+                win.show_tab_glyph = self.config.tab_opt.to_ascii_lowercase().contains('a');
+                win.eot_string = if self.config.eot_line.is_empty() {
+                    String::from("------ End of Text ------")
+                } else {
+                    self.config.eot_line.clone()
+                };
+                win.settings = win_settings;
+                win.apply_style_flags(&self.config.edit_style, has_edit_bar);
+                win.mode_flags = win.settings.format_mode_flags("");
+                win.buf_id = Some(bid);
+                win.cursor_id = Some(cid);
+                win.syntax_obj = None;
+                win.view_top = 1;
+                win.view_left = 1;
+            }
+            self.vm.event_obj = "edit".into();
+            self.push_prompt_history("open", &name);
+            self.set_status(&format!("Opened OS clipboard ({name}) — F3 saves back to clipboard"));
+            self.ensure_cursor_visible();
+            self.fire_event_hook("onopen", vec![AmlValue::Str(name)]);
+            return Ok(wid);
+        }
+
         // Classic `CONFIG.AML` `DefExt` probing for extensionless filenames
         let resolved_owned = self.config.resolve_with_def_ext(path);
         let path = resolved_owned.as_path();
@@ -1095,7 +1228,7 @@ impl AuroraApp {
         if let InputEvent::Key { ref aml_name, .. } = ev {
             let ws_edit = self.key_style == EditorKeyStyle::WordStar
                 && self.active_window_kind() == Some(WindowKind::Edit);
-            if !ws_edit && aml_name == "<ctrl r>" {
+            if self.active_tool.is_none() && !ws_edit && aml_name == "<ctrl r>" {
                 self.recording_macro = !self.recording_macro;
                 if self.recording_macro {
                     self.recorded_macro.clear();
@@ -1108,7 +1241,7 @@ impl AuroraApp {
                 }
                 return;
             }
-            if !ws_edit && aml_name == "<ctrl e>" && !self.recording_macro {
+            if self.active_tool.is_none() && !ws_edit && aml_name == "<ctrl e>" && !self.recording_macro {
                 let seq = self.recorded_macro.clone();
                 if seq.is_empty() {
                     self.set_status("No key macro recorded (press <ctrl r> to record)");
@@ -1123,7 +1256,8 @@ impl AuroraApp {
                 return;
             }
             // Key-assigned macro playback (only outside modal dialogs/recording)
-            if !self.recording_macro
+            if self.active_tool.is_none()
+                && !self.recording_macro
                 && !self.vm.key_macro_playing
                 && self.prompt.is_none()
                 && self.popup.is_none()
@@ -1166,6 +1300,66 @@ impl AuroraApp {
                         ToolOutcome::Close => {}
                         ToolOutcome::InsertText(text) => {
                             self.insert_text_at_active_cursor(&text);
+                        }
+                        ToolOutcome::ClipViewClear { name, is_os } => {
+                            if is_os {
+                                self.host.set_system_clipboard("");
+                                self.set_status(&format!("Cleared OS clipboard ({name})"));
+                            } else {
+                                self.named_clipboards.remove(&name);
+                                self.vm.clipboards.remove(&name);
+                                if name == self.active_clip_name {
+                                    self.vm.clipboards.remove("");
+                                }
+                                self.cleared_clipboards.insert(name.clone());
+                                self.set_status(&format!("Cleared clipboard '{name}'"));
+                            }
+                            self.open_clipview(&name, is_os);
+                        }
+                        ToolOutcome::ClipViewPaste { name, is_os, overlay } => {
+                            if !is_os && self.active_clip_name != name {
+                                self.active_clip_name = name;
+                            }
+                            self.clip_paste(overlay, is_os);
+                        }
+                        ToolOutcome::ClipViewSwitch => {
+                            self.open_clipboard_switcher_popup();
+                        }
+                        ToolOutcome::ClipViewEdit { name, is_os } => {
+                            if is_os {
+                                let _ = self.open_edit_file(Path::new("^:c"));
+                            } else {
+                                let content = self
+                                    .named_clipboards
+                                    .get(&name)
+                                    .map(|(_, lines)| lines.join("\n"))
+                                    .unwrap_or_default();
+                                let title = format!("[Clipboard:{name}]");
+                                let bid = self.vm.buffers.create_buf(title.clone());
+                                if let Some(b) = self.vm.buffers.get_mut(bid) {
+                                    b.reload_from_bytes(content.as_bytes(), TextEncoding::Utf8);
+                                    b.changed = false;
+                                }
+                                if let Ok(cid) = self.vm.buffers.create_cursor(bid) {
+                                    self.vm.buffers.set_current_cursor(cid);
+                                    let has_edit_bar = self.host.wm.edit_menubar.is_some();
+                                    let wid = self
+                                        .host
+                                        .wm
+                                        .create_window_of_kind(self.desktop_rect(), WindowKind::Edit);
+                                    if let Some(win) = self.host.wm.get_mut(wid) {
+                                        win.maximized = true;
+                                        win.title = title;
+                                        win.settings = WindowSettings::from_default_set(&self.config.default_set);
+                                        win.apply_style_flags(&self.config.edit_style, has_edit_bar);
+                                        win.mode_flags = win.settings.format_mode_flags("");
+                                        win.buf_id = Some(bid);
+                                        win.cursor_id = Some(cid);
+                                    }
+                                    self.vm.event_obj = "edit".into();
+                                    self.ensure_cursor_visible();
+                                }
+                            }
                         }
                     }
                     return;
@@ -2656,6 +2850,16 @@ pub fn sync_vm_to_tui(vm: &AmlVm, wm: &mut WindowManager) {
                 }
                 "editMacro" => {
                     append_if_missing(&mut ui, "clear history", " Clear &History                 ");
+                }
+                "editClip" => {
+                    append_if_missing(&mut ui, "clipboard viewer", " Clipboard &Viewer..                   ");
+                }
+                "editHelp" => {
+                    for (idx, it) in ui.items.iter_mut().enumerate() {
+                        if it.parsed.display.to_ascii_lowercase().contains("ordering information") {
+                            *it = UiMenuItem::new(" &Info                                    ", None, idx);
+                        }
+                    }
                 }
                 "fmgrCommand" => {
                     append_if_missing(&mut ui, "compare marked", " Com&pare Marked Files          ");

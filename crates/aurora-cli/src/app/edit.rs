@@ -1398,25 +1398,41 @@ impl AuroraApp {
         let backup_ext = self.config.backup_ext.clone();
         let fold_sign = self.config.fold_sign.clone();
         let mut saved = None;
+        let mut saved_clip: Option<(String, String)> = None;
         if let Some(b) = self.vm.buffers.current_mut() {
             if b.readonly {
                 return;
             }
             let p = PathBuf::from(&b.name);
-            match b.save_file_with_opts(
-                &p,
-                backup,
-                &backup_dir,
-                &backup_ext,
-                &save_opt,
-                &fold_sign,
-            ) {
-                Ok(_) => {
-                    saved = Some((b.id, p.clone()));
-                    self.set_status(&format!("Saved {}", p.display()));
+            if is_clipboard_path(&p) {
+                let text = b.to_clipboard_text();
+                b.changed = false;
+                for l in &mut b.lines {
+                    l.flags.modified = false;
                 }
-                Err(e) => self.set_status(&format!("Save failed: {e}")),
+                saved_clip = Some((b.name.clone(), text));
+            } else {
+                match b.save_file_with_opts(
+                    &p,
+                    backup,
+                    &backup_dir,
+                    &backup_ext,
+                    &save_opt,
+                    &fold_sign,
+                ) {
+                    Ok(_) => {
+                        saved = Some((b.id, p.clone()));
+                        self.set_status(&format!("Saved {}", p.display()));
+                    }
+                    Err(e) => self.set_status(&format!("Save failed: {e}")),
+                }
             }
+        }
+        if let Some((cname, text)) = saved_clip {
+            self.host.set_system_clipboard(&text);
+            self.set_status(&format!("Saved to OS clipboard ({cname})"));
+            self.fire_event_hook("onsave", vec![AmlValue::Str(cname)]);
+            return;
         }
         if let Some((bid, p)) = saved {
             if let Some(st) = file_stamp(&p) {
@@ -1493,13 +1509,23 @@ impl AuroraApp {
             }
             let do_backup = if any_win { win_backup } else { default_backup };
             let mut saved_path = None;
+            let mut saved_clip_text = None;
             if let Some(b) = self.vm.buffers.get_mut(bid)
                 && b.changed && !b.readonly {
                     let p = PathBuf::from(&b.name);
-                    if b.save_file_with_opts(&p, do_backup, &backup_dir, &backup_ext, &save_opt, &fold_sign).is_ok() {
+                    if is_clipboard_path(&p) {
+                        saved_clip_text = Some(b.to_clipboard_text());
+                        b.changed = false;
+                        for l in &mut b.lines {
+                            l.flags.modified = false;
+                        }
+                    } else if b.save_file_with_opts(&p, do_backup, &backup_dir, &backup_ext, &save_opt, &fold_sign).is_ok() {
                         saved_path = Some(p);
                     }
                 }
+            if let Some(text) = saved_clip_text {
+                self.host.set_system_clipboard(&text);
+            }
             if let Some(p) = saved_path
                 && let Some(st) = file_stamp(&p)
             {
@@ -1847,6 +1873,31 @@ impl AuroraApp {
         let Some(bid) = self.host.wm.get(top).and_then(|w| w.buf_id) else { return };
         let Some(cid) = self.host.wm.get(top).and_then(|w| w.cursor_id) else { return };
         let pos = self.vm.buffers.cursor(cid).map(|c| c.pos).unwrap_or(Position::new(1, 1));
+        if is_clipboard_path(path) {
+            let text = self.host.get_system_clipboard().unwrap_or_default();
+            let lines: Vec<String> = text
+                .split('\n')
+                .map(|l| l.trim_end_matches('\r').to_string())
+                .collect();
+            let count = lines.len();
+            if let Some(b) = self.vm.buffers.get_mut(bid) {
+                let base_row = if self.config.ins_above {
+                    pos.row.saturating_sub(1)
+                } else {
+                    pos.row
+                };
+                b.undo.begin_group();
+                for (i, line) in lines.iter().enumerate() {
+                    b.insert_line_after(base_row + i, line.clone());
+                }
+                b.undo.end_group();
+            }
+            self.set_status(&format!(
+                "Inserted {count} line(s) from OS clipboard ({})",
+                path.display()
+            ));
+            return;
+        }
         match std::fs::read(path) {
             Ok(bytes) => {
                 let text = String::from_utf8(bytes)
@@ -2734,12 +2785,25 @@ impl AuroraApp {
         };
 
         let cname = self.active_clip_name.clone();
+        if to_windows {
+            let joined = lines.join("\n");
+            self.host.set_system_clipboard(&joined);
+            self.set_status(if cut {
+                "Cut to Windows/OS clipboard"
+            } else {
+                "Copied to Windows/OS clipboard"
+            });
+            return;
+        }
+
+        self.cleared_clipboards.remove(&cname);
         if append {
-            let entry = self
-                .named_clipboards
-                .entry(cname.clone())
-                .or_insert_with(|| (kind, Vec::new()));
-            entry.1.extend(lines.clone());
+            if let Some(entry) = self.named_clipboards.get_mut(&cname) {
+                entry.0 = MarkType::Line;
+                entry.1.extend(lines.clone());
+            } else {
+                self.named_clipboards.insert(cname.clone(), (kind, lines.clone()));
+            }
         } else {
             self.named_clipboards.insert(cname.clone(), (kind, lines.clone()));
         }
@@ -2751,9 +2815,7 @@ impl AuroraApp {
             .unwrap_or_else(|| lines.join("\n"));
         self.vm.clipboards.insert(cname.clone(), joined.clone());
         self.vm.clipboards.insert(String::new(), joined.clone());
-        if to_windows || !append {
-            self.host.set_system_clipboard(&joined);
-        }
+        self.host.set_system_clipboard(&joined);
         self.set_status(&format!(
             "{}{} to clipboard '{cname}'",
             if cut { "Cut" } else { "Copied" },
@@ -2782,13 +2844,18 @@ impl AuroraApp {
             )
         } else if let Some((k, ls)) = self.named_clipboards.get(&cname).cloned() {
             (k, ls)
-        } else if let Some(text) = self.host.get_system_clipboard().or_else(|| self.vm.clipboards.get("").cloned()) {
+        } else if self.cleared_clipboards.contains(&cname) || cname != self.config.clip_name {
+            self.set_status("Nothing to paste");
+            return;
+        } else if let Some(text) = self.host.get_system_clipboard().or_else(|| self.vm.clipboards.get("").cloned())
+            && !text.is_empty()
+        {
             (
                 MarkType::Stream,
                 text.split('\n').map(|l| l.trim_end_matches('\r').to_string()).collect(),
             )
         } else {
-            self.set_status("Clipboard empty");
+            self.set_status("Nothing to paste");
             return;
         };
 
@@ -2877,11 +2944,68 @@ impl AuroraApp {
         let cname = self.active_clip_name.clone();
         self.named_clipboards.remove(&cname);
         self.vm.clipboards.remove(&cname);
+        self.vm.clipboards.remove("");
+        self.cleared_clipboards.insert(cname.clone());
         self.set_status(&format!("Cleared clipboard '{cname}'"));
     }
 
     pub(super) fn open_clipboard_viewer_popup(&mut self) {
-        let mut entries: Vec<PopupEntry> = self
+        let cname = self.active_clip_name.clone();
+        self.open_clipview(&cname, false);
+    }
+
+    pub(crate) fn open_clipview(&mut self, name: &str, is_os: bool) {
+        let (kind_label, lines) = if is_os {
+            let text = self.host.get_system_clipboard().unwrap_or_default();
+            if text.is_empty() {
+                ("Empty".to_string(), Vec::new())
+            } else {
+                let ls: Vec<String> = text
+                    .split('\n')
+                    .map(|l| l.trim_end_matches('\r').to_string())
+                    .collect();
+                ("OS".to_string(), ls)
+            }
+        } else if let Some((kind, ls)) = self.named_clipboards.get(name) {
+            (format!("{kind:?}"), ls.clone())
+        } else {
+            ("Empty".to_string(), Vec::new())
+        };
+        self.active_tool = Some(InteractiveTool::ClipView(ClipViewState {
+            clip_name: name.to_string(),
+            is_os,
+            kind_label,
+            lines,
+            scroll_row: 0,
+            scroll_col: 0,
+            cursor_row: 0,
+        }));
+    }
+
+    pub(super) fn open_clipboard_switcher_popup(&mut self) {
+        let mut entries = Vec::new();
+        let os_text = self.host.get_system_clipboard().unwrap_or_default();
+        if os_text.is_empty() {
+            entries.push(PopupEntry {
+                label: "^:c        (OS/Windows, empty)".into(),
+                payload: "^:c".into(),
+            });
+        } else {
+            let ls: Vec<&str> = os_text.split('\n').collect();
+            let preview = ls.first().map(|s| s.trim()).unwrap_or("");
+            entries.push(PopupEntry {
+                label: format!("{:<10} (OS/Windows, {} lines) {preview}", "^:c", ls.len()),
+                payload: "^:c".into(),
+            });
+        }
+        let active = self.active_clip_name.clone();
+        if !self.named_clipboards.contains_key(&active) {
+            entries.push(PopupEntry {
+                label: format!("{active:<10} (empty)"),
+                payload: active,
+            });
+        }
+        let mut named: Vec<PopupEntry> = self
             .named_clipboards
             .iter()
             .map(|(name, (kind, lines))| {
@@ -2892,14 +3016,11 @@ impl AuroraApp {
                 }
             })
             .collect();
-        entries.sort_by(|a, b| a.label.cmp(&b.label));
-        if entries.is_empty() {
-            self.set_status("No named clipboards populated yet");
-            return;
-        }
+        named.sort_by(|a, b| a.label.cmp(&b.label));
+        entries.extend(named);
         self.popup = Some(ActivePopup {
             action: PopupAction::ClipboardViewer,
-            list: PopupList::new("Clipboard Viewer", entries, "Enter=Set Active  Esc=Close"),
+            list: PopupList::new("Select Clipboard to View", entries, "Enter=View  Esc=Close"),
         });
     }
 
@@ -3450,6 +3571,41 @@ impl AuroraApp {
     }
 
     pub fn perform_save_as(&mut self, full: &Path, append: bool) {
+        if is_clipboard_path(full) {
+            let label = full.to_string_lossy().to_string();
+            let text = self.vm.buffers.current().map(|b| b.to_clipboard_text());
+            if let Some(t) = text {
+                if append {
+                    let existing = self.host.get_system_clipboard().unwrap_or_default();
+                    let combined = if existing.is_empty() {
+                        t
+                    } else if existing.ends_with('\n') {
+                        format!("{existing}{t}")
+                    } else {
+                        format!("{existing}\n{t}")
+                    };
+                    self.host.set_system_clipboard(&combined);
+                    self.set_status(&format!("Appended buffer to OS clipboard ({label})"));
+                } else {
+                    if let Some(b) = self.vm.buffers.current_mut() {
+                        b.name = label.clone();
+                        b.changed = false;
+                        for l in &mut b.lines {
+                            l.flags.modified = false;
+                        }
+                    }
+                    if let Some(top) = self.host.wm.top_window()
+                        && let Some(w) = self.host.wm.get_mut(top)
+                    {
+                        w.title = label.clone();
+                        w.syntax_obj = None;
+                    }
+                    self.host.set_system_clipboard(&t);
+                    self.set_status(&format!("Saved to OS clipboard ({label})"));
+                }
+            }
+            return;
+        }
         if append {
             if let Some(b) = self.vm.buffers.current() {
                 let eol = b.line_ending.as_bytes();
@@ -3491,30 +3647,62 @@ impl AuroraApp {
             .current_mark_id()
             .and_then(|id| self.vm.buffers.mark(id))
             .cloned()
-            && let Some(b) = self.vm.buffers.get(m.buf_id)
         {
-            let eol = b.line_ending.as_bytes();
-            let mut bytes = Vec::new();
-            for line in b.extract_mark_lines(&m) {
-                bytes.extend_from_slice(line.as_bytes());
-                bytes.extend_from_slice(eol);
+            if is_clipboard_path(full) {
+                let label = full.to_string_lossy().to_string();
+                let block_text = self.vm.buffers.get(m.buf_id).map(|b| {
+                    let sep = match b.line_ending {
+                        LineEnding::CrLf => "\r\n",
+                        LineEnding::Cr => "\r",
+                        _ => "\n",
+                    };
+                    b.extract_mark_lines(&m).join(sep)
+                });
+                if let Some(bt) = block_text {
+                    let out = if append {
+                        let existing = self.host.get_system_clipboard().unwrap_or_default();
+                        if existing.is_empty() {
+                            bt
+                        } else if existing.ends_with('\n') {
+                            format!("{existing}{bt}")
+                        } else {
+                            format!("{existing}\n{bt}")
+                        }
+                    } else {
+                        bt
+                    };
+                    self.host.set_system_clipboard(&out);
+                    self.set_status(&format!(
+                        "{} block to OS clipboard ({label})",
+                        if append { "Appended" } else { "Saved" }
+                    ));
+                }
+                return;
             }
-            let res = if append {
-                std::fs::OpenOptions::new()
-                    .create(true)
-                    .append(true)
-                    .open(full)
-                    .and_then(|mut f| std::io::Write::write_all(&mut f, &bytes))
-            } else {
-                std::fs::write(full, &bytes)
-            };
-            match res {
-                Ok(_) => self.set_status(&format!(
-                    "{} block to {}",
-                    if append { "Appended" } else { "Saved" },
-                    full.display()
-                )),
-                Err(e) => self.set_status(&format!("Save block error: {e}")),
+            if let Some(b) = self.vm.buffers.get(m.buf_id) {
+                let eol = b.line_ending.as_bytes();
+                let mut bytes = Vec::new();
+                for line in b.extract_mark_lines(&m) {
+                    bytes.extend_from_slice(line.as_bytes());
+                    bytes.extend_from_slice(eol);
+                }
+                let res = if append {
+                    std::fs::OpenOptions::new()
+                        .create(true)
+                        .append(true)
+                        .open(full)
+                        .and_then(|mut f| std::io::Write::write_all(&mut f, &bytes))
+                } else {
+                    std::fs::write(full, &bytes)
+                };
+                match res {
+                    Ok(_) => self.set_status(&format!(
+                        "{} block to {}",
+                        if append { "Appended" } else { "Saved" },
+                        full.display()
+                    )),
+                    Err(e) => self.set_status(&format!("Save block error: {e}")),
+                }
             }
         } else {
             self.set_status("No marked block to save");

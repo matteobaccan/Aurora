@@ -1063,3 +1063,13 @@ pub fn load_key_macros_file(
     }
     (scrap, assigned)
 }
+
+/// Returns `true` when `s` uses Aurora/32's virtual OS clipboard device prefix (`^:` or `^:c`).
+pub fn is_clipboard_spec(s: &str) -> bool {
+    s.starts_with("^:")
+}
+
+/// Returns `true` when `path` refers to Aurora/32's virtual OS clipboard device (`^:` or `^:c`).
+pub fn is_clipboard_path(path: &Path) -> bool {
+    path.to_str().is_some_and(is_clipboard_spec)
+}

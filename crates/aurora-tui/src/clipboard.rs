@@ -154,6 +154,16 @@ mod win32 {
     }
 
     pub fn set_clipboard_text(text: &str) -> bool {
+        if text.is_empty() {
+            unsafe {
+                if OpenClipboard(std::ptr::null_mut()) == 0 {
+                    return false;
+                }
+                EmptyClipboard();
+                CloseClipboard();
+            }
+            return true;
+        }
         let mut wide: Vec<u16> = text.encode_utf16().collect();
         wide.push(0);
         let byte_len = wide.len() * std::mem::size_of::<u16>();

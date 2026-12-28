@@ -358,6 +358,7 @@ pub fn default_menus() -> HashMap<String, UiMenu> {
                 ("─", None),
                 (" C&lear                   <ctrl grey/> ", None),
                 (" Current Clip&board..                  ", None),
+                (" Clipboard &Viewer..                   ", None),
             ],
         ),
         menu_from(
@@ -449,7 +450,7 @@ pub fn default_menus() -> HashMap<String, UiMenu> {
                 (" &Function Reference          <shift f2>  ", None),
                 (" Function &Quick Reference    <shift f1>  ", None),
                 ("─", None),
-                (" &Ordering Information                    ", None),
+                (" &Info                                    ", None),
             ],
         ),
         menu_from("ync", &[(" &Yes ", None), (" &No ", None), (" &Cancel ", None)]),

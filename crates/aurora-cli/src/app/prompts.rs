@@ -160,8 +160,14 @@ impl AuroraApp {
                             self.goto_named_bookmark(&entry.payload);
                         }
                         PopupAction::ClipboardViewer => {
-                            self.active_clip_name = entry.payload;
-                            self.set_status(&format!("Active clipboard: '{}'", self.active_clip_name));
+                            if entry.payload == "^:c" {
+                                self.open_clipview("^:c", true);
+                            } else {
+                                let name = entry.payload;
+                                self.active_clip_name = name.clone();
+                                self.set_status(&format!("Active clipboard: '{name}'"));
+                                self.open_clipview(&name, false);
+                            }
                         }
                         PopupAction::DirectoryTree => {
                             let target = PathBuf::from(&entry.payload);
@@ -227,8 +233,43 @@ impl AuroraApp {
     }
 
     pub(super) fn handle_prompt_key(&mut self, key: &str, ch: Option<char>) {
+        if self.pending_literal {
+            self.pending_literal = false;
+            let lit = match key {
+                "<shift f1>" => Some('\0'),
+                "<tab>" => Some('\t'),
+                "<enter>" => Some('\r'),
+                "<esc>" => Some('\x1b'),
+                "<backspace>" => Some('\x08'),
+                s if s.starts_with("<ctrl ") && s.ends_with('>') && s.len() == 8 => {
+                    let c = s.as_bytes()[6];
+                    if c.is_ascii_lowercase() {
+                        Some(((c - b'a') + 1) as char)
+                    } else {
+                        ch
+                    }
+                }
+                _ => ch,
+            };
+            if let Some(c) = lit
+                && let Some(pr) = &mut self.prompt
+            {
+                let mut chars: Vec<char> = pr.input.chars().collect();
+                let pos = pr.cursor.min(chars.len());
+                chars.insert(pos, c);
+                pr.input = chars.into_iter().collect();
+                pr.cursor = pos + 1;
+                pr.history_idx = None;
+                self.set_status(&format!("Inserted literal 0x{:02X}", c as u32));
+            }
+            return;
+        }
         match key {
-            "<esc>" => {
+            "<ctrl [>" => {
+                self.pending_literal = true;
+                self.set_status("Enter literal key...");
+            }
+            "<esc>" | "<alt q>" => {
                 if let Some(pr) = self.prompt.take()
                     && pr.kind == PromptKind::IncrementalSearch
                     && let Some(orig) = pr.origin_pos
@@ -451,11 +492,44 @@ impl AuroraApp {
                     self.open_prompt_history_popup(&hk);
                 }
             }
-            "<grey*>" | "<shift ins>" | "<ctrl v>" => {
-                // Paste clipboard into prompt at cursor
+            "<grey*>" | "<shift ins>" => {
+                // Aurora/32 prompt paste: prefer active named clipboard, fallback to OS clipboard if not cleared
+                let cname = self.active_clip_name.clone();
+                let clip = if let Some((_, ls)) = self.named_clipboards.get(&cname) {
+                    ls.first().cloned().unwrap_or_default()
+                } else if self.cleared_clipboards.contains(&cname) || cname != self.config.clip_name {
+                    String::new()
+                } else {
+                    self.host
+                        .get_system_clipboard()
+                        .or_else(|| self.vm.clipboards.get("").cloned())
+                        .unwrap_or_default()
+                };
+                let clean: String = clip.lines().next().unwrap_or("").to_string();
+                if !clean.is_empty()
+                    && let Some(pr) = &mut self.prompt
+                {
+                    let mut chars: Vec<char> = pr.input.chars().collect();
+                    let pos = pr.cursor.min(chars.len());
+                    let ins: Vec<char> = clean.chars().collect();
+                    let n = ins.len();
+                    chars.splice(pos..pos, ins);
+                    pr.input = chars.into_iter().collect();
+                    pr.cursor = pos + n;
+                }
+            }
+            "<ctrl v>" => {
+                // CUA paste into prompt: prefer OS clipboard first, fallback to active named clipboard
+                let cname = self.active_clip_name.clone();
                 let clip = self
                     .host
                     .get_system_clipboard()
+                    .filter(|s| !s.is_empty())
+                    .or_else(|| {
+                        self.named_clipboards
+                            .get(&cname)
+                            .and_then(|(_, ls)| ls.first().cloned())
+                    })
                     .or_else(|| self.vm.clipboards.get("").cloned())
                     .unwrap_or_default();
                 let clean: String = clip.lines().next().unwrap_or("").to_string();
@@ -475,6 +549,11 @@ impl AuroraApp {
                 // Copy current prompt text to clipboard (`KBD.AML` L164-165)
                 if let Some(pr) = &self.prompt {
                     let txt = pr.input.clone();
+                    let cname = self.active_clip_name.clone();
+                    self.cleared_clipboards.remove(&cname);
+                    self.named_clipboards
+                        .insert(cname.clone(), (MarkType::Stream, vec![txt.clone()]));
+                    self.vm.clipboards.insert(cname, txt.clone());
                     self.vm.clipboards.insert(String::new(), txt.clone());
                     self.host.set_system_clipboard(&txt);
                     self.set_status("Copied prompt text to clipboard");
@@ -643,7 +722,7 @@ impl AuroraApp {
                     }
                     return;
                 }
-                let full = if spec.path.is_absolute() {
+                let full = if is_clipboard_path(&spec.path) || spec.path.is_absolute() {
                     spec.path.clone()
                 } else {
                     base_dir.join(&spec.path)
@@ -694,21 +773,38 @@ impl AuroraApp {
             }
             PromptKind::OpenAndInsert => {
                 if !val.is_empty() {
-                    let p = PathBuf::from(&val);
-                    let full = if p.is_absolute() { p } else { base_dir.join(p) };
+                    let full = if is_clipboard_spec(&val) {
+                        PathBuf::from(&val)
+                    } else {
+                        let p = PathBuf::from(&val);
+                        if p.is_absolute() { p } else { base_dir.join(p) }
+                    };
                     self.insert_file_at_cursor(&full);
                 }
             }
             PromptKind::RenameBuffer => {
                 if !val.is_empty() {
-                    let p = PathBuf::from(&val);
-                    let full = if p.is_absolute() { p } else { base_dir.join(p) };
+                    let is_clip = is_clipboard_spec(&val);
+                    let full = if is_clip {
+                        PathBuf::from(&val)
+                    } else {
+                        let p = PathBuf::from(&val);
+                        if p.is_absolute() { p } else { base_dir.join(p) }
+                    };
                     if let Some(b) = self.vm.buffers.current_mut() {
                         b.name = full.to_string_lossy().to_string();
                         b.changed = true;
                     }
-                    let title = self.config.format_title_name(&full.to_string_lossy());
-                    let syn_obj = self.resolve_syntax_for_path(&full);
+                    let title = if is_clip {
+                        val.clone()
+                    } else {
+                        self.config.format_title_name(&full.to_string_lossy())
+                    };
+                    let syn_obj = if is_clip {
+                        None
+                    } else {
+                        self.resolve_syntax_for_path(&full)
+                    };
                     if let Some(top) = self.host.wm.top_window()
                         && let Some(w) = self.host.wm.get_mut(top)
                     {
@@ -720,15 +816,20 @@ impl AuroraApp {
             }
             PromptKind::SaveAs => {
                 if !val.is_empty() {
-                    let p = PathBuf::from(&val);
-                    let full = if p.is_absolute() { p } else { base_dir.join(p) };
+                    let is_clip = is_clipboard_spec(&val);
+                    let full = if is_clip {
+                        PathBuf::from(&val)
+                    } else {
+                        let p = PathBuf::from(&val);
+                        if p.is_absolute() { p } else { base_dir.join(p) }
+                    };
                     let cur_name = self
                         .vm
                         .buffers
                         .current()
                         .map(|b| PathBuf::from(&b.name))
                         .unwrap_or_default();
-                    if self.config.con_rpl && full.is_file() && full != cur_name {
+                    if !is_clip && self.config.con_rpl && full.is_file() && full != cur_name {
                         self.confirm = Some(ConfirmState {
                             action: ConfirmAction::SaveFileConflict {
                                 path: full.clone(),
@@ -746,11 +847,16 @@ impl AuroraApp {
             }
             PromptKind::SaveBlockAs => {
                 if !val.is_empty() {
-                    let p = PathBuf::from(&val);
-                    let full = if p.is_absolute() { p } else { base_dir.join(p) };
+                    let is_clip = is_clipboard_spec(&val);
+                    let full = if is_clip {
+                        PathBuf::from(&val)
+                    } else {
+                        let p = PathBuf::from(&val);
+                        if p.is_absolute() { p } else { base_dir.join(p) }
+                    };
                     if self.vm.buffers.current_mark_id().is_none() {
                         self.set_status("No marked block to save");
-                    } else if self.config.con_rpl && full.is_file() {
+                    } else if !is_clip && self.config.con_rpl && full.is_file() {
                         self.confirm = Some(ConfirmState {
                             action: ConfirmAction::SaveFileConflict {
                                 path: full.clone(),
@@ -768,8 +874,13 @@ impl AuroraApp {
             }
             PromptKind::ExportNoFolds { block_only } => {
                 if !val.is_empty() {
-                    let p = PathBuf::from(&val);
-                    let full = if p.is_absolute() { p } else { base_dir.join(p) };
+                    let is_clip = is_clipboard_spec(&val);
+                    let full = if is_clip {
+                        PathBuf::from(&val)
+                    } else {
+                        let p = PathBuf::from(&val);
+                        if p.is_absolute() { p } else { base_dir.join(p) }
+                    };
                     let mark = if block_only {
                         self.vm
                             .buffers
@@ -779,35 +890,65 @@ impl AuroraApp {
                     } else {
                         None
                     };
-                    if let Some(b) = self.vm.buffers.current() {
-                        let exported = b.export_without_folds(mark.as_ref());
-                        match std::fs::write(&full, exported) {
-                            Ok(_) => self.set_status(&format!("Exported without folds to {}", full.display())),
-                            Err(e) => self.set_status(&format!("Export error: {e}")),
+                    let exported = self
+                        .vm
+                        .buffers
+                        .current()
+                        .map(|b| b.export_without_folds(mark.as_ref()));
+                    if let Some(exp) = exported {
+                        if is_clip {
+                            self.host.set_system_clipboard(&exp);
+                            self.set_status(&format!(
+                                "Exported without folds to OS clipboard ({val})"
+                            ));
+                        } else {
+                            match std::fs::write(&full, exp) {
+                                Ok(_) => self.set_status(&format!(
+                                    "Exported without folds to {}",
+                                    full.display()
+                                )),
+                                Err(e) => self.set_status(&format!("Export error: {e}")),
+                            }
                         }
                     }
                 }
             }
             PromptKind::CompareWith => {
                 if !val.is_empty() {
-                    let right = {
+                    let is_clip = is_clipboard_spec(&val);
+                    let right = if is_clip {
+                        PathBuf::from(&val)
+                    } else {
                         let p = PathBuf::from(&val);
                         if p.is_absolute() { p } else { base_dir.join(p) }
                     };
                     if let Some(cur) = self.vm.buffers.current().cloned() {
                         let left_lines: Vec<&str> = cur.lines.iter().map(|l| l.text.as_str()).collect();
-                        match std::fs::read_to_string(&right) {
-                            Ok(rt) => {
-                                let right_lines: Vec<&str> = rt.lines().collect();
-                                let diff = diff_lines(
-                                    cur.name.clone(),
-                                    &left_lines,
-                                    right.to_string_lossy().to_string(),
-                                    &right_lines,
-                                );
-                                self.diff_view = Some(DiffViewState::new(diff));
+                        if is_clip {
+                            let rt = self.host.get_system_clipboard().unwrap_or_default();
+                            let right_lines: Vec<&str> =
+                                rt.split('\n').map(|l| l.trim_end_matches('\r')).collect();
+                            let diff = diff_lines(
+                                cur.name.clone(),
+                                &left_lines,
+                                right.to_string_lossy().to_string(),
+                                &right_lines,
+                            );
+                            self.diff_view = Some(DiffViewState::new(diff));
+                        } else {
+                            match std::fs::read_to_string(&right) {
+                                Ok(rt) => {
+                                    let right_lines: Vec<&str> = rt.lines().collect();
+                                    let diff = diff_lines(
+                                        cur.name.clone(),
+                                        &left_lines,
+                                        right.to_string_lossy().to_string(),
+                                        &right_lines,
+                                    );
+                                    self.diff_view = Some(DiffViewState::new(diff));
+                                }
+                                Err(e) => self.set_status(&format!("Compare error: {e}")),
                             }
-                            Err(e) => self.set_status(&format!("Compare error: {e}")),
                         }
                     }
                 }

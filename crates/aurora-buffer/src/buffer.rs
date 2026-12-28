@@ -212,6 +212,51 @@ impl Buffer {
         b
     }
 
+    /// Reloads buffer content from raw bytes in place, preserving `id`, `name`, `binary_len` and `tab_width`.
+    pub fn reload_from_bytes(
+        &mut self,
+        bytes: &[u8],
+        fallback_encoding: TextEncoding,
+    ) {
+        let fresh = Self::load_bytes(
+            self.id,
+            self.name.clone(),
+            bytes,
+            self.binary_len,
+            fallback_encoding,
+        );
+        self.lines = fresh.lines;
+        self.encoding = fresh.encoding;
+        self.line_ending = fresh.line_ending;
+        self.trailing_newline = fresh.trailing_newline;
+        self.large_file_mode = fresh.large_file_mode;
+        self.source_byte_len = fresh.source_byte_len;
+        self.changed = false;
+        self.undo.clear();
+    }
+
+    /// Serializes the buffer cleanly as UTF-8 text suitable for the OS clipboard.
+    pub fn to_clipboard_text(&self) -> String {
+        if self.encoding == TextEncoding::Binary {
+            let bytes = self.to_bytes();
+            return String::from_utf8(bytes)
+                .unwrap_or_else(|e| aurora_core::decode_cp437(e.as_bytes()));
+        }
+        let sep = match self.line_ending {
+            LineEnding::CrLf => "\r\n",
+            LineEnding::Cr => "\r",
+            _ => "\n",
+        };
+        let mut out = String::new();
+        for (idx, line) in self.lines.iter().enumerate() {
+            out.push_str(&line.text);
+            if idx + 1 < self.lines.len() || self.trailing_newline {
+                out.push_str(sep);
+            }
+        }
+        out
+    }
+
     /// Reloads buffer content from disk in place, preserving `id`, `name`, `binary_len` and `tab_width`.
     pub fn reload_from_disk(
         &mut self,

@@ -16,8 +16,8 @@ pub mod window;
 
 pub use aurora_core::{AuroraPalette, ColorAttr, WinId, palette_slot};
 pub use backend::{
-    AnsiTerminalBackend, HeadlessBackend, InputEvent, TerminalBackend, vga_attr_to_sgr,
-    vga_attr_to_truecolor_sgr,
+    AnsiTerminalBackend, HeadlessBackend, InputEvent, TerminalBackend, format_present_ansi,
+    vga_attr_to_sgr, vga_attr_to_truecolor_sgr,
 };
 pub use clipboard::{get_system_clipboard, osc52_sequence, set_system_clipboard};
 pub use default_menus::{default_edit_menubar, default_fmgr_menubar, default_menus};
@@ -34,7 +34,9 @@ pub use menu::{
     ActiveMenuState, MenuColors, ParsedMenuLabel, UiMenu, UiMenuItem, parse_menu_label,
     render_menubar, render_pulldown,
 };
-pub use screen::{Cell, CellDiff, VirtualScreen, normalize_border_char};
+pub use screen::{
+    Cell, CellDiff, VirtualScreen, normalize_border_char, sanitize_display_char,
+};
 pub use terminal::{RawTerminal, map_win32_key, parse_ansi_input};
 pub use window::{BorderStyle, Rect, Window, WindowKind, WindowManager, WindowRegion};
 
@@ -256,5 +258,45 @@ mod tests {
         assert_eq!(wm.window_at(10, 1), Some((w1, WindowRegion::TitleBar)));
         assert_eq!(wm.window_at(10, 3), Some((w1, WindowRegion::Client)));
         assert_eq!(wm.window_at(40, 3), Some((w1, WindowRegion::ScrollVert)));
+    }
+
+    #[test]
+    fn binary_control_chars_never_corrupt_screen_or_ansi_output() {
+        let mut screen = VirtualScreen::new(20, 3);
+        let attr = ColorAttr::from_fg_bg(15, 1);
+        let raw = ['\x00', '\x07', '\x08', '\x0B', '\x0C', '\x0E', '\x1B', '\x7F', '\u{009B}'];
+        for (i, &c) in raw.iter().enumerate() {
+            screen.set_cell(i as i32, 0, c, attr);
+        }
+        let snap = screen.snapshot_text();
+        let row0: Vec<char> = snap[0].chars().take(raw.len()).collect();
+        assert_eq!(row0, vec![' ', '•', '◘', '♂', '♀', '♫', '←', '⌂', '·']);
+        for ch in snap.join("").chars() {
+            assert!(!ch.is_control(), "raw control char leaked into screen: {ch:?}");
+        }
+
+        let diffs = screen.compute_diff();
+        let ansi = format_present_ansi(&diffs, None);
+        // Strip intentional CSI sequences (`ESC [ ... final`) and assert no stray control chars remain
+        let mut stripped = String::new();
+        let mut it = ansi.chars().peekable();
+        while let Some(c) = it.next() {
+            if c == '\x1b' && it.peek() == Some(&'[') {
+                it.next();
+                for sc in it.by_ref() {
+                    if ('\x40'..='\x7e').contains(&sc) {
+                        break;
+                    }
+                }
+            } else {
+                stripped.push(c);
+            }
+        }
+        for c in stripped.chars() {
+            assert!(!c.is_control(), "raw control char leaked into ANSI stream: {c:?}");
+        }
+        assert!(stripped.contains('←'));
+        assert!(stripped.contains('⌂'));
+        assert!(stripped.contains('·'));
     }
 }

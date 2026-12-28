@@ -2332,22 +2332,65 @@ impl AmlVm {
                     .unwrap_or_else(|_| "aurora".to_string()),
             ),
             "loadbuf" => {
-                let p = self.resolve_bootpath(&a_str(0));
-                let id = self.buffers.load_file(&p, None, TextEncoding::Cp437)?;
-                let _ = self.buffers.create_cursor(id);
-                AmlValue::Int(id.as_u32() as i32)
+                let raw = a_str(0);
+                if is_clipboard_spec(&raw) {
+                    if let Some(text) = host.get_system_clipboard()
+                        && !text.is_empty()
+                    {
+                        let buf_name = if args.len() >= 2 && !a_str(1).is_empty() {
+                            a_str(1)
+                        } else {
+                            raw
+                        };
+                        let id = self.buffers.load_bytes(
+                            buf_name,
+                            text.as_bytes(),
+                            None,
+                            TextEncoding::Utf8,
+                        );
+                        let _ = self.buffers.create_cursor(id);
+                        AmlValue::Int(id.as_u32() as i32)
+                    } else {
+                        AmlValue::Null
+                    }
+                } else {
+                    let p = self.resolve_bootpath(&raw);
+                    let id = self.buffers.load_file(&p, None, TextEncoding::Cp437)?;
+                    let _ = self.buffers.create_cursor(id);
+                    AmlValue::Int(id.as_u32() as i32)
+                }
             }
             "savebuf" => {
-                let target = if args.is_empty() {
-                    self.buffers.current().map(|b| PathBuf::from(&b.name))
+                let raw_target = if args.is_empty() {
+                    self.buffers.current().map(|b| b.name.clone())
                 } else {
-                    Some(self.resolve_bootpath(&a_str(0)))
+                    Some(a_str(0))
                 };
-                if let (Some(p), Some(b)) = (target, self.buffers.current_mut()) {
-                    b.save_file(&p)?;
-                    AmlValue::Int(1)
+                if let Some(ref raw) = raw_target
+                    && is_clipboard_spec(raw)
+                {
+                    let serialized = self.buffers.current_mut().map(|b| {
+                        let s = b.to_clipboard_text();
+                        b.changed = false;
+                        for l in &mut b.lines {
+                            l.flags.modified = false;
+                        }
+                        s
+                    });
+                    if let Some(text) = serialized {
+                        let ok = host.set_system_clipboard(&text);
+                        AmlValue::from_bool(ok)
+                    } else {
+                        AmlValue::Int(0)
+                    }
                 } else {
-                    AmlValue::Int(0)
+                    let target = raw_target.map(|raw| self.resolve_bootpath(&raw));
+                    if let (Some(p), Some(b)) = (target, self.buffers.current_mut()) {
+                        b.save_file(&p)?;
+                        AmlValue::Int(1)
+                    } else {
+                        AmlValue::Int(0)
+                    }
                 }
             }
             "setpalette" => {
@@ -2902,6 +2945,9 @@ impl AmlVm {
             }
             "qualify" => {
                 let raw = a_str(0);
+                if is_clipboard_spec(&raw) {
+                    return Ok(Some(AmlValue::Str(raw)));
+                }
                 let base = if args.len() >= 2 && !a_str(1).is_empty() {
                     PathBuf::from(a_str(1))
                 } else {
@@ -3285,19 +3331,35 @@ impl AmlVm {
                 AmlValue::Int(bid.as_u32() as i32)
             }
             "insertbuf" => {
-                let p = self.resolve_bootpath(&a_str(0));
+                let raw = a_str(0);
                 let pos = self.current_cursor_pos();
-                if let Ok(content) = std::fs::read_to_string(&p) {
-                    if let Some(b) = self.buffers.current_mut() {
-                        b.undo.begin_group();
-                        for (i, line) in content.lines().enumerate() {
-                            b.insert_line_after(pos.row + i, line);
+                if is_clipboard_spec(&raw) {
+                    if let Some(content) = host.get_system_clipboard() {
+                        if let Some(b) = self.buffers.current_mut() {
+                            b.undo.begin_group();
+                            for (i, line) in content.split('\n').enumerate() {
+                                b.insert_line_after(pos.row + i, line.trim_end_matches('\r'));
+                            }
+                            b.undo.end_group();
                         }
-                        b.undo.end_group();
+                        AmlValue::Int(1)
+                    } else {
+                        AmlValue::Int(0)
                     }
-                    AmlValue::Int(1)
                 } else {
-                    AmlValue::Int(0)
+                    let p = self.resolve_bootpath(&raw);
+                    if let Ok(content) = std::fs::read_to_string(&p) {
+                        if let Some(b) = self.buffers.current_mut() {
+                            b.undo.begin_group();
+                            for (i, line) in content.lines().enumerate() {
+                                b.insert_line_after(pos.row + i, line);
+                            }
+                            b.undo.end_group();
+                        }
+                        AmlValue::Int(1)
+                    } else {
+                        AmlValue::Int(0)
+                    }
                 }
             }
             "lineflag" => {
@@ -3628,13 +3690,31 @@ impl AmlVm {
                 }
             }
             "saveblock" => {
-                let p = self.resolve_bootpath(&a_str(0));
+                let raw = a_str(0);
                 if let Some(m) = self.buffers.current_mark_id().and_then(|id| self.buffers.mark(id)).cloned() {
-                    let ok = self
-                        .buffers
-                        .get(m.buf_id)
-                        .is_some_and(|b| b.save_block(&m, &p).is_ok());
-                    AmlValue::from_bool(ok)
+                    if is_clipboard_spec(&raw) {
+                        let sep = if cfg!(windows) { "\r\n" } else { "\n" };
+                        let text = self.buffers.get(m.buf_id).map(|b| {
+                            let lines = b.extract_mark_lines(&m);
+                            if lines.len() <= 1 {
+                                lines.into_iter().next().unwrap_or_default()
+                            } else {
+                                lines.join(sep)
+                            }
+                        });
+                        if let Some(t) = text {
+                            AmlValue::from_bool(host.set_system_clipboard(&t))
+                        } else {
+                            AmlValue::Int(0)
+                        }
+                    } else {
+                        let p = self.resolve_bootpath(&raw);
+                        let ok = self
+                            .buffers
+                            .get(m.buf_id)
+                            .is_some_and(|b| b.save_block(&m, &p).is_ok());
+                        AmlValue::from_bool(ok)
+                    }
                 } else {
                     AmlValue::Int(0)
                 }
@@ -3842,4 +3922,8 @@ fn format_utc_date_simple(secs: u64) -> String {
 fn format_utc_time_simple(secs: u64) -> String {
     let (_, _, _, hh, mm, ss) = utc_ymdhms_from_secs(secs as i64);
     format!("{hh:02}:{mm:02}:{ss:02}")
+}
+
+fn is_clipboard_spec(s: &str) -> bool {
+    s.starts_with("^:")
 }

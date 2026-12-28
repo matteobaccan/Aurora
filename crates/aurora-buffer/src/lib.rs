@@ -94,6 +94,22 @@ impl BufferManager {
         Ok(id)
     }
 
+    pub fn load_bytes(
+        &mut self,
+        name: impl Into<String>,
+        bytes: &[u8],
+        binary_len: Option<usize>,
+        fallback_encoding: TextEncoding,
+    ) -> BufId {
+        let id = BufId::new(self.next_buf_id);
+        self.next_buf_id += 1;
+        let buf = Buffer::load_bytes(id, name.into(), bytes, binary_len, fallback_encoding);
+        self.buffers.insert(id, buf);
+        self.order.push(id);
+        self.current_buf = Some(id);
+        id
+    }
+
     pub fn destroy_buf(&mut self, id: BufId) -> bool {
         if self.buffers.remove(&id).is_none() {
             return false;

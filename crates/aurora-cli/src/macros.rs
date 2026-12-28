@@ -87,6 +87,7 @@ impl EditorKeyStyle {
                 "<ctrl a>" => Some("__select_all__"), // Select All
                 "<ctrl w>" => Some("<alt q>"),        // Close Window
                 "<ctrl f4>" => Some("<alt q>"),       // Close Window
+                "<ctrl del>" => Some("<ctrl grey/>"), // Clear Clipboard (CUKBD.AML:327)
                 _ => None,
             },
             Self::Brief => match key {
@@ -1281,6 +1282,19 @@ pub enum InteractiveTool {
     KeyCodes(KeyCodesState),
     ScreenSaver { tick: usize },
     ZapEm(ZapEmState),
+    ClipView(ClipViewState),
+}
+
+/// Interactive Aurora/32 `CLIPVIEW.AML` Clipboard Viewer state.
+#[derive(Debug, Clone)]
+pub struct ClipViewState {
+    pub clip_name: String,
+    pub is_os: bool,
+    pub kind_label: String,
+    pub lines: Vec<String>,
+    pub scroll_row: usize,
+    pub scroll_col: usize,
+    pub cursor_row: usize,
 }
 
 /// Return signal when handling a key inside an `InteractiveTool`.
@@ -1289,6 +1303,10 @@ pub enum ToolOutcome {
     KeepOpen,
     Close,
     InsertText(String),
+    ClipViewClear { name: String, is_os: bool },
+    ClipViewPaste { name: String, is_os: bool, overlay: bool },
+    ClipViewSwitch,
+    ClipViewEdit { name: String, is_os: bool },
 }
 
 #[derive(Debug, Clone, Default)]
@@ -1650,6 +1668,99 @@ impl InteractiveTool {
                     ToolOutcome::KeepOpen
                 }
             },
+            InteractiveTool::ClipView(st) => {
+                let page_h = 12usize;
+                let max_row = st.lines.len().saturating_sub(1);
+                match key {
+                    "<esc>" => ToolOutcome::Close,
+                    "<ctrl c>" => ToolOutcome::ClipViewClear {
+                        name: st.clip_name.clone(),
+                        is_os: st.is_os,
+                    },
+                    "<ctrl p>" => ToolOutcome::ClipViewPaste {
+                        name: st.clip_name.clone(),
+                        is_os: st.is_os,
+                        overlay: false,
+                    },
+                    "<ctrl o>" => ToolOutcome::ClipViewPaste {
+                        name: st.clip_name.clone(),
+                        is_os: st.is_os,
+                        overlay: true,
+                    },
+                    "<ctrl v>" => ToolOutcome::ClipViewSwitch,
+                    "<ctrl e>" => ToolOutcome::ClipViewEdit {
+                        name: st.clip_name.clone(),
+                        is_os: st.is_os,
+                    },
+                    "<up>" => {
+                        st.cursor_row = st.cursor_row.saturating_sub(1);
+                        if st.cursor_row < st.scroll_row {
+                            st.scroll_row = st.cursor_row;
+                        }
+                        ToolOutcome::KeepOpen
+                    }
+                    "<down>" => {
+                        st.cursor_row = (st.cursor_row + 1).min(max_row);
+                        if st.cursor_row >= st.scroll_row + page_h {
+                            st.scroll_row = st.cursor_row + 1 - page_h;
+                        }
+                        ToolOutcome::KeepOpen
+                    }
+                    "<pgup>" => {
+                        st.cursor_row = st.cursor_row.saturating_sub(page_h);
+                        st.scroll_row = st.scroll_row.saturating_sub(page_h);
+                        ToolOutcome::KeepOpen
+                    }
+                    "<pgdn>" => {
+                        st.cursor_row = (st.cursor_row + page_h).min(max_row);
+                        if st.cursor_row >= st.scroll_row + page_h {
+                            st.scroll_row = (st.cursor_row + 1).saturating_sub(page_h);
+                        }
+                        ToolOutcome::KeepOpen
+                    }
+                    "<left>" => {
+                        st.scroll_col = st.scroll_col.saturating_sub(1);
+                        ToolOutcome::KeepOpen
+                    }
+                    "<right>" => {
+                        st.scroll_col = st.scroll_col.saturating_add(1);
+                        ToolOutcome::KeepOpen
+                    }
+                    "<home>" => {
+                        st.scroll_col = 0;
+                        ToolOutcome::KeepOpen
+                    }
+                    "<end>" => {
+                        let line_len = st
+                            .lines
+                            .get(st.cursor_row)
+                            .map(|l| l.chars().count())
+                            .unwrap_or(0);
+                        st.scroll_col = line_len.saturating_sub(40);
+                        ToolOutcome::KeepOpen
+                    }
+                    "<ctrl home>" => {
+                        st.cursor_row = st.scroll_row.min(max_row);
+                        ToolOutcome::KeepOpen
+                    }
+                    "<ctrl end>" => {
+                        st.cursor_row = (st.scroll_row + page_h - 1).min(max_row);
+                        ToolOutcome::KeepOpen
+                    }
+                    "<ctrl pgup>" => {
+                        st.cursor_row = 0;
+                        st.scroll_row = 0;
+                        st.scroll_col = 0;
+                        ToolOutcome::KeepOpen
+                    }
+                    "<ctrl pgdn>" => {
+                        st.cursor_row = max_row;
+                        st.scroll_row = st.lines.len().saturating_sub(page_h);
+                        ToolOutcome::KeepOpen
+                    }
+                    _ => ToolOutcome::KeepOpen,
+                }
+            }
         }
     }
 
@@ -1663,6 +1774,7 @@ impl InteractiveTool {
             InteractiveTool::KeyCodes(st) => render_keycodes(screen, st, palette),
             InteractiveTool::ScreenSaver { tick } => render_screensaver(screen, *tick),
             InteractiveTool::ZapEm(st) => render_zapem(screen, st, palette),
+            InteractiveTool::ClipView(st) => render_clipview(screen, st, palette),
         }
     }
 }
@@ -1959,6 +2071,87 @@ fn render_keycodes(screen: &mut VirtualScreen, st: &KeyCodesState, palette: &Aur
             break;
         }
         screen.write_str(x1 + 2, ly, line, ColorAttr::from_fg_bg(1, bg.bg()));
+    }
+    screen.cursor_pos = None;
+}
+
+fn render_clipview(screen: &mut VirtualScreen, st: &ClipViewState, palette: &AuroraPalette) {
+    let title = format!(
+        "Clipboard '{}' ({} lines, {})",
+        st.clip_name,
+        st.lines.len(),
+        st.kind_label
+    );
+    let Some((x1, y1, x2, y2)) = draw_tool_box(screen, 73, 16, &title, palette) else {
+        return;
+    };
+    let inner_w = (x2 - x1 - 1).max(1) as usize;
+    let body_top = y1 + 1;
+    let bar_y = y2 - 1;
+    let body_rows = (bar_y - body_top).max(1) as usize;
+    let text_attr = ColorAttr::from_fg_bg(15, 1); // white on blue
+    let hi_attr = ColorAttr::from_fg_bg(0, 3);    // black on cyan
+    let menu_attr = ColorAttr::from_fg_bg(15, 1);  // white on blue
+    let key_attr = ColorAttr::from_fg_bg(14, 1);   // yellow on blue
+
+    // Fill body area with classic blue background
+    for ry in 0..body_rows {
+        let y = body_top + ry as i32;
+        for dx in 0..inner_w {
+            screen.set_cell(x1 + 1 + dx as i32, y, ' ', text_attr);
+        }
+    }
+
+    if st.lines.is_empty() {
+        let msg = "(Clipboard is empty)";
+        let mx = x1 + 1 + (inner_w.saturating_sub(msg.len()) / 2) as i32;
+        screen.write_str(mx, body_top + (body_rows as i32) / 2, msg, ColorAttr::from_fg_bg(11, 1));
+    } else {
+        for ry in 0..body_rows {
+            let line_idx = st.scroll_row + ry;
+            let Some(line) = st.lines.get(line_idx) else {
+                break;
+            };
+            let attr = if line_idx == st.cursor_row { hi_attr } else { text_attr };
+            let y = body_top + ry as i32;
+            if line_idx == st.cursor_row {
+                for dx in 0..inner_w {
+                    screen.set_cell(x1 + 1 + dx as i32, y, ' ', hi_attr);
+                }
+            }
+            let slice: String = line.chars().skip(st.scroll_col).take(inner_w).collect();
+            screen.write_str(x1 + 1, y, &slice, attr);
+        }
+    }
+
+    // Bottom action menu bar matching CLIPVIEW.AML
+    for dx in 0..inner_w {
+        screen.set_cell(x1 + 1 + dx as i32, bar_y, ' ', menu_attr);
+    }
+    let items: &[(&str, &str)] = &[
+        ("Ctrl-C", "=Clear  "),
+        ("Ctrl-P", "=Paste  "),
+        ("Ctrl-O", "=Paste Over  "),
+        ("Ctrl-V", "=View  "),
+        ("Ctrl-E", "=Edit  "),
+        ("Esc", "=Exit"),
+    ];
+    let mut cx = x1 + 2;
+    for &(hk, lbl) in items {
+        let rem = (x2 - cx).max(0) as usize;
+        if rem == 0 {
+            break;
+        }
+        let hk_s: String = hk.chars().take(rem).collect();
+        screen.write_str(cx, bar_y, &hk_s, key_attr);
+        cx += hk_s.chars().count() as i32;
+        let rem = (x2 - cx).max(0) as usize;
+        if rem == 0 {
+            break;
+        }
+        let lbl_s: String = lbl.chars().take(rem).collect();
+        screen.write_str(cx, bar_y, &lbl_s, menu_attr);
+        cx += lbl_s.chars().count() as i32;
     }
     screen.cursor_pos = None;
 }

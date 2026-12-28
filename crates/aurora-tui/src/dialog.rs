@@ -494,8 +494,19 @@ pub fn render_confirm_dialog_buttons(
     let gap = 2;
     let n = labels.len() as i32;
     let total_w = n * btn_w + (n - 1) * gap;
-    let box_w = ((message.chars().count() as i32 + 6).max(total_w + 6).max(40)).min(sw - 4);
-    let box_h = 7;
+    let msg_lines: Vec<&str> = if message.is_empty() {
+        vec![""]
+    } else {
+        message.lines().collect()
+    };
+    let max_line_w = msg_lines
+        .iter()
+        .map(|l| l.chars().count() as i32)
+        .max()
+        .unwrap_or(0);
+    let shown_lines = msg_lines.len().min((sh - 8).max(1) as usize).max(1) as i32;
+    let box_w = ((max_line_w + 6).max(total_w + 6).max(40)).min(sw - 4);
+    let box_h = 6 + shown_lines;
     let x1 = (sw - box_w) / 2;
     let y1 = (sh - box_h) / 2;
     let x2 = x1 + box_w - 1;
@@ -541,17 +552,20 @@ pub fn render_confirm_dialog_buttons(
     let tx = x1 + ((box_w - title_str.chars().count() as i32) / 2).max(2);
     screen.write_str(tx, y1, &title_str, border_attr);
 
-    let clipped: String = message.chars().take((box_w - 4).max(1) as usize).collect();
-    let mx = x1 + ((box_w - clipped.chars().count() as i32) / 2).max(2);
-    screen.write_str(mx, y1 + 2, &clipped, msg_attr);
+    for (i, line) in msg_lines.iter().take(shown_lines as usize).enumerate() {
+        let clipped: String = line.chars().take((box_w - 4).max(1) as usize).collect();
+        let mx = x1 + ((box_w - clipped.chars().count() as i32) / 2).max(2);
+        screen.write_str(mx, y1 + 2 + i as i32, &clipped, msg_attr);
+    }
 
+    let btn_y = y1 + 3 + shown_lines;
     let start_x = x1 + ((box_w - total_w) / 2).max(2);
     for (idx, lbl) in labels.iter().enumerate() {
         let bx = start_x + (idx as i32) * (btn_w + gap);
         let is_sel = idx == selected_btn;
         let attr = if is_sel { btn_act } else { btn_norm };
         let hk = if is_sel { btn_act_hk } else { btn_hk };
-        draw_dialog_button(screen, bx, y1 + 4, btn_w, lbl, 0, attr, hk, btn_shadow);
+        draw_dialog_button(screen, bx, btn_y, btn_w, lbl, 0, attr, hk, btn_shadow);
     }
     screen.cursor_pos = None;
 }
@@ -577,11 +591,22 @@ pub fn hit_test_confirm_dialog(
     let gap = 2;
     let n = labels.len() as i32;
     let total_w = n * btn_w + (n - 1) * gap;
-    let box_w = ((message.chars().count() as i32 + 6).max(total_w + 6).max(40)).min(sw - 4);
-    let box_h = 7;
+    let msg_lines: Vec<&str> = if message.is_empty() {
+        vec![""]
+    } else {
+        message.lines().collect()
+    };
+    let max_line_w = msg_lines
+        .iter()
+        .map(|l| l.chars().count() as i32)
+        .max()
+        .unwrap_or(0);
+    let shown_lines = msg_lines.len().min((sh - 8).max(1) as usize).max(1) as i32;
+    let box_w = ((max_line_w + 6).max(total_w + 6).max(40)).min(sw - 4);
+    let box_h = 6 + shown_lines;
     let x1 = (sw - box_w) / 2;
     let y1 = (sh - box_h) / 2;
-    if y != y1 + 4 {
+    if y != y1 + 3 + shown_lines {
         return None;
     }
     let start_x = x1 + ((box_w - total_w) / 2).max(2);

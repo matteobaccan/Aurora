@@ -68,7 +68,7 @@ pub fn load_help_topics(bootpath: &Path) -> Vec<HelpTopic> {
 }
 
 const HELP_QUICKREF: &str = "\
-AURORA-RS v1.7.0 (a64) — QUICK REFERENCE
+AURORA-RS v1.8.0 (a64) — QUICK REFERENCE
 ========================================================================
 
 WINDOW LAYOUT

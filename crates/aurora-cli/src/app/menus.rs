@@ -90,7 +90,7 @@ impl AuroraApp {
         }
     }
 
-    pub(super) fn execute_menu_action(&mut self, menu_name: &str, item_idx: usize) {
+    pub(crate) fn execute_menu_action(&mut self, menu_name: &str, item_idx: usize) {
         let obj = if self.active_window_kind() == Some(WindowKind::FileManager) {
             "fmgr"
         } else {
@@ -397,6 +397,7 @@ impl AuroraApp {
                 let cur = self.active_clip_name.clone();
                 self.open_prompt(PromptKind::SelectClipboard, "Current clipboard name:", &cur, "clip");
             }
+            MenuAction::ClipView => self.open_clipboard_viewer_popup(),
 
             // --- Print ---
             MenuAction::PrintBuffer => self.print_active_buffer(false),
@@ -651,6 +652,18 @@ impl AuroraApp {
             }
 
             // --- Help ---
+            MenuAction::InfoDialog => {
+                self.confirm = Some(ConfirmState {
+                    action: ConfirmAction::InfoDismiss,
+                    title: "Info".into(),
+                    message: format!(
+                        "Aurora-RS v{} (a64)\nRifacimento in Rust di The Aurora Editor/32 v3.3\nby Matteo Baccan\nhttps://github.com/matteobaccan/Aurora",
+                        env!("CARGO_PKG_VERSION")
+                    ),
+                    buttons: vec!["Ok".into()],
+                    selected_btn: 0,
+                });
+            }
             MenuAction::HelpTopic(topic_id) => {
                 let topics = load_help_topics(&self.vm.bootpath);
                 if topic_id == "index" {

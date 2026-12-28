@@ -89,7 +89,8 @@ impl VirtualScreen {
     }
 
     pub fn clear(&mut self, ch: char, attr: ColorAttr) {
-        self.back.fill(Cell { ch, attr });
+        let safe = sanitize_display_char(ch);
+        self.back.fill(Cell { ch: safe, attr });
     }
 
     #[inline]
@@ -98,7 +99,10 @@ impl VirtualScreen {
             return;
         }
         let idx = (y as usize) * (self.width as usize) + (x as usize);
-        self.back[idx] = Cell { ch, attr };
+        self.back[idx] = Cell {
+            ch: sanitize_display_char(ch),
+            attr,
+        };
     }
 
     #[inline]
@@ -174,6 +178,28 @@ impl VirtualScreen {
 pub fn normalize_border_char(ch: char) -> char {
     if (ch as u32) >= 0x80 && (ch as u32) <= 0xFF {
         cp437_to_char(ch as u8)
+    } else {
+        ch
+    }
+}
+
+/// Converts control, C1, and zero-width formatting characters into safe 1-column display glyphs
+/// so raw binary bytes can never corrupt the terminal cursor or emit stray ANSI escape sequences.
+#[inline]
+pub fn sanitize_display_char(ch: char) -> char {
+    const CTRL_GLYPHS: [char; 32] = [
+        ' ', '☺', '☻', '♥', '♦', '♣', '♠', '•', '◘', '○', '◙', '♂', '♀', '♪', '♫', '☼',
+        '►', '◄', '↕', '‼', '¶', '§', '▬', '↨', '↑', '↓', '→', '←', '∟', '↔', '▲', '▼',
+    ];
+    let code = ch as u32;
+    if code < 32 {
+        CTRL_GLYPHS[code as usize]
+    } else if code == 0x7F {
+        '⌂'
+    } else if ch.is_control() {
+        '·'
+    } else if matches!(ch, '\u{200B}'..='\u{200F}' | '\u{FEFF}' | '\u{00AD}') {
+        ' '
     } else {
         ch
     }

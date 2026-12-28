@@ -1610,14 +1610,8 @@ fn render_buffer_client(
 /// Maps any byte `0x00..=0xFF` to its classic visible DOS CP437 glyph (exact match with `binary edit.png`:
 /// `0x0D` -> `♪`, `0x0A` -> `◙`, `0x09` -> `○`, etc.).
 fn cp437_display_glyph(b: u8) -> char {
-    const CTRL_GLYPHS: [char; 32] = [
-        ' ', '☺', '☻', '♥', '♦', '♣', '♠', '•', '◘', '○', '◙', '♂', '♀', '♪', '♫', '☼',
-        '►', '◄', '↕', '‼', '¶', '§', '▬', '↨', '↑', '↓', '→', '←', '∟', '↔', '▲', '▼',
-    ];
-    if b < 32 {
-        CTRL_GLYPHS[b as usize]
-    } else if b == 0x7F {
-        '⌂'
+    if b < 32 || b == 0x7F {
+        crate::screen::sanitize_display_char(b as char)
     } else {
         aurora_core::cp437_to_char(b)
     }

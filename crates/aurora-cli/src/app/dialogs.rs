@@ -144,6 +144,7 @@ impl AuroraApp {
                         _ => self.set_status("Transfer cancelled"),
                     }
                 }
+                ConfirmAction::InfoDismiss => {}
                 ConfirmAction::ReplaceConfirm {
                     pattern,
                     replacement,

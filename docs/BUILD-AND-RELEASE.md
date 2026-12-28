@@ -77,7 +77,7 @@ All release scripts run the test suite (unless skipped), build a stripped/optimi
 .\scripts\release-windows.ps1
 
 # Optional custom version / target / skip tests
-.\scripts\release-windows.ps1 -Version "1.7.0" -Target "x86_64-pc-windows-msvc"
+.\scripts\release-windows.ps1 -Version "1.8.0" -Target "x86_64-pc-windows-msvc"
 .\scripts\release-windows.ps1 -Target "aarch64-pc-windows-msvc"
 ```
 Produces:
@@ -126,7 +126,7 @@ Three workflows (modeled after [matteobaccan/SocialCount](https://github.com/mat
    - Uploads compiled release binaries as GitHub Actions artifacts (14-day retention).
 2. **[`.github/workflows/release.yml`](../.github/workflows/release.yml)** — Three-stage (`prepare` → `build` → `publish`) cross-platform release pipeline:
    - **Fully automatic on `main`**: whenever `version` in `Cargo.toml` is bumped to a new version (e.g., `0.2.0` → `0.3.0`) and pushed to `main`, `prepare` automatically creates and pushes tag `vX.Y.Z` and triggers `build` + `publish` (if the tag already exists, `build` and `publish` are skipped cleanly).
-   - Also supports manual **Actions → Release → Run workflow** (rebuilds/republishes an existing tag or creates one from `Cargo.toml`) and direct tag pushes (`git tag -a v1.7.0 -m "Release v1.7.0" && git push origin v1.7.0`).
+   - Also supports manual **Actions → Release → Run workflow** (rebuilds/republishes an existing tag or creates one from `Cargo.toml`) and direct tag pushes (`git tag -a v1.8.0 -m "Release v1.8.0" && git push origin v1.8.0`).
    - Builds and packages release archives for **Windows x64** (`.zip`), **Linux x64** (`.tar.gz`), **macOS Apple Silicon arm64** (`.tar.gz`), and **macOS Intel x64** (`.tar.gz`).
    - Generates a consolidated `SHA256SUMS.txt` and publishes a GitHub Release on [https://github.com/matteobaccan/Aurora/releases](https://github.com/matteobaccan/Aurora/releases) with a formatted Downloads table.
 3. **[`.github/workflows/pages.yml`](../.github/workflows/pages.yml)** — Publishes the project website ([`docs/index.html`](index.html) and `docs/assets/`) to **GitHub Pages** at [https://matteobaccan.github.io/Aurora/](https://matteobaccan.github.io/Aurora/) on pushes touching `docs/**` (or manually via `workflow_dispatch`).

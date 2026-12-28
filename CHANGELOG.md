@@ -4,6 +4,24 @@ All notable changes to **Aurora-RS** ([https://github.com/matteobaccan/Aurora](h
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.8.0] - 2026-12-29
+
+### Added & Fixed
+- **Aurora/32 Clipboard Parity (`^:` / `^:c` Virtual Device & Interactive `Clipview`)**:
+  - Added `Buffer::reload_from_bytes`, `Buffer::to_clipboard_text`, and `BufferManager::load_bytes` (`aurora-buffer`), plus clean empty-clear handling on Win32 `set_clipboard_text("")` (`aurora-tui/src/clipboard.rs`).
+  - Added `^:` / `^:c` virtual OS clipboard support in the AML VM (`loadbuf`, `savebuf`, `insertbuf`, `saveblock`, `qualify`).
+  - Added `^:` / `^:c` virtual OS clipboard file support across Open (`Alt+E`), CLI (`a64 ^:` / `a64 ^:c`), Save (`F3` / `Save All`), Open & Insert (`Alt+I` / `^:/i`), Save As, Save Block (`<ctrl k><s>`), Export without Folds, Rename, and Compare Files.
+  - Isolated `Copy to Windows` (`<ctrl k><grey+>`) from internal named clipboards, promoted append targets to `MarkType::Line`, prevented cleared/unpopulated named clipboards from leaking OS clipboard text (`"Nothing to paste"`), synced prompt `<grey+>`/`<grey*>`/`<ctrl v>` with named clipboards, and mapped CUA `<ctrl del>` to Clear clipboard.
+  - Replaced the static clipboard popup with the authentic scrollable **`InteractiveTool::ClipView`** (`Ctrl+C`=Clear, `Ctrl+P`=Paste, `Ctrl+O`=Paste Over, `Ctrl+V`=Switch/`^:c`, `Ctrl+E`=Edit, `Esc`=Exit), guarded global `<ctrl r>`/`<ctrl e>`/key-macro interception when an interactive tool is open, and added **`Clip -> Clipboard Viewer..`**.
+- **Clean Binary-as-Text Rendering (`aurora-tui`)**:
+  - Added `sanitize_display_char` in `screen.rs` (mapping `0x00..=0x1F` & `0x7F` to 1-column CP437 glyphs, C1 controls to `'·'`, and zero-width chars to `' '`), applied across `VirtualScreen::set_cell` / `clear`, reused by `cp437_display_glyph`, and enforced as defense-in-depth in `format_present_ansi` along with wide-character cursor resync so opening binary files without `/b` never corrupts the window background or emits stray ANSI escape sequences.
+- **CLI & Prompt Parity (`aurora-cli`)**:
+  - CLI wildcards (e.g. `a64 *.rs`) now open the File Manager filtered to that pattern instead of creating a literal filename buffer.
+  - `-r<macro>` now falls back to all 74 standalone built-in macros when no external `.AML` file is present, and `-e"<key>"` simulates key events (and drains `AmlAppAction`s for AML expressions).
+  - Prompts now support `<alt q>` to cancel and `<ctrl [>` to insert literal characters (including `<shift f1>` = `NUL`, `<tab>`, `<enter>`, `<esc>`, `<backspace>`, `<ctrl a..z>`).
+- **Help → Info Dialog (`aurora-tui`, `aurora-cli`)**:
+  - Replaced `Help -> Ordering Information` with `Help -> Info`, opening a centered multi-line confirmation popup identifying Aurora-RS as the Rust rewrite of The Aurora Editor/32 v3.3 by Matteo Baccan with the repository URL (`https://github.com/matteobaccan/Aurora`). Also preserved `Clip -> Clipboard Viewer..` when loading external `MENU.AML`.
+
 ## [1.7.0] - 2026-12-27
 
 ### Added & Fixed (Milestone M26 — Reverse Search at Col 1, Undoable Cut Marks, Search-Options-Aware Occurrences/Scan, Complete `copywin` & Live `tab_width` Sync)

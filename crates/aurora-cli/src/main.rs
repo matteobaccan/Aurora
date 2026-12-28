@@ -252,7 +252,15 @@ fn main() {
     }
 
     for expr in &startup_exprs {
-        let _ = app.vm.eval_source("<cli -e>", expr, &mut app.host);
+        if expr.starts_with('<') && expr.ends_with('>') {
+            app.handle_event(aurora_tui::InputEvent::Key {
+                aml_name: expr.to_ascii_lowercase(),
+                ch: None,
+            });
+        } else {
+            let _ = app.vm.eval_source("<cli -e>", expr, &mut app.host);
+            app.drain_aml_app_actions();
+        }
     }
     for mac in &startup_macros {
         let mp = app.vm.resolve_bootpath(&format!("MACRO\\{mac}.AML"));
@@ -262,6 +270,8 @@ fn main() {
             let direct = PathBuf::from(mac);
             if direct.is_file() {
                 let _ = app.vm.eval_file(&direct, &mut app.host);
+            } else {
+                app.run_named_macro_entry(mac);
             }
         }
     }
@@ -3932,6 +3942,316 @@ mod tests {
         assert_eq!(r_ok, 1);
         app.drain_aml_app_actions();
         assert_eq!(app.host.wm.window_count(), 2);
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn aurora32_clipboard_parity_caret_colon_clipview_and_isolation() {
+        let tmp = std::env::temp_dir().join("aurora_rs_clip_parity_test");
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+        let src = tmp.join("work.txt");
+        std::fs::write(&src, "row1\nrow2\nrow3\n").unwrap();
+
+        let key = |name: &str| aurora_tui::InputEvent::Key {
+            aml_name: name.to_string(),
+            ch: None,
+        };
+        let ch_key = |c: char| aurora_tui::InputEvent::Key {
+            aml_name: format!("<{c}>"),
+            ch: Some(c),
+        };
+
+        // 1. Alt+E -> `^:` opens OS clipboard in editable Edit buffer; edit & F3 writes back and clears `changed`.
+        let mut app = AuroraApp::boot(&tmp, &tmp, std::slice::from_ref(&src), 96, 28).unwrap();
+        app.host.use_os_clipboard = false;
+        app.host.fallback_clipboard = "clip line 1\nclip line 2".to_string();
+
+        app.handle_event(key("<alt e>"));
+        for c in "^:".chars() {
+            app.handle_event(ch_key(c));
+        }
+        app.handle_event(key("<enter>"));
+        let clip_wid = app.host.wm.top_window().unwrap();
+        let clip_bid = app.host.wm.get(clip_wid).unwrap().buf_id.unwrap();
+        assert_eq!(app.vm.buffers.get(clip_bid).unwrap().name, "^:");
+        assert_eq!(app.vm.buffers.get(clip_bid).unwrap().get_text(1, 1, None), "clip line 1");
+        assert_eq!(app.vm.buffers.get(clip_bid).unwrap().get_text(2, 1, None), "clip line 2");
+        app.handle_event(key("<end>"));
+        for c in " edited".chars() {
+            app.handle_event(ch_key(c));
+        }
+        assert!(app.vm.buffers.get(clip_bid).unwrap().changed);
+        app.handle_event(key("<f3>"));
+        assert!(!app.vm.buffers.get(clip_bid).unwrap().changed);
+        assert_eq!(app.host.fallback_clipboard, "clip line 1 edited\nclip line 2");
+
+        // 2. CLI boot with `^:c` opens the OS clipboard directly.
+        let mut app_cli = AuroraApp::boot(&tmp, &tmp, &[PathBuf::from("^:c")], 96, 28).unwrap();
+        app_cli.host.use_os_clipboard = false;
+        assert_eq!(app_cli.vm.buffers.current().unwrap().name, "^:c");
+
+        // 3. Alt+I -> `^:` and Alt+E -> `^:/i` insert OS clipboard lines into active buffer.
+        let src_wid = app.host.wm.z_order_ids().iter().copied().find(|&w| w != clip_wid).unwrap();
+        app.host.wm.bring_to_front(src_wid);
+        app.sync_active_cursor();
+        let src_bid = app.host.wm.get(src_wid).unwrap().buf_id.unwrap();
+        app.goto_line_in_window(src_wid, 1);
+        app.host.fallback_clipboard = "INS_A\nINS_B".to_string();
+        app.handle_event(key("<alt i>"));
+        for c in "^:".chars() {
+            app.handle_event(ch_key(c));
+        }
+        app.handle_event(key("<enter>"));
+        assert_eq!(app.vm.buffers.get(src_bid).unwrap().get_text(2, 1, None), "INS_A");
+        assert_eq!(app.vm.buffers.get(src_bid).unwrap().get_text(3, 1, None), "INS_B");
+
+        app.handle_event(key("<alt e>"));
+        for c in "^:/i".chars() {
+            app.handle_event(ch_key(c));
+        }
+        app.handle_event(key("<enter>"));
+        assert_eq!(app.vm.buffers.get(src_bid).unwrap().get_text(2, 1, None), "INS_A");
+        assert_eq!(app.vm.buffers.get(src_bid).unwrap().line_count(), 7);
+
+        // 4. Save As -> `^:` and Save Block (`<ctrl k><s>` -> `^:`) write buffer/block to OS clipboard.
+        let save_buf_bid = app.vm.buffers.get(src_bid).unwrap().id;
+        app.perform_save_as(Path::new("^:"), false);
+        assert!(app.host.fallback_clipboard.contains("row1"));
+        assert!(!app.vm.buffers.get(save_buf_bid).unwrap().changed);
+        // Restore buffer name so subsequent ops stay neat
+        app.vm.buffers.get_mut(save_buf_bid).unwrap().name = src.to_string_lossy().to_string();
+
+        app.goto_line_in_window(src_wid, 1);
+        app.handle_event(key("<alt l>"));
+        app.handle_event(key("<alt l>"));
+        app.handle_event(key("<ctrl k>"));
+        app.handle_event(ch_key('s'));
+        for c in "^:".chars() {
+            app.handle_event(ch_key(c));
+        }
+        app.handle_event(key("<enter>"));
+        assert_eq!(app.host.fallback_clipboard, "row1");
+
+        // 5. AML VM `loadbuf "^:c"`, `savebuf "^:c"`, `saveblock "^:c"`, `insertbuf "^:c"`, `qualify "^:c"`.
+        app.host.fallback_clipboard = "VM_L1\nVM_L2".to_string();
+        let aml_clip = r#"
+            q = qualify "^:c"
+            cb = loadbuf "^:c"
+            got1 = gettext 1 20 1
+            got2 = gettext 1 20 2
+            ins_ok = insertbuf "^:c"
+            sb_ok = savebuf "^:c"
+            markline 1 1
+            sbl_ok = saveblock "^:c"
+            q + "|" + got1 + "|" + got2 + "|" + ins_ok + "|" + sb_ok + "|" + sbl_ok
+        "#;
+        let out = app
+            .vm
+            .eval_source("clip_vm_test.aml", aml_clip, &mut app.host)
+            .unwrap()
+            .to_aml_string();
+        assert_eq!(out, "^:c|VM_L1|VM_L2|1|1|1");
+        assert_eq!(app.host.fallback_clipboard, "VM_L1");
+        // Return focus to editor window
+        app.sync_active_cursor();
+
+        // 6. Copy to Windows (`<ctrl k><grey+>`) does NOT overwrite internal `named_clipboards["clip"]`.
+        app.host.wm.bring_to_front(src_wid);
+        app.sync_active_cursor();
+        app.handle_event(key("<alt u>"));
+        app.goto_line_in_window(src_wid, 1);
+        app.handle_event(key("<grey+>")); // internal "clip" = "row1"
+        assert_eq!(
+            app.named_clipboards.get("clip").unwrap().1,
+            vec!["row1".to_string()]
+        );
+        app.goto_line_in_window(src_wid, 2);
+        app.handle_event(key("<ctrl k>"));
+        app.handle_event(key("<grey+>")); // OS clipboard only = "INS_A"
+        assert_eq!(app.host.fallback_clipboard, "INS_A");
+        assert_eq!(
+            app.named_clipboards.get("clip").unwrap().1,
+            vec!["row1".to_string()]
+        );
+
+        // 7. Clear (`<ctrl grey/>`) followed by Paste (`<grey*>`) reports "Nothing to paste";
+        //    switching to empty named clipboard "beta" also reports "Nothing to paste".
+        app.handle_event(key("<ctrl grey/>"));
+        app.handle_event(key("<grey*>"));
+        assert_eq!(app.status_hint, "Nothing to paste");
+
+        let edit_clip = app.host.wm.menus.get("editClip").unwrap();
+        let cur_clip_idx = edit_clip
+            .items
+            .iter()
+            .position(|it| it.parsed.display.to_ascii_lowercase().contains("current clipboard"))
+            .unwrap();
+        let clip_view_idx = edit_clip
+            .items
+            .iter()
+            .position(|it| it.parsed.display.to_ascii_lowercase().contains("clipboard viewer"))
+            .unwrap();
+        app.execute_menu_action("editClip", cur_clip_idx);
+        app.handle_event(key("<home>"));
+        app.handle_event(key("<f6>"));
+        for c in "beta".chars() {
+            app.handle_event(ch_key(c));
+        }
+        app.handle_event(key("<enter>"));
+        assert_eq!(app.active_clip_name, "beta");
+        app.handle_event(key("<grey*>"));
+        assert_eq!(app.status_hint, "Nothing to paste");
+
+        // 8. Interactive `Clipview`: empty state, multi-line render/scroll, Ctrl+V switch to `^:c`,
+        //    Ctrl+P paste, Ctrl+E edit `^:c`, Ctrl+C clear.
+        app.execute_menu_action("editClip", clip_view_idx);
+        assert!(matches!(app.active_tool, Some(crate::macros::InteractiveTool::ClipView(_))));
+        app.render();
+        let snap_empty = app.host.screen.snapshot_text();
+        assert!(snap_empty.iter().any(|l| l.contains("(Clipboard is empty)")));
+        app.handle_event(key("<esc>"));
+        assert!(app.active_tool.is_none());
+
+        app.host.fallback_clipboard = (1..=16)
+            .map(|i| format!("os_line_{i}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        app.execute_menu_action("editClip", clip_view_idx);
+        app.handle_event(key("<ctrl v>")); // opens switcher popup with `^:c` first
+        assert!(app.popup.is_some());
+        app.handle_event(key("<enter>")); // view `^:c`
+        if let Some(crate::macros::InteractiveTool::ClipView(st)) = &app.active_tool {
+            assert!(st.is_os);
+            assert_eq!(st.lines.len(), 16);
+        } else {
+            panic!("Expected ClipView for ^:c");
+        }
+        app.handle_event(key("<ctrl pgdn>"));
+        if let Some(crate::macros::InteractiveTool::ClipView(st)) = &app.active_tool {
+            assert_eq!(st.cursor_row, 15);
+            assert!(st.scroll_row > 0);
+        } else {
+            panic!("Expected ClipView after scroll");
+        }
+        app.render();
+        let snap_os = app.host.screen.snapshot_text();
+        assert!(snap_os.iter().any(|l| l.contains("os_line_16")));
+        app.handle_event(key("<ctrl c>")); // clear OS clipboard from viewer
+        assert!(app.host.fallback_clipboard.is_empty());
+        app.handle_event(key("<esc>"));
+
+        // Ctrl+E on `^:c` opens editable buffer
+        app.host.fallback_clipboard = "EDIT_ME".to_string();
+        app.open_clipview("^:c", true);
+        app.handle_event(key("<ctrl e>"));
+        assert_eq!(app.vm.buffers.current().unwrap().name, "^:c");
+
+        // Ctrl+P paste from named clipboard via ClipView
+        app.host.wm.bring_to_front(src_wid);
+        app.sync_active_cursor();
+        app.active_clip_name = "gamma".to_string();
+        app.named_clipboards.insert(
+            "gamma".to_string(),
+            (aurora_buffer::MarkType::Stream, vec!["GAMMA_TXT".to_string()]),
+        );
+        app.goto_line_in_window(src_wid, 1);
+        app.open_clipview("gamma", false);
+        app.handle_event(key("<ctrl p>"));
+        assert!(
+            app.vm
+                .buffers
+                .get(src_bid)
+                .unwrap()
+                .get_text(1, 1, None)
+                .contains("GAMMA_TXT")
+        );
+
+        // 9. Prompt clipboard (`<grey+>` writes `named_clipboards[active_clip_name]`, `<grey*>` pastes it).
+        app.active_clip_name = "pmt".to_string();
+        app.handle_event(key("<alt e>"));
+        for c in "hello.rs".chars() {
+            app.handle_event(ch_key(c));
+        }
+        app.handle_event(key("<grey+>"));
+        assert_eq!(
+            app.named_clipboards.get("pmt").unwrap().1,
+            vec!["hello.rs".to_string()]
+        );
+        app.handle_event(key("<home>"));
+        app.handle_event(key("<f6>")); // clear prompt line
+        app.host.fallback_clipboard = "OTHER_OS".to_string();
+        app.handle_event(key("<grey*>"));
+        assert!(app.prompt.as_ref().unwrap().input.contains("hello.rs"));
+        app.handle_event(key("<esc>"));
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn binary_opened_as_text_renders_cleanly_and_cli_wildcards_prompt_keys() {
+        let tmp = std::env::temp_dir().join("aurora_rs_bin_text_and_cli_test");
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+
+        // 1. Fake binary opened WITHOUT /b (text mode) must not leak any control chars into screen.
+        let bin_path = tmp.join("fake.exe");
+        std::fs::write(&bin_path, b"MZ\x00\x01\x07\x08\x0B\x0C\x0E\x1B[31m\x7F\x90\xFF").unwrap();
+        let mut app = AuroraApp::boot(&tmp, &tmp, std::slice::from_ref(&bin_path), 96, 28).unwrap();
+        app.host.use_os_clipboard = false;
+        assert!(app.vm.buffers.current().unwrap().binary_len.is_none());
+        app.render();
+        let snap = app.host.screen.snapshot_text();
+        for row in &snap {
+            for c in row.chars() {
+                assert!(!c.is_control(), "Control char leaked into rendered screen: {c:?}");
+            }
+        }
+        assert!(snap[1].contains('←'), "ESC (0x1B) should render as CP437 '←', got: {}", snap[1]);
+        assert!(snap[1].contains('⌂'), "DEL (0x7F) should render as CP437 '⌂', got: {}", snap[1]);
+
+        // 2. CLI wildcard `*.rs` opens File Manager filtered to `*.rs` (not literal file `*.rs`).
+        std::fs::write(tmp.join("a.rs"), "fn main() {}\n").unwrap();
+        std::fs::write(tmp.join("b.txt"), "hello\n").unwrap();
+        let mut app_wc =
+            AuroraApp::boot(&tmp, &tmp, &[PathBuf::from("*.rs")], 96, 28).unwrap();
+        app_wc.host.use_os_clipboard = false;
+        assert_eq!(app_wc.active_window_kind(), Some(WindowKind::FileManager));
+        let top_fm = app_wc.host.wm.top_window().unwrap();
+        assert_eq!(app_wc.fmgr_windows.get(&top_fm).unwrap().filter.as_deref(), Some("*.rs"));
+
+        // 3. Prompt `<alt q>` cancels prompt and `<ctrl [>` + `<tab>` inserts literal '\t'.
+        app.handle_event(key("<alt e>"));
+        assert!(app.prompt.is_some());
+        app.handle_event(key("<alt q>"));
+        assert!(app.prompt.is_none());
+
+        app.handle_event(key("<alt e>"));
+        app.handle_event(key("<ctrl [>"));
+        app.handle_event(key("<tab>"));
+        assert_eq!(app.prompt.as_ref().unwrap().input, "\t");
+        app.handle_event(key("<alt q>"));
+
+        // 4. Help -> Info replaces Ordering Information and opens multi-line confirmation popup.
+        let edit_help = app.host.wm.menus.get("editHelp").unwrap();
+        assert!(!edit_help.items.iter().any(|it| it.parsed.display.to_ascii_lowercase().contains("ordering information")));
+        let info_idx = edit_help
+            .items
+            .iter()
+            .position(|it| it.parsed.display.replace('&', "").trim().eq_ignore_ascii_case("info"))
+            .unwrap();
+        app.execute_menu_action("editHelp", info_idx);
+        assert!(app.confirm.is_some());
+        let cf_msg = app.confirm.as_ref().unwrap().message.clone();
+        assert!(cf_msg.contains("Matteo Baccan"));
+        assert!(cf_msg.contains("https://github.com/matteobaccan/Aurora"));
+        app.render();
+        let snap_info = app.host.screen.snapshot_text();
+        assert!(snap_info.iter().any(|l| l.contains("Matteo Baccan")));
+        assert!(snap_info.iter().any(|l| l.contains("https://github.com/matteobaccan/Aurora")));
+        app.handle_event(key("<enter>"));
+        assert!(app.confirm.is_none());
 
         let _ = std::fs::remove_dir_all(&tmp);
     }

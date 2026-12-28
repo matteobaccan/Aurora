@@ -1,6 +1,6 @@
 # Aurora-RS User Guide
 
-Complete reference for using **Aurora-RS v1.7.0** (64-bit executable **`a64`** / **`a64.exe`**, [https://github.com/matteobaccan/Aurora](https://github.com/matteobaccan/Aurora)), the cross-platform Rust rewrite of **The Aurora Editor/32 v3.3**.
+Complete reference for using **Aurora-RS v1.8.0** (64-bit executable **`a64`** / **`a64.exe`**, [https://github.com/matteobaccan/Aurora](https://github.com/matteobaccan/Aurora)), the cross-platform Rust rewrite of **The Aurora Editor/32 v3.3**.
 
 ---
 
@@ -133,6 +133,10 @@ Aurora-RS replicates Aurora/32's exact full-screen maximized layout (**no outer 
 | `Grey+` / `Ctrl+Ins` / `Ctrl+C` | Copy mark (or current line) to internal + OS system clipboard |
 | `Grey-` / `Shift+Del` | Cut mark (or current line) to clipboard |
 | `Grey*` / `Shift+Ins` / `Ctrl+V` | Paste from OS system / internal clipboard |
+| `Ctrl+K` then `Grey+` / `Grey*` | Copy to / Paste from OS system clipboard without overwriting internal named clipboard |
+| `Ctrl+Grey/` | Clear active clipboard |
+| `Alt+E` → `^:` or `^:c` (or `a64 ^:`) | Open the OS system clipboard directly as an editable Edit buffer (`F3` saves back, `Alt+I` → `^:` inserts, `Save As` / `Save Block` → `^:` writes) |
+| `F10` → `Clip` → `Clipboard Viewer..` (or `Ctrl+F12` → `Clipview`) | Open interactive scrollable Clipboard Viewer (`Ctrl+C`=Clear, `Ctrl+P`=Paste, `Ctrl+O`=Paste Over, `Ctrl+V`=Switch Clipboard / `^:c`, `Ctrl+E`=Edit, `Esc`=Exit) |
 | `F3` | Save current buffer |
 | `Ctrl+X` | Save and close active window |
 | `Alt+Q` | Close active window (**prompts `Yes`/`No`/`Cancel` if modified**) |

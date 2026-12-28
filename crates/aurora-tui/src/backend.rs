@@ -105,28 +105,7 @@ impl TerminalBackend for AnsiTerminalBackend {
     }
 
     fn present(&mut self, diffs: &[CellDiff], cursor: Option<(u16, u16)>) -> Result<()> {
-        let mut buf = String::with_capacity(diffs.len() * 12 + 32);
-        let mut last_attr: Option<ColorAttr> = None;
-        let mut last_pos: Option<(u16, u16)> = None;
-
-        buf.push_str("\x1b[?25l");
-        for d in diffs {
-            let contiguous = last_pos == Some((d.x.saturating_sub(1), d.y)) && d.x > 0;
-            if !contiguous {
-                buf.push_str(&format!("\x1b[{};{}H", d.y + 1, d.x + 1));
-            }
-            if last_attr != Some(d.cell.attr) {
-                buf.push_str(&vga_attr_to_truecolor_sgr(d.cell.attr));
-                last_attr = Some(d.cell.attr);
-            }
-            buf.push(d.cell.ch);
-            last_pos = Some((d.x, d.y));
-        }
-
-        if let Some((cx, cy)) = cursor {
-            buf.push_str(&format!("\x1b[{};{}H\x1b[?25h", cy + 1, cx + 1));
-        }
-
+        let buf = format_present_ansi(diffs, cursor);
         let mut out = io::stdout().lock();
         out.write_all(buf.as_bytes())
             .and_then(|_| out.flush())
@@ -146,6 +125,54 @@ impl TerminalBackend for AnsiTerminalBackend {
             .and_then(|_| out.flush())
             .map_err(|e| aurora_core::AuroraError::Io(e.to_string()))
     }
+}
+
+/// Formats a batch of differential cell updates into a TrueColor ANSI escape sequence string.
+/// Sanitizes control/zero-width glyphs and resets cursor tracking after potentially wide characters
+/// so binary data never corrupts the terminal background or shifts columns.
+pub fn format_present_ansi(diffs: &[CellDiff], cursor: Option<(u16, u16)>) -> String {
+    let mut buf = String::with_capacity(diffs.len() * 12 + 32);
+    let mut last_attr: Option<ColorAttr> = None;
+    let mut last_pos: Option<(u16, u16)> = None;
+
+    buf.push_str("\x1b[?25l");
+    for d in diffs {
+        let contiguous = last_pos == Some((d.x.saturating_sub(1), d.y)) && d.x > 0;
+        if !contiguous {
+            buf.push_str(&format!("\x1b[{};{}H", d.y + 1, d.x + 1));
+        }
+        if last_attr != Some(d.cell.attr) {
+            buf.push_str(&vga_attr_to_truecolor_sgr(d.cell.attr));
+            last_attr = Some(d.cell.attr);
+        }
+        let ch = crate::screen::sanitize_display_char(d.cell.ch);
+        buf.push(ch);
+        last_pos = if is_potentially_wide(ch) {
+            None
+        } else {
+            Some((d.x, d.y))
+        };
+    }
+
+    if let Some((cx, cy)) = cursor {
+        buf.push_str(&format!("\x1b[{};{}H\x1b[?25h", cy + 1, cx + 1));
+    }
+    buf
+}
+
+#[inline]
+fn is_potentially_wide(ch: char) -> bool {
+    matches!(
+        ch as u32,
+        0x1100..=0x115F
+            | 0x2E80..=0x9FFF
+            | 0xAC00..=0xD7A3
+            | 0xF900..=0xFAFF
+            | 0xFE10..=0xFE6F
+            | 0xFF00..=0xFF60
+            | 0xFFE0..=0xFFE6
+            | 0x1F000..=0x1FFFF
+    )
 }
 
 /// Converte un attributo colore VGA a 16 colori di Aurora nella sequenza SGR ANSI standard.
