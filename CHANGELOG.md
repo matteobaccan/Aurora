@@ -39,6 +39,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - **AML Window & Menu Bridge (`lib.aml`, `app/host.rs`, `parser.rs`)**: wired `maximize`, `minimize`, `restore`, `max?`, `min?`, `toolbar`, `winlist` (interactive modal switcher), `gotomenu`, `gotobar`, and `gotobar2` directly to `WindowManager`.
 - **AML File Manager & Key Macro Bridge (`lib.aml`, `app/host.rs`, `app/mod.rs`)**: added `FmgrMirror`, `AmlAppAction`, `sync_fmgr_mirror()`, and `drain_aml_app_actions()` bridging `fgetfile`/`fmark`/`fmark?`/`fsort`/`fgetsort`/`fgetopt`/`fup`/`fupdate`/`fbreak` and `assignkey`/`erasekey`/`playkey`/`savekey`/`openkey` (with disk persistence and recursion-guarded replay).
 
+### Added & Fixed (Milestone M32 — Included in `v1.7.0`)
+- **Final `LIB.X` Micro-Tail Closure (`parser.rs`, `lib.aml`, `app/host.rs`, `app/mod.rs`)**: wired AML `nexthist`/`prevhist`/`pophistory`/`askhistory` (interactive modal list picker), multi-window `savedesk`/`opendesk`/`restoredesk`, `sizekey`, `pankey`, `setdraw`, and `submenu`, and documented intentional 1998 DOS/hardware exclusions in spec `30`.
+- **Binary Rename (`aurora` → `a64`)**: renamed the 64-bit CLI executable to `a64` (`a64.exe` on Windows, `a64` on Linux/macOS) across Cargo, `build.rs`, `aurora.rc`, workflows, release scripts, and documentation (mirroring the classic 32-bit `a.exe`).
+
 ## [1.6.0] - 2026-12-27
 
 ### Added & Fixed (Milestone M25 — Real Host UI Built-Ins, Extended Shift Stream Marks, Goto Column & FMGR Batch Open)

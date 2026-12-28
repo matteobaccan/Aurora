@@ -1525,6 +1525,8 @@ fn is_zero_arg_builtin(name: &str) -> bool {
             | "__fmgr_getopt"
             | "__fmgr_getfile"
             | "__fmgr_break"
+            | "__win_sizekey"
+            | "__win_pankey"
     )
 }
 
@@ -1781,6 +1783,8 @@ pub fn builtin_and_lib_function_names() -> HashSet<String> {
         "__fmgr_up", "__fmgr_update", "__fmgr_mark", "__fmgr_is_marked", "__fmgr_sort",
         "__fmgr_getsort", "__fmgr_getopt", "__fmgr_getfile", "__fmgr_break",
         "__key_assign", "__key_erase", "__key_play", "__key_save", "__key_open",
+        "__win_sizekey", "__win_pankey", "__win_setdraw", "__ui_submenu", "__ui_list_popup",
+        "__desk_save", "__desk_open",
     ];
     NAMES.iter().map(|s| s.to_string()).collect()
 }

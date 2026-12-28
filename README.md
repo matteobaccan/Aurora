@@ -26,7 +26,7 @@ It faithfully reproduces Aurora/32's borderless full-screen TUI, exact VGA color
 - **Complete Reconstructed Menus (`MENU.AML`)**: all 22 pulldown menus (`EditMen` & `FmgrMen`) built directly into the binary (with solid black drop shadows) and seamlessly merged with any external `MENU.AML`.
 - **Full AML & `LIB.X` Compatibility**: parses all **147 real compilable `.AML` files** from Aurora/32 v3.3, includes a complete clean-room open-source reconstruction of `LIB.X` (`lib.aml`), and executes real classic macros (`MAIN.AML`, `SIEVE.AML`, `TRIMLINE.AML`).
 - **Zero External Crate Dependencies**: built strictly on the Rust standard library (`std`) plus minimal native OS FFI (`kernel32.dll`/`user32.dll` on Windows, `stty`/`pbcopy`/`wl-copy` on Unix/macOS) for fast, offline-reproducible builds.
-- **Complete Aurora/32 v3.3 Parity + 74-Macro Suite (v1.7.0)**: built-in syntax highlighting for **22 language families** (Rust, C/C++, Java/Go/C#, Python, JS/TS, HTML/XML, CSS, JSON, YAML, TOML/INI, SQL, Markdown, Shell, AML, Diff, Clipper/xBase, Assembly, Pascal/Delphi, COBOL, Fortran, Lisp/Scheme, Makefile) + live Syntax Switcher + all 26 `SYN/*.AML`, all 5 classic palettes + Monochrome, exact 20-menu collision-free routing, complete interactive Configuration Hub (`CFG/*.AML`, including `CFGEDIT2` & `CFGDELIM`) + full `CONFIG.AML` hydration + `aurora.cfg` + `aurora.hst` + `aurora.mac` (`SaveMac`) + `DefExt` + `TruncLength` + `BootOpt` (`f`/`n`/`d`/`o`/`t`) + all `CONFIG.AML` editing behaviors (`MultCopy`/`CurHigh`/`CopyLine`/`DelLine`/`ClipLine`/`BakOvl`/`InsAbove`/`EnterIns`/`EnterOvl`/`OpenOpt`/`TabOpt` real, visible `'○'`, overstrike `'o'`, outdent `'h'`/`FormatOpt` multi-paragraph `'k'`/`'r'`/`'j'`/`EOTLine`/`ExitOpen`/`ConTch`/`LineDlm`/`NameStyle`), paired `oncomment` (`<!-- -->`/`{}`/`/* */`), unmarked auto-paragraph `<alt r>`/`<alt y>` reformat, full `TRAN.AML` immediate & `*`-delimited translation engine with hot-reload, 11-language international `Longdate`, optional modified-line highlighting, all 13 per-window `WindowSettings` + 2-key `<ctrl k/o/q>` chords, full `MOUSE.AML` drag marking, `MouMarkD` double-click, `<ltriple>` word mark & hex click, `Replace`/`Append`/`Cancel` save conflict dialog, 16-command undoable Folding with automatic `FoldSign` save/reload, Bookmarks, Named Multi-Clipboard, Split Hex View with nibble editing (`Alt+H` + `Tab`), paginated Print Engine, full editable Prompt (`<tab>` completion, clipboard `<alt c>`/`<grey+>`/`<grey*>`, History Popup), complete international File Manager (`fmgr_name_case`, Fixed/Variable layout, `DateOpt`/`TimeOpt`/`ThousandSep`, `FmgrOpt` `h`/`d`, reverse sort toggle, `<ctrl enter>`), MDI Pan/Minimize/Ruler/Synch/HScroll/Session (`Default.prj`), **all 74 standalone built-in macros** (`Calcpad`, `Calendar`, `Calen4`, `Clock`, `Clrchart`, `Stopwtch`, `Alarm` with live alerts, `Globrepl`, `Where`, `Sweep`, `Compress`, `Drawbox`, `Sumblock`, `BeautyCode`, `Slang`, `Repkey`, `Openword`, `Caseword`, `Quote`, `Joinfixed`, `TranEdit`, `Vcursor`, `Winclock`, `ZapEm`, `Dlgdemo`, ...), `<ctrl space>` buffer word completion, `<shift f10>`/`<shift f11>` compile/run active AML buffer, interactive **AML Dialog Builder** bridge (`LIB.X` -> TUI), **all 7/7 live Keyboard Styles** (`Aurora`/`CUA`/`Brief`/`WordStar`/`QEdit`/`MultiEdit`/`WordPerfect`), Diff (`--diff`), File Watcher, Git integration, and Large-File fast path.
+- **Complete Aurora/32 v3.3 Portable Parity + 74-Macro Suite (v1.7.0, 64-bit `a64`)**: built-in syntax highlighting for **22 language families** (Rust, C/C++, Java/Go/C#, Python, JS/TS, HTML/XML, CSS, JSON, YAML, TOML/INI, SQL, Markdown, Shell, AML, Diff, Clipper/xBase, Assembly, Pascal/Delphi, COBOL, Fortran, Lisp/Scheme, Makefile) + live Syntax Switcher + all 26 `SYN/*.AML`, all 5 classic palettes + Monochrome, exact 20-menu collision-free routing, complete interactive Configuration Hub (`CFG/*.AML`, including `CFGEDIT2` & `CFGDELIM`) + full `CONFIG.AML` hydration + `aurora.cfg` + `aurora.hst` + `aurora.mac` (`SaveMac`) + `DefExt` + `TruncLength` + `BootOpt` (`f`/`n`/`d`/`o`/`t`) + all `CONFIG.AML` editing behaviors (`MultCopy`/`CurHigh`/`CopyLine`/`DelLine`/`ClipLine`/`BakOvl`/`InsAbove`/`EnterIns`/`EnterOvl`/`OpenOpt`/`TabOpt` real, visible `'○'`, overstrike `'o'`, outdent `'h'`/`FormatOpt` multi-paragraph `'k'`/`'r'`/`'j'`/`EOTLine`/`ExitOpen`/`ConTch`/`LineDlm`/`NameStyle`), paired `oncomment` (`<!-- -->`/`{}`/`/* */`), unmarked auto-paragraph `<alt r>`/`<alt y>` reformat, full `TRAN.AML` immediate & `*`-delimited translation engine with hot-reload, 11-language international `Longdate`, optional modified-line highlighting, all 13 per-window `WindowSettings` + 2-key `<ctrl k/o/q>` chords, full `MOUSE.AML` drag marking, `MouMarkD` double-click, `<ltriple>` word mark & hex click, `Replace`/`Append`/`Cancel` save conflict dialog, 16-command undoable Folding with automatic `FoldSign` save/reload, Bookmarks, Named Multi-Clipboard, Split Hex View with nibble editing (`Alt+H` + `Tab`), paginated Print Engine, full editable Prompt (`<tab>` completion, clipboard `<alt c>`/`<grey+>`/`<grey*>`, History Popup), complete international File Manager (`fmgr_name_case`, Fixed/Variable layout, `DateOpt`/`TimeOpt`/`ThousandSep`, `FmgrOpt` `h`/`d`, reverse sort toggle, `<ctrl enter>`), MDI Pan/Minimize/Ruler/Synch/HScroll/Session (`Default.prj`), **all 74 standalone built-in macros** (`Calcpad`, `Calendar`, `Calen4`, `Clock`, `Clrchart`, `Stopwtch`, `Alarm` with live alerts, `Globrepl`, `Where`, `Sweep`, `Compress`, `Drawbox`, `Sumblock`, `BeautyCode`, `Slang`, `Repkey`, `Openword`, `Caseword`, `Quote`, `Joinfixed`, `TranEdit`, `Vcursor`, `Winclock`, `ZapEm`, `Dlgdemo`, ...), `<ctrl space>` buffer word completion, `<shift f10>`/`<shift f11>` compile/run active AML buffer, full `LIB.X` → TUI bridge (nested interactive `askbox`/`msgbox`/`yncbox`/`popup`/`pickfile`/`getdialog` with `listbox`, custom `button`s, `whenselect`/`whenenter`, window/menu/FMGR/key-macro/history/desktop bridges), mouse-draggable modal dialogs, **all 7/7 live Keyboard Styles** (`Aurora`/`CUA`/`Brief`/`WordStar`/`QEdit`/`MultiEdit`/`WordPerfect`), Diff (`--diff`), File Watcher, Git integration, and Large-File fast path — verified by **70 automated tests** and **147/147 compilable `.AML` files**. See [Intentional 1998 Exclusions](docs/specs/30-FINAL-LIBX-TAIL-AND-INTENTIONAL-EXCLUSIONS-SPEC.md) for DOS/hardware items deliberately not ported.
 
 ---
 
@@ -35,47 +35,47 @@ It faithfully reproduces Aurora/32's borderless full-screen TUI, exact VGA color
 ### Launch Interactive File Manager
 ```bash
 # Open the interactive File Manager in the current directory
-aurora
+a64
 
 # Open the File Manager in a specific directory
-aurora /path/to/folder
+a64 /path/to/folder
 ```
 
 ### Open Files Directly (Text, Line Jump, or Binary `/b<N>`)
 ```bash
-aurora README.md
-aurora src/main.rs:42
-aurora README.md/b16          # Fixed-record 16-byte binary mode with CP437 glyphs
-aurora file1.rs file2.rs
+a64 README.md
+a64 src/main.rs:42
+a64 README.md/b16          # Fixed-record 16-byte binary mode with CP437 glyphs
+a64 file1.rs file2.rs
 ```
 
 ### Run & Inspect AML Scripts
 ```bash
 # Run an AML macro and print its return value (alias: -x)
-aurora --run SIEVE.AML
+a64 --run SIEVE.AML
 
 # Evaluate an AML expression inline (alias: -c)
-aurora --eval "upcase 'aurora'"
+a64 --eval "upcase 'aurora'"
 
 # Boot an Aurora/32 installation directory (loads MAIN.AML, MENU.AML, COLOR.AML, ...)
-aurora --boot /path/to/aurora-aml-dir
+a64 --boot /path/to/aurora-aml-dir
 
 # Parse-check a single .AML file or every .AML file in a directory tree
-aurora --parse MENU.AML
-aurora --parse-dir /path/to/aurora-aml-dir
+a64 --parse MENU.AML
+a64 --parse-dir /path/to/aurora-aml-dir
 
 # Inspect a classic COLOR.AML palette (all 74 VGA slots)
-aurora --palette /path/to/COLOR.AML
+a64 --palette /path/to/COLOR.AML
 
 # Dump a rendered ANSI TrueColor TUI frame (or plain-text --preview) and exit
-aurora --render README.md
-aurora --preview README.md
+a64 --render README.md
+a64 --preview README.md
 
 # Launch synchronized side-by-side Diff view
-aurora --diff file1.rs file2.rs
+a64 --diff file1.rs file2.rs
 
 # Restore a saved desktop or project file (alias: -p)
-aurora --desk default.dsk
+a64 --desk default.dsk
 ```
 
 ---
@@ -91,7 +91,7 @@ aurora --desk default.dsk
 | AML Compiler & VM | `aurora-aml` | Preprocessor (`#if`, `#exec`, `include`), lexer, AST parser, object-oriented runtime VM (`object`, `event`, `key`, `menu`, `menubar`, `databuf`), file I/O, shell capture, clipboard, verified against all 147 original compilable `.AML` files |
 | `LIB.X` Open Replacement | `aurora-lib` | Complete clean-room open-source reconstruction of Aurora's 10-object hierarchy (`prf`, `a`, `mon`, `win`, `prompt`, `popup`, `dialog`, `edit_fmgr`, `fmgr`, `edit`), all 15 `on*` hooks, and ~114 library functions |
 | Cross-Platform TUI | `aurora-tui` | Double-buffered virtual screen, borderless maximized + MDI window manager, 22 reconstructed built-in menus (`EditMen`/`FmgrMen`), floating `Prompt`/`Confirm`/`Macro List` dialogs, zero-dependency OS clipboard, native raw-mode terminal driver (Win32 Console API + Unix/macOS `stty`) |
-| CLI & Interactive App | `aurora-cli` | `aurora` executable with embedded icon & `VERSIONINFO` on Windows, interactive File Manager with drive bar & batch ops, full `KBD.AML` editor (`Ctrl+Left`/`Right` ±5 chars, two-press marks, unsaved-exit confirmation, `SCAN`, `isearch`, `findo`, key macros, `TRAN.AML`, desktop persistence) |
+| CLI & Interactive App | `aurora-cli` | `a64` executable with embedded icon & `VERSIONINFO` on Windows, interactive File Manager with drive bar & batch ops, full `KBD.AML` editor (`Ctrl+Left`/`Right` ±5 chars, two-press marks, unsaved-exit confirmation, `SCAN`, `isearch`, `findo`, key macros, `TRAN.AML`, desktop persistence) |
 
 ---
 
@@ -140,11 +140,11 @@ Aurora/
 │   ├── aurora-aml/          # AML preprocessor, lexer, AST parser, and VM
 │   ├── aurora-lib/          # Clean-room open-source LIB.X reconstruction (lib.aml)
 │   ├── aurora-tui/          # Virtual screen, borderless/MDI windows, 22 menus, dialogs, clipboard, raw terminal I/O
-│   └── aurora-cli/          # `aurora` binary, File Manager, interactive app, SCAN/TRAN/Desktop, Windows .rc/build.rs
+│   └── aurora-cli/          # `a64` (64-bit) binary, File Manager, interactive app, SCAN/TRAN/Desktop, Windows .rc/build.rs
 ├── docs/
 │   ├── USER-GUIDE.md        # End-user guide
 │   ├── BUILD-AND-RELEASE.md # Build, packaging, and CI/CD guide
-│   └── specs/               # Full technical specifications (00–07)
+│   └── specs/               # Full technical specifications (00–30)
 ├── scripts/                 # Release packaging scripts for Windows, macOS, and Linux
 ├── .github/workflows/       # GitHub Actions CI & automated release workflows
 ├── CHANGELOG.md

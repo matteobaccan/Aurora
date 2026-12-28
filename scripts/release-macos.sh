@@ -51,10 +51,10 @@ if [[ "$UNIVERSAL" -eq 1 ]]; then
   cargo build --release --target aarch64-apple-darwin -p aurora-cli
   cargo build --release --target x86_64-apple-darwin -p aurora-cli
   ARCH_LABEL="universal"
-  BIN_PATH="$DIST_DIR/aurora-universal"
+  BIN_PATH="$DIST_DIR/a64-universal"
   lipo -create \
-    "target/aarch64-apple-darwin/release/aurora" \
-    "target/x86_64-apple-darwin/release/aurora" \
+    "target/aarch64-apple-darwin/release/a64" \
+    "target/x86_64-apple-darwin/release/a64" \
     -output "$BIN_PATH"
   chmod +x "$BIN_PATH"
 else
@@ -76,7 +76,7 @@ else
   fi
   echo "Building macOS release binary for $TARGET..."
   cargo build --release --target "$TARGET" -p aurora-cli
-  BIN_PATH="target/$TARGET/release/aurora"
+  BIN_PATH="target/$TARGET/release/a64"
 fi
 
 PKG_NAME="aurora-rs-v${VERSION}-macos-${ARCH_LABEL}"
@@ -84,9 +84,9 @@ STAGE_DIR="$DIST_DIR/$PKG_NAME"
 rm -rf "$STAGE_DIR"
 mkdir -p "$STAGE_DIR/docs" "$STAGE_DIR/assets"
 
-cp "$BIN_PATH" "$STAGE_DIR/aurora"
-chmod +x "$STAGE_DIR/aurora"
-strip -x "$STAGE_DIR/aurora" || true
+cp "$BIN_PATH" "$STAGE_DIR/a64"
+chmod +x "$STAGE_DIR/a64"
+strip -x "$STAGE_DIR/a64" || true
 [[ "$UNIVERSAL" -eq 1 ]] && rm -f "$BIN_PATH"
 
 cp README.md LICENSE CHANGELOG.md "$STAGE_DIR/"

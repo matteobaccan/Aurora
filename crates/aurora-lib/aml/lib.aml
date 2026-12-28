@@ -129,6 +129,7 @@ function addhistory (histname str)
                 set ("_histlist_" + histname) (str + "\n" + all) "prf"
             end
         end
+        set ("_histidx_" + histname) 0 "prf"
         set "_last_histname" histname "prf"
     end
     return str
@@ -145,18 +146,74 @@ function gethiststr (histname)
 end
 
 function nexthist (histname)
-    return gethiststr histname
+    all = lookup ("_histlist_" + histname) "prf"
+    if not all then
+        return ""
+    end
+    arr = splitstr "\n" all
+    n = length arr
+    if n == 0 then
+        return ""
+    end
+    idx = lookup ("_histidx_" + histname) "prf"
+    idx = (if? idx idx 0) + 1
+    if idx > n then
+        idx = 1
+    end
+    set ("_histidx_" + histname) idx "prf"
+    return arr[idx]
 end
 
 function prevhist (histname)
-    return gethiststr histname
+    all = lookup ("_histlist_" + histname) "prf"
+    if not all then
+        return ""
+    end
+    arr = splitstr "\n" all
+    n = length arr
+    if n == 0 then
+        return ""
+    end
+    idx = lookup ("_histidx_" + histname) "prf"
+    idx = if? idx idx 0
+    if idx <= 1 then
+        idx = n
+    else
+        idx = idx - 1
+    end
+    set ("_histidx_" + histname) idx "prf"
+    return arr[idx]
 end
 
 function pophistory (histname)
-    return gethiststr histname
+    all = lookup ("_histlist_" + histname) "prf"
+    if not all then
+        return ""
+    end
+    arr = splitstr "\n" all
+    n = length arr
+    if n == 0 then
+        return ""
+    end
+    top = arr[1]
+    rest = ""
+    for i = 2 to n do
+        if i > 2 then
+            rest = rest + "\n"
+        end
+        rest = rest + arr[i]
+    end
+    set ("_histlist_" + histname) rest "prf"
+    set ("_hist_" + histname) (if? (n >= 2) arr[2] "") "prf"
+    set ("_histidx_" + histname) 0 "prf"
+    return top
 end
 
 function askhistory (histname title)
+    all = lookup ("_histlist_" + histname) "prf"
+    if all and __ui_has_modal then
+        return __ui_list_popup (if? title title histname) all
+    end
     return gethiststr histname
 end
 
@@ -214,31 +271,13 @@ function enddesk
 end
 
 function savedesk (file)
-    target = if? file file (bootpath "default.dsk")
-    h = openfile target "w"
-    if h then
-        bname = getbufname
-        if bname then
-            writefile h ("file=" + bname + "\n")
-        end
-        closefile h
-        return 1
-    end
-    return 0
+    target = if? file file (bootpath "default.prj")
+    return __desk_save target
 end
 
 function opendesk (file)
-    target = if? file file (bootpath "default.dsk")
-    if file? target then
-        h = openfile target "r"
-        if h then
-            data = readfile h 65536
-            closefile h
-            set "_desk_loaded" data "prf"
-            return 1
-        end
-    end
-    return 0
+    target = if? file file (bootpath "default.prj")
+    return __desk_open target
 end
 
 function restoredesk (file)
@@ -525,15 +564,15 @@ function sizewin (x1 y1 x2 y2)
 end
 
 function sizekey
-    return 1
+    return __win_sizekey
 end
 
 function pankey
-    return 1
+    return __win_pankey
 end
 
 function setdraw (flag)
-    return 1
+    return __win_setdraw (if? (arg >= 1) flag -1)
 end
 
 function nextwindow
@@ -587,7 +626,7 @@ function popup (name x y)
 end
 
 function submenu (name)
-    return 1
+    return __ui_submenu (if? name name "")
 end
 
 //--------------------------------------------------------------------

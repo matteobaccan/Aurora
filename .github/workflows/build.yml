@@ -47,6 +47,6 @@ jobs:
         with:
           name: aurora-rs-${{ runner.os }}
           path: |
-            target/release/aurora
-            target/release/aurora.exe
+            target/release/a64
+            target/release/a64.exe
           if-no-files-found: ignore

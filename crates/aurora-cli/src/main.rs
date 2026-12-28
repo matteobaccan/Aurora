@@ -2,7 +2,7 @@
 // https://github.com/matteobaccan/Aurora
 // SPDX-License-Identifier: MIT
 
-//! Binario principale `aurora` — editor console multipiattaforma compatibile con Aurora/32 v3.3.
+//! Binario principale `a64` — editor console multipiattaforma compatibile con Aurora/32 v3.3.
 //!
 //! - Avviato senza argomenti apre il **File Manager** nella cartella corrente (stile classico Aurora).
 //! - Avviato con file (anche `file:line`) apre direttamente le finestre **Edit** con syntax highlighting.
@@ -412,12 +412,12 @@ fn detect_bootpath(cwd: &Path) -> PathBuf {
 
 fn print_usage() {
     println!("Aurora-RS {} — The Aurora Editor/32 v3.3 rewrite in Rust", env!("CARGO_PKG_VERSION"));
-    println!("Usage: aurora [OPTIONS] [FILES/DIRS...]");
+    println!("Usage: a64 [OPTIONS] [FILES/DIRS...]");
     println!();
     println!("Interactive modes:");
-    println!("  aurora                        Launch interactive File Manager in current directory");
-    println!("  aurora <dir>                  Launch interactive File Manager in <dir>");
-    println!("  aurora <file[:line]> [...]    Open one or more files in MDI Edit windows");
+    println!("  a64                        Launch interactive File Manager in current directory");
+    println!("  a64 <dir>                  Launch interactive File Manager in <dir>");
+    println!("  a64 <file[:line]> [...]    Open one or more files in MDI Edit windows");
     println!("  --aml-dir, --bootpath <dir>   Load MAIN.AML, MENU.AML, COLOR.AML, SYNTAX.AML from <dir>");
     println!("  --desk, -p <file.dsk|prj>     Restore windows from a desktop or project file");
     println!("  --diff <file1> <file2>        Launch synchronized side-by-side Diff view");
@@ -3805,6 +3805,133 @@ mod tests {
                 .text
                 .contains("HI")
         );
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn m32_final_libx_tail_history_desktop_sizekey_pankey_setdraw_and_submenu() {
+        let tmp = std::env::temp_dir().join("aurora_rs_m32_test");
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+
+        let fa = tmp.join("a.txt");
+        let fb = tmp.join("b.txt");
+        std::fs::write(&fa, "alpha\n").unwrap();
+        std::fs::write(&fb, "beta\n").unwrap();
+        let desk = tmp.join("m32.prj");
+        let desk_str = desk.to_string_lossy().replace('\\', "/");
+
+        let mut app = AuroraApp::boot(&tmp, &tmp, std::slice::from_ref(&fa), 96, 28).unwrap();
+        app.host.use_os_clipboard = false;
+        let _ = app.open_edit_file(&fb);
+        assert_eq!(app.host.wm.window_count(), 2);
+
+        // 1. Prompt history (`addhistory`, `nexthist`, `prevhist`, `askhistory`, `pophistory`)
+        app.host
+            .modal_scripted_events
+            .extend([key("<down>"), key("<enter>")]);
+        let aml_hist = r#"
+            object edit
+            function run_m32_hist
+                addhistory "m32h" "first"
+                addhistory "m32h" "second"
+                addhistory "m32h" "third"
+                n1 = nexthist "m32h"
+                n2 = nexthist "m32h"
+                p1 = prevhist "m32h"
+                ask = askhistory "m32h" "History"
+                pop1 = pophistory "m32h"
+                top = gethiststr "m32h"
+                return n1 + "|" + n2 + "|" + p1 + "|" + ask + "|" + pop1 + "|" + top
+            end
+        "#;
+        app.vm
+            .eval_source("m32_hist.aml", aml_hist, &mut app.host)
+            .unwrap();
+        let hist_res = app
+            .vm
+            .invoke_on_object("edit", "run_m32_hist", vec![], &mut app.host)
+            .unwrap()
+            .unwrap()
+            .to_aml_string();
+        assert_eq!(hist_res, "third|second|third|second|third|second");
+
+        // 2. `sizekey`, `pankey`, `setdraw 2`, `submenu "editBlock"`
+        let aml_ui = r#"
+            object edit
+            function run_m32_ui
+                sizekey
+                pankey
+                setdraw 2
+                return submenu "editBlock"
+            end
+        "#;
+        app.vm
+            .eval_source("m32_ui.aml", aml_ui, &mut app.host)
+            .unwrap();
+        let sub_ok = app
+            .vm
+            .invoke_on_object("edit", "run_m32_ui", vec![], &mut app.host)
+            .unwrap()
+            .unwrap()
+            .to_int();
+        assert_eq!(sub_ok, 1);
+        app.drain_aml_app_actions();
+        assert!(app.kbd_move_size_mode);
+        assert!(app.pan_mode);
+        assert_eq!(app.line_draw, crate::linedraw::LineDrawStyle::Double);
+        assert_eq!(
+            app.host
+                .wm
+                .active_menu
+                .as_ref()
+                .and_then(|m| m.active_menu_name.as_deref()),
+            Some("editBlock")
+        );
+
+        // 3. Multi-window desktop round-trip (`savedesk` / `opendesk` / `restoredesk`)
+        let aml_desk = format!(
+            r#"
+            object edit
+            function run_save
+                return savedesk "{desk_str}"
+            end
+            function run_open
+                return opendesk "{desk_str}"
+            end
+            function run_restore
+                return restoredesk "{desk_str}"
+            end
+        "#
+        );
+        app.vm
+            .eval_source("m32_desk.aml", &aml_desk, &mut app.host)
+            .unwrap();
+        let s_ok = app
+            .vm
+            .invoke_on_object("edit", "run_save", vec![], &mut app.host)
+            .unwrap()
+            .unwrap()
+            .to_int();
+        assert_eq!(s_ok, 1);
+        app.drain_aml_app_actions();
+        assert!(desk.is_file());
+
+        // Close all windows, then restore via `restoredesk`
+        for wid in app.host.wm.z_order_ids().to_vec() {
+            app.host.wm.destroy_window(wid);
+        }
+        assert_eq!(app.host.wm.window_count(), 0);
+        let r_ok = app
+            .vm
+            .invoke_on_object("edit", "run_restore", vec![], &mut app.host)
+            .unwrap()
+            .unwrap()
+            .to_int();
+        assert_eq!(r_ok, 1);
+        app.drain_aml_app_actions();
+        assert_eq!(app.host.wm.window_count(), 2);
 
         let _ = std::fs::remove_dir_all(&tmp);
     }

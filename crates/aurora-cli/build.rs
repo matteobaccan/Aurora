@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: MIT
 
 //! Build script that embeds `assets/aurora.ico` and `VERSIONINFO` metadata into
-//! the Windows `aurora.exe` binary using Windows SDK `rc.exe` with zero external crates.
+//! the Windows `a64.exe` binary using Windows SDK `rc.exe` with zero external crates.
 
 use std::env;
 use std::path::{Path, PathBuf};
@@ -37,7 +37,7 @@ fn main() {
             .arg(&rc_file)
             .status();
         if matches!(status, Ok(s) if s.success()) && res_file.is_file() {
-            println!("cargo:rustc-link-arg-bin=aurora={}", res_file.display());
+            println!("cargo:rustc-link-arg-bin=a64={}", res_file.display());
         } else {
             println!("cargo:warning=rc.exe failed to compile aurora.rc; building without embedded icon");
         }

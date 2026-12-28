@@ -1,27 +1,27 @@
 # Aurora-RS User Guide
 
-Complete reference for using **Aurora-RS v0.3.0** ([https://github.com/matteobaccan/Aurora](https://github.com/matteobaccan/Aurora)), the cross-platform Rust rewrite of **The Aurora Editor/32 v3.3**.
+Complete reference for using **Aurora-RS v1.7.0** (64-bit executable **`a64`** / **`a64.exe`**, [https://github.com/matteobaccan/Aurora](https://github.com/matteobaccan/Aurora)), the cross-platform Rust rewrite of **The Aurora Editor/32 v3.3**.
 
 ---
 
 ## 1. Command-Line Usage
 
 ```text
-aurora [OPTIONS] [PATH...]
+a64 [OPTIONS] [PATH...]
 ```
 
 ### Interactive Startup Modes
 
 | Command | Behavior |
 |---|---|
-| `aurora` | Launches the borderless **interactive File Manager** in the current working directory. |
-| `aurora <directory>` | Launches the interactive File Manager in `<directory>`. |
-| `aurora <file> [file2 ...]` | Opens one or more files directly in maximized **Edit windows**. |
-| `aurora <file>:<line>` | Opens `<file>` and jumps directly to `<line>`. |
-| `aurora <file>/b<N>` | Opens `<file>` in **Fixed-Record Binary Edit mode** (e.g. `README.md/b16` for 16 bytes/row with CP437 glyphs). |
-| `aurora --aml-dir <dir> [path]` | Loads `MAIN.AML`, `MENU.AML`, `COLOR.AML`, `SYNTAX.AML`, and `TRAN.AML` from `<dir>` (alias: `--bootpath`). |
-| `aurora --desk <file.dsk\|prj>` | Restores open windows and cursor positions from a desktop/project file (alias: `-p`). |
-| `aurora --diff <file1> <file2>` | Launches the synchronized side-by-side Diff view (`n`/`p` jump hunks, `Esc` closes). |
+| `a64` | Launches the borderless **interactive File Manager** in the current working directory. |
+| `a64 <directory>` | Launches the interactive File Manager in `<directory>`. |
+| `a64 <file> [file2 ...]` | Opens one or more files directly in maximized **Edit windows**. |
+| `a64 <file>:<line>` | Opens `<file>` and jumps directly to `<line>`. |
+| `a64 <file>/b<N>` | Opens `<file>` in **Fixed-Record Binary Edit mode** (e.g. `README.md/b16` for 16 bytes/row with CP437 glyphs). |
+| `a64 --aml-dir <dir> [path]` | Loads `MAIN.AML`, `MENU.AML`, `COLOR.AML`, `SYNTAX.AML`, and `TRAN.AML` from `<dir>` (alias: `--bootpath`). |
+| `a64 --desk <file.dsk\|prj>` | Restores open windows and cursor positions from a desktop/project file (alias: `-p`). |
+| `a64 --diff <file1> <file2>` | Launches the synchronized side-by-side Diff view (`n`/`p` jump hunks, `Esc` closes). |
 
 ### Non-Interactive / Utility Flags
 
@@ -78,7 +78,8 @@ Aurora-RS replicates Aurora/32's exact full-screen maximized layout (**no outer 
 |---|---|
 | `Up` / `Down` / `PgUp` / `PgDn` / `Home` / `End` | Navigate directory entries |
 | `a`–`z` / `0`–`9` (lowercase) | Quick-jump to next entry starting with that letter (`onhotkey`) |
-| `Enter` | Enter highlighted directory (or `..\`) or open highlighted file in an Edit window |
+| `Enter` | Enter highlighted directory (or `..\`) or open highlighted file (or all marked files) in Edit windows |
+| `Ctrl+Enter` | Batch-open marked files (closing FMGR), or open highlighted subdirectory in a new FMGR window |
 | `Backspace` / `Ctrl+Backspace` | Navigate to parent directory (`..`) |
 | `Space` / `Ins` | Toggle mark on highlighted entry and advance |
 | `Shift+Up` / `Shift+Down` | Mark entry and move up/down |
@@ -90,6 +91,8 @@ Aurora-RS replicates Aurora/32's exact full-screen maximized layout (**no outer 
 | `Shift+N` / `Shift+M` | Rename / Move highlighted entry |
 | `Shift+D` / `Del` | Delete marked (or highlighted) item(s) (with confirmation) |
 | `Shift+K` | Create new subdirectory |
+| `Shift+E` | Sort by extension |
+| `Shift+G` | Show directory statistics |
 | `Shift+I` | Multi-file `SCAN` search in current directory |
 | `Alt+N` / `Alt+S` / `Alt+D` / `Alt+O` | Sort by Name / Size / Date-Time / Extension |
 | `Shift+F` | Filter files by wildcard mask (e.g. `*.rs`) |
@@ -157,12 +160,13 @@ Classic Aurora/32 **two-press marking**:
 |---|---|
 | `Alt+E` | Open floating **`Prompt`** dialog (`[file/ibcenz] Open:`) with `Up`/`Down` history scrolling and `/bN` binary support |
 | `F5` / `Ctrl+F` | Find (Aurora RegExp) |
-| `Ctrl+L` | Repeat last search |
+| `Ctrl+L` / `Ctrl+Shift+L` | Repeat last search forward / reverse |
 | `Ctrl+G` | Search & Replace All (Aurora RegExp) |
-| `Ctrl+I` | Incremental Search (`isearch`) |
+| `Ctrl+I` | Incremental Search (`isearch`; `Ctrl+I`/`Ctrl+L` advance to next match) |
 | `Ctrl+H` | Find Occurrences popup (`findo`) |
 | `Ctrl+S` | Multi-file recursive `SCAN` search |
-| `Ctrl+J` | Go to Line |
+| `Ctrl+J` | Go to Line (supports `row:col`, `row,col`, `row col`, and relative `+N`/`-N`) |
+| `Alt+F2` | Live hot-reload of `MAIN.AML`, `aurora.cfg`, `TRAN.AML`, palette, menus & key overrides |
 | `Alt+F3` / `Ctrl+]` | Jump to matching bracket (`() [] {} <>`) |
 | `Alt+F7` | Jump to compiler error (`file:line` on current line) |
 | `Alt+H` | Toggle Hexadecimal dump view |
@@ -181,9 +185,9 @@ Classic Aurora/32 **two-press marking**:
 
 ## 5. Floating Dialogs: Prompt, Confirm & Macro List
 
-- **Prompt Dialog (`Alt+E`)**: 7-row centered silver-gray box (`#C0C0C0`) with white single-line border, solid black drop shadow, deep blue input field, green `▲` history tab, and shadowed `Ok`/`Cancel` buttons. Use **`Up` / `Down`** to scroll through previously opened files, directories, and search terms. Append `/b16` (or `/b<N>`) to open any file in fixed-record binary mode.
+- **Prompt Dialog (`Alt+E`)**: 7-row centered silver-gray box (`#C0C0C0`) with white single-line border, solid black drop shadow, deep blue input field, green `▲` history tab, and shadowed `Ok`/`Cancel` buttons. Use **`Up` / `Down`** to scroll through previously opened files, directories, and search terms. Append `/b16` (or `/b<N>`) to open any file in fixed-record binary mode. All modal dialogs (`Prompt`, `FormDialog`, `PopupList`) can be **dragged by their title bar with the mouse**.
 - **Unsaved Changes Confirmation (`Alt+Q` / `Alt+X`)**: When closing a modified buffer or exiting with unsaved edits, Aurora-RS displays a centered `Yes` / `No` / `Cancel` dialog (`Y` saves and proceeds, `N` discards and proceeds, `C` or `Esc` cancels, `Left`/`Right`/`Tab` switches focus).
-- **Macro List (`Ctrl+F12`)**: Scrollable catalog of classic Aurora macros with bright-green selection highlight and blue footer bar (`Enter=Run ... Esc=Exit`).
+- **Macro List (`Ctrl+F12`)**: Scrollable catalog of **74 built-in Aurora macros** with bright-green selection highlight and blue footer bar (`Enter=Run ... Esc=Exit`).
 
 ---
 
@@ -212,4 +216,5 @@ Search flags: `i` (ignore case), `r` (reverse), `w` (whole word), `b` (within ma
 - [Build & Release Guide](BUILD-AND-RELEASE.md)
 - [Technical Specifications & Roadmap](specs/00-INDEX-AND-ROADMAP.md)
 - [Feature Checklist](specs/07-FEATURES-CHECKLIST.md)
+- [Final `LIB.X` Tail & Intentional 1998 Exclusions](specs/30-FINAL-LIBX-TAIL-AND-INTENTIONAL-EXCLUSIONS-SPEC.md)
 - [Project Repository](https://github.com/matteobaccan/Aurora)

@@ -164,7 +164,7 @@ jobs:
           New-Item -ItemType Directory -Force out | Out-Null
           $dir = "aurora-rs-windows-x64-$env:TAG"
           New-Item -ItemType Directory -Force "$dir/docs" | Out-Null
-          Copy-Item target/${{ matrix.target }}/release/aurora.exe $dir/
+          Copy-Item target/${{ matrix.target }}/release/a64.exe $dir/
           Copy-Item README.md, LICENSE, CHANGELOG.md $dir/
           Copy-Item docs/USER-GUIDE.md $dir/docs/
           Compress-Archive -Path "$dir/*" -DestinationPath "out/$dir.zip" -Force
@@ -176,8 +176,8 @@ jobs:
           mkdir -p out
           dir="aurora-rs-linux-x64-$TAG"
           mkdir -p "$dir/docs"
-          cp target/${{ matrix.target }}/release/aurora "$dir/"
-          chmod +x "$dir/aurora"
+          cp target/${{ matrix.target }}/release/a64 "$dir/"
+          chmod +x "$dir/a64"
           cp README.md LICENSE CHANGELOG.md "$dir/"
           cp docs/USER-GUIDE.md "$dir/docs/"
           tar -czf "out/$dir.tar.gz" "$dir"
@@ -192,8 +192,8 @@ jobs:
             cargo build --release -p aurora-cli --target "$target"
             dir="aurora-rs-${plat}-${TAG}"
             mkdir -p "$dir/docs"
-            cp "target/${target}/release/aurora" "$dir/"
-            chmod +x "$dir/aurora"
+            cp "target/${target}/release/a64" "$dir/"
+            chmod +x "$dir/a64"
             cp README.md LICENSE CHANGELOG.md "$dir/"
             cp docs/USER-GUIDE.md "$dir/docs/"
             tar -czf "out/${dir}.tar.gz" "$dir"
@@ -250,4 +250,4 @@ jobs:
             | macOS Intel | `aurora-rs-macos-x64-${{ env.TAG }}.tar.gz` |
 
             > macOS: the binary is unsigned. On first run, right-click → Open,
-            > or run `xattr -d com.apple.quarantine ./aurora`.
+            > or run `xattr -d com.apple.quarantine ./a64`.

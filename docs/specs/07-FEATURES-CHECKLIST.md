@@ -12,7 +12,7 @@ Legend: `[ ]` To do · `[~]` In progress · `[x]` Completed and tested
 - [x] Unlimited line length (`M2`)
 - [x] Arbitrary 1–2 byte line delimiters (`CRLF`, `LF`, `CR`, `Custom1`/`Custom2`) (`M2`)
 - [x] Binary fixed-record mode (`/b<N>` e.g. `/b16` with authentic CP437 glyphs `♪`/`◙`) and hexadecimal view (`Alt+H`) (`M2`, `M6`)
-- [x] Full CLI alignment: `aurora [dir|file[:line]|file/bN]`, `--aml-dir`/`--bootpath`, `--run`/`-x`, `--eval`/`-c`, `--boot`, `--parse`, `--parse-dir`, `--palette`, `--render`/`--preview`, `--desk`/`-p` (`M8`)
+- [x] Full CLI alignment: `a64 [dir|file[:line]|file/bN]`, `--aml-dir`/`--bootpath`, `--run`/`-x`, `--eval`/`-c`, `--boot`, `--parse`, `--parse-dir`, `--palette`, `--render`/`--preview`, `--desk`/`-p` (`M8`, renamed `a64` in `M32`)
 
 ## 2. AML Macro Language & Runtime
 - [x] Preprocessor/directives `#if`/`#elseif`/`#else`/`#end`, `#exec`/`#endexec`, `include` (`M3`, `M4`)
@@ -107,3 +107,4 @@ Legend: `[ ]` To do · `[~]` In progress · `[x]` Completed and tested
 - [x] Nested AML interactive modal loops (`askbox`/`msgbox`/`okbox`/`yncbox`/`getdialog`), full `<alt f2>` live hot-reload, live `MOUSE.AML` override dispatch, `EditStyle`/`FmgrStyle` south status bar, and `<paint>`/`<status>` event callbacks (`M29`, included in `v1.7.0`)
 - [x] Nested interactive AML `popup`/`pickfile` (`__ui_popup`, `__ui_pickfile`, `run_modal_popup`) and mouse-draggable modal dialogs (`Prompt`, `FormDialog`, `PopupList`) with clamped rendering and shifted hit-testing (`M30`, included in `v1.7.0`)
 - [x] Complete `LIB.X` → `TuiHost`/`AuroraApp` bridge: dialog `listbox`, custom `button`s, `whenselect`/`whenenter` callbacks, `maximize`/`minimize`/`restore`/`max?`/`min?`/`toolbar`/`winlist`/`gotomenu`/`gotobar`, `fmgr` (`fgetfile`/`fmark`/`fmark?`/`fsort`/`fgetsort`/`fgetopt`/`fup`/`fupdate`/`fbreak`), and key macros (`assignkey`/`erasekey`/`playkey`/`savekey`/`openkey`) (`M31`, included in `v1.7.0`)
+- [x] Final `LIB.X` micro-tail closure: `nexthist`/`prevhist`/`pophistory`/`askhistory`, multi-window `savedesk`/`opendesk`/`restoredesk`, `sizekey`, `pankey`, `setdraw`, and `submenu` (`M32`, included in `v1.7.0`)

@@ -68,7 +68,7 @@ pub fn load_help_topics(bootpath: &Path) -> Vec<HelpTopic> {
 }
 
 const HELP_QUICKREF: &str = "\
-AURORA-RS v0.3.0 — QUICK REFERENCE
+AURORA-RS v1.7.0 (a64) — QUICK REFERENCE
 ========================================================================
 
 WINDOW LAYOUT
@@ -83,11 +83,12 @@ ESSENTIAL KEYS
   F4           Open File Manager window
   F10 / Esc    Activate / close Menubar
   Alt+E        Open File / Binary Prompt (Up/Down scrolls history)
+  Alt+F2       Live hot-reload MAIN.AML, aurora.cfg, TRAN.AML & palette
   Alt+Q        Close current window (prompts Yes/No/Cancel if unsaved)
   Alt+X        Exit Aurora-RS (prompts Yes/No/Cancel if unsaved)
   Ctrl+A       Cycle open MDI windows
   Alt+W        Open Window List popup
-  Ctrl+F12     Open Macro List (62 macros)
+  Ctrl+F12     Open Macro List (74 macros)
 ";
 
 const HELP_KBD: &str = "\

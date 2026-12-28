@@ -59,8 +59,8 @@ fi
 echo "Building Linux release binary for $TARGET..."
 cargo build --release --target "$TARGET" -p aurora-cli
 
-BIN_PATH="target/$TARGET/release/aurora"
-[[ -f "$BIN_PATH" ]] || BIN_PATH="target/release/aurora"
+BIN_PATH="target/$TARGET/release/a64"
+[[ -f "$BIN_PATH" ]] || BIN_PATH="target/release/a64"
 
 PKG_NAME="aurora-rs-v${VERSION}-linux-${ARCH_LABEL}"
 DIST_DIR="$REPO_ROOT/dist"
@@ -68,9 +68,9 @@ STAGE_DIR="$DIST_DIR/$PKG_NAME"
 rm -rf "$STAGE_DIR"
 mkdir -p "$STAGE_DIR/docs" "$STAGE_DIR/share/icons" "$STAGE_DIR/share/applications"
 
-cp "$BIN_PATH" "$STAGE_DIR/aurora"
-chmod +x "$STAGE_DIR/aurora"
-command -v strip >/dev/null 2>&1 && strip "$STAGE_DIR/aurora" || true
+cp "$BIN_PATH" "$STAGE_DIR/a64"
+chmod +x "$STAGE_DIR/a64"
+command -v strip >/dev/null 2>&1 && strip "$STAGE_DIR/a64" || true
 
 cp README.md LICENSE CHANGELOG.md "$STAGE_DIR/"
 cp docs/USER-GUIDE.md "$STAGE_DIR/docs/"
@@ -83,7 +83,7 @@ cat > "$STAGE_DIR/share/applications/aurora-rs.desktop" <<'EOF'
 Type=Application
 Name=Aurora-RS
 Comment=Cross-platform Rust rewrite of The Aurora Editor/32
-Exec=aurora %F
+Exec=a64 %F
 Icon=aurora
 Terminal=true
 Categories=Utility;TextEditor;Development;

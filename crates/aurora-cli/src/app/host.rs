@@ -12,6 +12,11 @@ pub enum AmlAppAction {
     FmgrMark(String),
     FmgrSort(String),
     PlayKey(String),
+    EnterSizeKeyMode,
+    EnterPanMode,
+    SetLineDraw(i32),
+    SaveDesk(PathBuf),
+    OpenDesk(PathBuf),
 }
 
 #[derive(Debug, Clone, Default)]
@@ -1246,6 +1251,71 @@ impl HostUi for TuiHost {
                         }
                     }
                     Some(AmlValue::Int(count.max(1)))
+                } else {
+                    Some(AmlValue::Int(0))
+                }
+            }
+            "__win_sizekey" => {
+                self.pending_app_actions.push(AmlAppAction::EnterSizeKeyMode);
+                Some(AmlValue::Int(1))
+            }
+            "__win_pankey" => {
+                self.pending_app_actions.push(AmlAppAction::EnterPanMode);
+                Some(AmlValue::Int(1))
+            }
+            "__win_setdraw" => {
+                self.pending_app_actions
+                    .push(AmlAppAction::SetLineDraw(a_int(0)));
+                Some(AmlValue::Int(1))
+            }
+            "__ui_submenu" => {
+                let target = a_str(0).to_ascii_lowercase();
+                let found = self
+                    .wm
+                    .menus
+                    .keys()
+                    .find(|k| k.to_ascii_lowercase() == target)
+                    .cloned();
+                if let Some(key) = found {
+                    self.wm.active_menu = Some(ActiveMenuState {
+                        bar_index: 0,
+                        pulldown_open: true,
+                        active_menu_name: Some(key),
+                        item_index: 0,
+                    });
+                    Some(AmlValue::Int(1))
+                } else {
+                    Some(AmlValue::Int(0))
+                }
+            }
+            "__ui_list_popup" => {
+                let title = a_str(0);
+                let entries: Vec<PopupEntry> = a_str(1)
+                    .split('\n')
+                    .filter(|s| !s.is_empty())
+                    .map(|s| PopupEntry {
+                        label: s.to_string(),
+                        payload: s.to_string(),
+                    })
+                    .collect();
+                if entries.is_empty() {
+                    Some(AmlValue::Str(String::new()))
+                } else {
+                    let choice =
+                        self.run_modal_popup(&title, entries, "Enter=Select  Esc=Cancel");
+                    Some(AmlValue::Str(choice))
+                }
+            }
+            "__desk_save" => {
+                self.pending_app_actions
+                    .push(AmlAppAction::SaveDesk(PathBuf::from(a_str(0))));
+                Some(AmlValue::Int(1))
+            }
+            "__desk_open" => {
+                let p = PathBuf::from(a_str(0));
+                if p.is_file() {
+                    self.pending_app_actions.push(AmlAppAction::OpenDesk(p));
+                    Some(AmlValue::Int(1))
                 } else {
                     Some(AmlValue::Int(0))
                 }

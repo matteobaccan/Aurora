@@ -69,14 +69,14 @@ Write-Host "Building release binary for $Target..." -ForegroundColor Cyan
 cargo build --release --target $Target -p aurora-cli
 if ($LASTEXITCODE -ne 0) { throw "Release build failed!" }
 
-$ExePath = Join-Path $RepoRoot "target\$Target\release\aurora.exe"
+$ExePath = Join-Path $RepoRoot "target\$Target\release\a64.exe"
 if (-not (Test-Path $ExePath)) {
-    $ExePath = Join-Path $RepoRoot "target\release\aurora.exe"
+    $ExePath = Join-Path $RepoRoot "target\release\a64.exe"
 } else {
-    # Keep default `target\release\aurora.exe` in sync so direct launches never hit a stale binary
+    # Keep default `target\release\a64.exe` in sync so direct launches never hit a stale binary
     $DefaultRelDir = Join-Path $RepoRoot "target\release"
     New-Item -ItemType Directory -Force -Path $DefaultRelDir | Out-Null
-    Copy-Item $ExePath (Join-Path $DefaultRelDir "aurora.exe") -Force
+    Copy-Item $ExePath (Join-Path $DefaultRelDir "a64.exe") -Force
 }
 
 $ArchLabel = if ($Target -like "aarch64*") { "arm64" } else { "x64" }
@@ -87,7 +87,7 @@ New-Item -ItemType Directory -Force -Path $StageDir | Out-Null
 New-Item -ItemType Directory -Force -Path (Join-Path $StageDir "docs") | Out-Null
 New-Item -ItemType Directory -Force -Path (Join-Path $StageDir "assets") | Out-Null
 
-Copy-Item $ExePath (Join-Path $StageDir "aurora.exe") -Force
+Copy-Item $ExePath (Join-Path $StageDir "a64.exe") -Force
 Copy-Item (Join-Path $RepoRoot "README.md") $StageDir -Force
 Copy-Item (Join-Path $RepoRoot "LICENSE") $StageDir -Force
 Copy-Item (Join-Path $RepoRoot "CHANGELOG.md") $StageDir -Force

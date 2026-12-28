@@ -1475,6 +1475,39 @@ impl AuroraApp {
                         self.in_aml_key_replay = false;
                     }
                 }
+                host::AmlAppAction::EnterSizeKeyMode => {
+                    self.kbd_move_size_mode = true;
+                    self.set_status(
+                        "Move/Size mode (Arrows=Move, Shift+Arrows=Resize, Enter/Esc=Done)",
+                    );
+                }
+                host::AmlAppAction::EnterPanMode => {
+                    self.pan_mode = true;
+                    self.set_status("Pan mode (Arrows=Pan, Esc=Done)");
+                }
+                host::AmlAppAction::SetLineDraw(n) => {
+                    self.line_draw = match n {
+                        0 => LineDrawStyle::Off,
+                        1 => LineDrawStyle::Single,
+                        2 => LineDrawStyle::Double,
+                        3 => LineDrawStyle::DoubleHorz,
+                        4 => LineDrawStyle::DoubleVert,
+                        _ => {
+                            if self.line_draw == LineDrawStyle::Off {
+                                LineDrawStyle::Single
+                            } else {
+                                LineDrawStyle::Off
+                            }
+                        }
+                    };
+                    self.set_status(&format!("Line Draw: {}", self.line_draw.display_name()));
+                }
+                host::AmlAppAction::SaveDesk(p) => {
+                    let _ = self.save_desktop(&p);
+                }
+                host::AmlAppAction::OpenDesk(p) => {
+                    let _ = self.load_desktop(&p);
+                }
             }
         }
     }

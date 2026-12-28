@@ -8,7 +8,7 @@ repository.workspace = true
 homepage.workspace = true
 
 [[bin]]
-name = "aurora"
+name = "a64"
 path = "src/main.rs"
 
 [dependencies]

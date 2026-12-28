@@ -34,8 +34,8 @@ cargo build --release -p aurora-cli
 ```
 
 The resulting executable is:
-- Windows: `target/release/aurora.exe`
-- macOS / Linux: `target/release/aurora`
+- Windows: `target/release/a64.exe`
+- macOS / Linux: `target/release/a64`
 
 ### Note on Windows `link.exe` Collision
 
@@ -61,7 +61,7 @@ Application icons live in [`assets/`](../assets/):
 On Windows targets, [`crates/aurora-cli/build.rs`](../crates/aurora-cli/build.rs) automatically:
 1. Locates `rc.exe` via `$RC_EXE`, `PATH`, or `C:\Program Files (x86)\Windows Kits\10\bin\*\x64\rc.exe`.
 2. Compiles [`crates/aurora-cli/aurora.rc`](../crates/aurora-cli/aurora.rc) into `aurora.res`.
-3. Links `aurora.res` directly into `aurora.exe` via `cargo:rustc-link-arg-bin=aurora=...`, embedding both the icon (ID `1`) and `VERSIONINFO` metadata (`ProductName`, `CompanyName`, `FileVersion`, `LegalCopyright`, repository URL).
+3. Links `aurora.res` directly into `a64.exe` via `cargo:rustc-link-arg-bin=a64=...`, embedding both the icon (ID `1`) and `VERSIONINFO` metadata (`ProductName`, `CompanyName`, `FileVersion`, `LegalCopyright`, repository URL).
 
 On macOS and Linux, `build.rs` exits cleanly as a no-op with zero extra dependencies.
 
@@ -77,13 +77,13 @@ All release scripts run the test suite (unless skipped), build a stripped/optimi
 .\scripts\release-windows.ps1
 
 # Optional custom version / target / skip tests
-.\scripts\release-windows.ps1 -Version "0.2.0" -Target "x86_64-pc-windows-msvc"
+.\scripts\release-windows.ps1 -Version "1.7.0" -Target "x86_64-pc-windows-msvc"
 .\scripts\release-windows.ps1 -Target "aarch64-pc-windows-msvc"
 ```
 Produces:
 - `dist/aurora-rs-v<version>-windows-x64.zip`
 - `dist/SHA256SUMS.txt`
-- Also synchronizes `target/release/aurora.exe` with the freshly built release binary.
+- Also synchronizes `target/release/a64.exe` with the freshly built release binary.
 
 ### macOS (`scripts/release-macos.sh`)
 ```bash
@@ -110,7 +110,7 @@ chmod +x scripts/release-linux.sh
 ./scripts/release-linux.sh --target x86_64-unknown-linux-gnu
 ```
 Produces:
-- `dist/aurora-rs-v<version>-linux-<arch>.tar.gz` (includes stripped `aurora` binary, `aurora.png`, `aurora-rs.desktop` FreeDesktop entry, docs, and `LICENSE`)
+- `dist/aurora-rs-v<version>-linux-<arch>.tar.gz` (includes stripped `a64` binary, `aurora.png`, `aurora-rs.desktop` FreeDesktop entry, docs, and `LICENSE`)
 - `dist/SHA256SUMS.txt`
 
 ---
@@ -126,7 +126,7 @@ Three workflows (modeled after [matteobaccan/SocialCount](https://github.com/mat
    - Uploads compiled release binaries as GitHub Actions artifacts (14-day retention).
 2. **[`.github/workflows/release.yml`](../.github/workflows/release.yml)** — Three-stage (`prepare` → `build` → `publish`) cross-platform release pipeline:
    - **Fully automatic on `main`**: whenever `version` in `Cargo.toml` is bumped to a new version (e.g., `0.2.0` → `0.3.0`) and pushed to `main`, `prepare` automatically creates and pushes tag `vX.Y.Z` and triggers `build` + `publish` (if the tag already exists, `build` and `publish` are skipped cleanly).
-   - Also supports manual **Actions → Release → Run workflow** (rebuilds/republishes an existing tag or creates one from `Cargo.toml`) and direct tag pushes (`git tag -a v0.2.0 -m "Release v0.2.0" && git push origin v0.2.0`).
+   - Also supports manual **Actions → Release → Run workflow** (rebuilds/republishes an existing tag or creates one from `Cargo.toml`) and direct tag pushes (`git tag -a v1.7.0 -m "Release v1.7.0" && git push origin v1.7.0`).
    - Builds and packages release archives for **Windows x64** (`.zip`), **Linux x64** (`.tar.gz`), **macOS Apple Silicon arm64** (`.tar.gz`), and **macOS Intel x64** (`.tar.gz`).
    - Generates a consolidated `SHA256SUMS.txt` and publishes a GitHub Release on [https://github.com/matteobaccan/Aurora/releases](https://github.com/matteobaccan/Aurora/releases) with a formatted Downloads table.
 3. **[`.github/workflows/pages.yml`](../.github/workflows/pages.yml)** — Publishes the project website ([`docs/index.html`](index.html) and `docs/assets/`) to **GitHub Pages** at [https://matteobaccan.github.io/Aurora/](https://matteobaccan.github.io/Aurora/) on pushes touching `docs/**` (or manually via `workflow_dispatch`).
