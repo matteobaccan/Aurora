@@ -67,6 +67,8 @@ pub fn build_config_section_dialog(section: u8, cfg: &EditorConfig) -> FormDialo
                     FormCheck { label: "Word Wrap (W)".into(), checked: ws.word_wrap, hotkey: 'w' },
                     FormCheck { label: "Syntax Color (X)".into(), checked: ws.syntax_highlight, hotkey: 'x' },
                 ],
+                listbox: None,
+                custom_buttons: Vec::new(),
                 focus: FormFocus::Check(0),
             }
         }
@@ -87,6 +89,8 @@ pub fn build_config_section_dialog(section: u8, cfg: &EditorConfig) -> FormDialo
                 FormCheck { label: "Auto folds".into(), checked: cfg.auto_load_folds, hotkey: 'f' },
                 FormCheck { label: "Mod lines".into(), checked: cfg.mod_line_high, hotkey: 'm' },
             ],
+            listbox: None,
+            custom_buttons: Vec::new(),
             focus: FormFocus::Field(0),
         },
         CFG_SEC_EDITING2 => FormDialog {
@@ -106,6 +110,8 @@ pub fn build_config_section_dialog(section: u8, cfg: &EditorConfig) -> FormDialo
                 FormCheck { label: "Clip line".into(), checked: cfg.clip_line, hotkey: 'l' },
                 FormCheck { label: "Exit open".into(), checked: cfg.exit_open, hotkey: 'e' },
             ],
+            listbox: None,
+            custom_buttons: Vec::new(),
             focus: FormFocus::Field(0),
         },
         CFG_SEC_SAVING => FormDialog {
@@ -122,6 +128,8 @@ pub fn build_config_section_dialog(section: u8, cfg: &EditorConfig) -> FormDialo
             checks: vec![
                 FormCheck { label: "Auto folds".into(), checked: cfg.auto_load_folds, hotkey: 'f' },
             ],
+            listbox: None,
+            custom_buttons: Vec::new(),
             focus: FormFocus::Field(0),
         },
         CFG_SEC_DELIM => FormDialog {
@@ -136,6 +144,8 @@ pub fn build_config_section_dialog(section: u8, cfg: &EditorConfig) -> FormDialo
             checks: vec![
                 FormCheck { label: "Apply to current buf".into(), checked: true, hotkey: 'a' },
             ],
+            listbox: None,
+            custom_buttons: Vec::new(),
             focus: FormFocus::Field(0),
         },
         CFG_SEC_FMGR => FormDialog {
@@ -155,6 +165,8 @@ pub fn build_config_section_dialog(section: u8, cfg: &EditorConfig) -> FormDialo
                 FormCheck { label: "Var fmt".into(), checked: cfg.fmgr_opt.to_ascii_lowercase().contains('v'), hotkey: 'v' },
                 FormCheck { label: "Show hid".into(), checked: cfg.fmgr_opt.to_ascii_lowercase().contains('h'), hotkey: 'h' },
             ],
+            listbox: None,
+            custom_buttons: Vec::new(),
             focus: FormFocus::Field(0),
         },
         CFG_SEC_MOUSE_PROMPT => FormDialog {
@@ -172,6 +184,8 @@ pub fn build_config_section_dialog(section: u8, cfg: &EditorConfig) -> FormDialo
                 FormCheck { label: "Save Pos".into(), checked: cfg.save_position, hotkey: 'p' },
                 FormCheck { label: "Save Mac".into(), checked: cfg.save_mac, hotkey: 'm' },
             ],
+            listbox: None,
+            custom_buttons: Vec::new(),
             focus: FormFocus::Field(0),
         },
         CFG_SEC_SEARCH_STYLE => FormDialog {
@@ -188,6 +202,8 @@ pub fn build_config_section_dialog(section: u8, cfg: &EditorConfig) -> FormDialo
             checks: vec![
                 FormCheck { label: "Save Dlg".into(), checked: cfg.save_dialog, hotkey: 's' },
             ],
+            listbox: None,
+            custom_buttons: Vec::new(),
             focus: FormFocus::Field(0),
         },
         _ => FormDialog {
@@ -202,6 +218,8 @@ pub fn build_config_section_dialog(section: u8, cfg: &EditorConfig) -> FormDialo
                 FormField { label: "Lang(1-11):".into(), value: cfg.language.to_string() },
             ],
             checks: vec![],
+            listbox: None,
+            custom_buttons: Vec::new(),
             focus: FormFocus::Field(0),
         },
     }

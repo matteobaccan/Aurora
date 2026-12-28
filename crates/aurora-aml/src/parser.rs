@@ -1512,6 +1512,19 @@ fn is_zero_arg_builtin(name: &str) -> bool {
             | "getcurrmark"
             | "__ui_has_modal"
             | "__dlg_run"
+            | "__win_maximize"
+            | "__win_minimize"
+            | "__win_restore"
+            | "__win_is_max"
+            | "__win_is_min"
+            | "__ui_winlist"
+            | "__fmgr_up"
+            | "__fmgr_update"
+            | "__fmgr_is_marked"
+            | "__fmgr_getsort"
+            | "__fmgr_getopt"
+            | "__fmgr_getfile"
+            | "__fmgr_break"
     )
 }
 
@@ -1760,8 +1773,14 @@ pub fn builtin_and_lib_function_names() -> HashSet<String> {
         "writebak", "destroyfold2", "SetConsoleTitle", "ShellExecute",
         // Aurora-RS built-in extensions (clipboard, bracket matching, AML Dialog Builder bridge)
         "setclip", "getclip", "matchbracket",
-        "__dlg_new", "__dlg_field", "__dlg_check", "__dlg_show", "__dlg_get", "__dlg_run",
+        "__dlg_new", "__dlg_field", "__dlg_check", "__dlg_button", "__dlg_listbox", "__dlg_show",
+        "__dlg_get", "__dlg_run",
         "__ui_has_modal", "__ui_ask", "__ui_msgbox", "__ui_popup", "__ui_pickfile",
+        "__win_maximize", "__win_minimize", "__win_restore", "__win_is_max", "__win_is_min",
+        "__win_toolbar", "__ui_winlist", "__ui_gotomenu", "__ui_gotobar",
+        "__fmgr_up", "__fmgr_update", "__fmgr_mark", "__fmgr_is_marked", "__fmgr_sort",
+        "__fmgr_getsort", "__fmgr_getopt", "__fmgr_getfile", "__fmgr_break",
+        "__key_assign", "__key_erase", "__key_play", "__key_save", "__key_open",
     ];
     NAMES.iter().map(|s| s.to_string()).collect()
 }

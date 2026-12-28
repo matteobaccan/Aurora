@@ -34,6 +34,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - **Nested Interactive AML `popup` & `pickfile` (`parser.rs`, `lib.aml`, `app/host.rs`)**: added `__ui_popup`, `__ui_pickfile`, and `TuiHost::run_modal_popup` so AML scripts calling `popup` (menu lookup) or `pickfile` (case-insensitive `*`/`?` glob directory listing) open interactive modal popups.
 - **Mouse-Draggable Modal Dialogs (`dialog.rs`, `app/mod.rs`, `app/mouse.rs`)**: added clamped `render_popup_list_at`, `render_prompt_dialog_styled_at`, `render_form_dialog_at`, titlebar hit-testers (`is_on_*_titlebar`), `modal_offset`/`modal_drag_grab`, and offset-shifted hit-testing so `Prompt`, `FormDialog`, and `PopupList` drag smoothly by their title bar.
 
+### Added & Fixed (Milestone M31 — Included in `v1.7.0`)
+- **Complete AML Dialog Builder (`dialog.rs`, `lib.aml`, `app/host.rs`, `app/dialogs.rs`, `app/mouse.rs`)**: added `FormListbox`, `FormFocus::Listbox`, `FormFocus::Button(usize)`, custom `button` rendering/hit-testing, buffer-backed `listbox`, and `whenselect`/`whenenter` callback dispatch on `getdialog` completion.
+- **AML Window & Menu Bridge (`lib.aml`, `app/host.rs`, `parser.rs`)**: wired `maximize`, `minimize`, `restore`, `max?`, `min?`, `toolbar`, `winlist` (interactive modal switcher), `gotomenu`, `gotobar`, and `gotobar2` directly to `WindowManager`.
+- **AML File Manager & Key Macro Bridge (`lib.aml`, `app/host.rs`, `app/mod.rs`)**: added `FmgrMirror`, `AmlAppAction`, `sync_fmgr_mirror()`, and `drain_aml_app_actions()` bridging `fgetfile`/`fmark`/`fmark?`/`fsort`/`fgetsort`/`fgetopt`/`fup`/`fupdate`/`fbreak` and `assignkey`/`erasekey`/`playkey`/`savekey`/`openkey` (with disk persistence and recursion-guarded replay).
+
 ## [1.6.0] - 2026-12-27
 
 ### Added & Fixed (Milestone M25 — Real Host UI Built-Ins, Extended Shift Stream Marks, Goto Column & FMGR Batch Open)

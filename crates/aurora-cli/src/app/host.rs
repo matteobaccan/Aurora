@@ -5,6 +5,23 @@
 use super::*;
 
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AmlAppAction {
+    FmgrUp,
+    FmgrUpdate,
+    FmgrMark(String),
+    FmgrSort(String),
+    PlayKey(String),
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct FmgrMirror {
+    pub current_file: String,
+    pub marked_count: usize,
+    pub sort_code: String,
+    pub opt_flags: String,
+}
+
 type ModalDriver = Box<dyn FnMut(&mut VirtualScreen) -> Option<InputEvent>>;
 
 pub struct TuiHost {
@@ -26,6 +43,14 @@ pub struct TuiHost {
     pub modal_scripted_events: std::collections::VecDeque<InputEvent>,
     /// Live terminal callback installed during `run_interactive` for nested AML modal loops.
     pub modal_driver: Option<ModalDriver>,
+    /// Pending `LIB.X` actions requiring `AuroraApp` execution (FMGR / key macro replay).
+    pub pending_app_actions: Vec<AmlAppAction>,
+    /// Read-only snapshot of active File Manager state exposed to AML `f*` queries.
+    pub fmgr_mirror: FmgrMirror,
+    /// AML `assignkey`/`savekey`/`openkey`/`erasekey` macro store.
+    pub aml_key_macros: HashMap<String, String>,
+    /// Set by AML `fbreak`.
+    pub fmgr_break_requested: bool,
 }
 
 impl TuiHost {
@@ -46,6 +71,10 @@ impl TuiHost {
             last_dialog_values: Vec::new(),
             modal_scripted_events: std::collections::VecDeque::new(),
             modal_driver: None,
+            pending_app_actions: Vec::new(),
+            fmgr_mirror: FmgrMirror::default(),
+            aml_key_macros: HashMap::new(),
+            fmgr_break_requested: false,
         }
     }
 
@@ -161,7 +190,14 @@ impl TuiHost {
     }
 
     pub fn run_modal_form(&mut self, mut form: FormDialog) -> (String, Vec<String>) {
-        let initial_vals: Vec<String> = form.fields.iter().map(|f| f.value.clone()).collect();
+        let collect_vals = |f: &FormDialog| -> Vec<String> {
+            let mut vals: Vec<String> = f.fields.iter().map(|ff| ff.value.clone()).collect();
+            if let Some(lb) = &f.listbox {
+                vals.push(lb.items.get(lb.selected).cloned().unwrap_or_default());
+            }
+            vals
+        };
+        let initial_vals = collect_vals(&form);
         loop {
             render_form_dialog(&mut self.screen, &form, &self.wm.palette);
             let Some(ev) = self.next_modal_event() else {
@@ -170,8 +206,44 @@ impl TuiHost {
             if let InputEvent::Key { aml_name, ch } = ev {
                 match aml_name.as_str() {
                     "<esc>" => return (String::new(), initial_vals),
-                    "<tab>" | "<down>" => form.focus_next(),
-                    "<shift tab>" | "<up>" => form.focus_prev(),
+                    "<tab>" => form.focus_next(),
+                    "<shift tab>" => form.focus_prev(),
+                    "<down>" => {
+                        if form.focus == FormFocus::Listbox
+                            && let Some(lb) = &mut form.listbox
+                            && !lb.items.is_empty()
+                        {
+                            lb.selected = (lb.selected + 1) % lb.items.len();
+                            let vis = lb.height.clamp(2, 8);
+                            if lb.selected < lb.scroll_top {
+                                lb.scroll_top = lb.selected;
+                            } else if lb.selected >= lb.scroll_top + vis {
+                                lb.scroll_top = lb.selected + 1 - vis;
+                            }
+                        } else {
+                            form.focus_next();
+                        }
+                    }
+                    "<up>" => {
+                        if form.focus == FormFocus::Listbox
+                            && let Some(lb) = &mut form.listbox
+                            && !lb.items.is_empty()
+                        {
+                            lb.selected = if lb.selected > 0 {
+                                lb.selected - 1
+                            } else {
+                                lb.items.len() - 1
+                            };
+                            let vis = lb.height.clamp(2, 8);
+                            if lb.selected < lb.scroll_top {
+                                lb.scroll_top = lb.selected;
+                            } else if lb.selected >= lb.scroll_top + vis {
+                                lb.scroll_top = lb.selected + 1 - vis;
+                            }
+                        } else {
+                            form.focus_prev();
+                        }
+                    }
                     "<backspace>" => {
                         if let FormFocus::Field(i) = form.focus
                             && let Some(f) = form.fields.get_mut(i)
@@ -179,19 +251,31 @@ impl TuiHost {
                             f.value.pop();
                         }
                     }
-                    "<enter>" => match form.focus {
-                        FormFocus::CancelButton => {
-                            let vals = form.fields.iter().map(|f| f.value.clone()).collect();
-                            return (String::new(), vals);
+                    "<enter>" => {
+                        let vals = collect_vals(&form);
+                        match form.focus {
+                            FormFocus::CancelButton => return (String::new(), vals),
+                            FormFocus::Button(i) => {
+                                let lbl = form
+                                    .custom_buttons
+                                    .get(i)
+                                    .cloned()
+                                    .unwrap_or_else(|| "Ok".into());
+                                return (lbl, vals);
+                            }
+                            FormFocus::Field(i) if i + 1 < form.fields.len() => {
+                                form.focus = FormFocus::Field(i + 1);
+                            }
+                            _ => {
+                                let lbl = form
+                                    .custom_buttons
+                                    .first()
+                                    .cloned()
+                                    .unwrap_or_else(|| "Ok".into());
+                                return (lbl, vals);
+                            }
                         }
-                        FormFocus::Field(0) if form.fields.len() > 1 => {
-                            form.focus = FormFocus::Field(1);
-                        }
-                        _ => {
-                            let vals = form.fields.iter().map(|f| f.value.clone()).collect();
-                            return ("Ok".to_string(), vals);
-                        }
-                    },
+                    }
                     _ => {
                         if let Some(c) = ch {
                             match form.focus {
@@ -883,9 +967,288 @@ impl HostUi for TuiHost {
                     title: a_str(0),
                     fields: Vec::new(),
                     checks: Vec::new(),
+                    listbox: None,
+                    custom_buttons: Vec::new(),
                     focus: FormFocus::OkButton,
                 });
                 Some(AmlValue::Int(1))
+            }
+            "__dlg_button" => {
+                if let Some(d) = &mut self.aml_dlg_draft {
+                    let lbl = a_str(0);
+                    if !lbl.is_empty() {
+                        d.custom_buttons.push(lbl);
+                        if d.fields.is_empty() && d.checks.is_empty() && d.listbox.is_none() {
+                            d.focus = FormFocus::Button(0);
+                        }
+                    }
+                }
+                Some(AmlValue::Int(1))
+            }
+            "__dlg_listbox" => {
+                if let Some(d) = &mut self.aml_dlg_draft {
+                    let raw = a_str(0);
+                    let items: Vec<String> = if raw.is_empty() {
+                        Vec::new()
+                    } else {
+                        raw.split('\n').map(|s| s.to_string()).collect()
+                    };
+                    let height = a_int(1).clamp(2, 8) as usize;
+                    d.listbox = Some(FormListbox {
+                        items,
+                        selected: 0,
+                        scroll_top: 0,
+                        height,
+                    });
+                    if d.fields.is_empty() && d.checks.is_empty() {
+                        d.focus = FormFocus::Listbox;
+                    }
+                }
+                Some(AmlValue::Int(1))
+            }
+            "__win_maximize" => {
+                if let Some(top) = self.effective_win()
+                    && let Some(w) = self.wm.get_mut(top)
+                {
+                    if !w.maximized && !w.minimized {
+                        w.saved_rect = Some(w.rect);
+                    }
+                    w.maximized = true;
+                    w.minimized = false;
+                    w.rect = desktop;
+                    w.resize_video_surface();
+                    Some(AmlValue::Int(1))
+                } else {
+                    Some(AmlValue::Int(0))
+                }
+            }
+            "__win_minimize" => {
+                if let Some(top) = self.effective_win()
+                    && let Some(w) = self.wm.get_mut(top)
+                {
+                    if !w.minimized {
+                        w.saved_min_rect = Some(w.rect);
+                    }
+                    w.minimized = true;
+                    w.maximized = false;
+                    w.rect = Rect {
+                        x1: w.rect.x1.clamp(0, (desktop.x2 - 12).max(0)),
+                        y1: (desktop.y2 - 1).max(0),
+                        x2: (w.rect.x1 + 22).min(desktop.x2),
+                        y2: desktop.y2,
+                    };
+                    w.resize_video_surface();
+                    Some(AmlValue::Int(1))
+                } else {
+                    Some(AmlValue::Int(0))
+                }
+            }
+            "__win_restore" => {
+                if let Some(top) = self.effective_win()
+                    && let Some(w) = self.wm.get_mut(top)
+                {
+                    let fallback = Rect {
+                        x1: 4.min(desktop.x2),
+                        y1: 2.min(desktop.y2),
+                        x2: (desktop.x2 - 4).max(10),
+                        y2: (desktop.y2 - 2).max(5),
+                    };
+                    w.rect = w
+                        .saved_min_rect
+                        .take()
+                        .or_else(|| w.saved_rect.take())
+                        .unwrap_or(fallback);
+                    w.maximized = false;
+                    w.minimized = false;
+                    w.resize_video_surface();
+                    Some(AmlValue::Int(1))
+                } else {
+                    Some(AmlValue::Int(0))
+                }
+            }
+            "__win_is_max" => Some(AmlValue::from_bool(
+                self.effective_win()
+                    .and_then(|id| self.wm.get(id))
+                    .is_some_and(|w| w.maximized),
+            )),
+            "__win_is_min" => Some(AmlValue::from_bool(
+                self.effective_win()
+                    .and_then(|id| self.wm.get(id))
+                    .is_some_and(|w| w.minimized),
+            )),
+            "__win_toolbar" => {
+                let opt = a_str(0).to_ascii_lowercase();
+                if let Some(top) = self.effective_win()
+                    && let Some(w) = self.wm.get_mut(top)
+                {
+                    w.has_toolbar = match opt.as_str() {
+                        "on" | "1" | "true" => true,
+                        "off" | "0" | "false" => false,
+                        _ => !w.has_toolbar,
+                    };
+                    let on = w.has_toolbar;
+                    w.resize_video_surface();
+                    Some(AmlValue::from_bool(on))
+                } else {
+                    Some(AmlValue::Int(0))
+                }
+            }
+            "__ui_winlist" => {
+                if self.has_modal_io() {
+                    let entries: Vec<PopupEntry> = self
+                        .wm
+                        .z_order_ids()
+                        .iter()
+                        .rev()
+                        .filter_map(|&wid| {
+                            let w = self.wm.get(wid)?;
+                            Some(PopupEntry {
+                                label: w.title.clone(),
+                                payload: wid.as_u32().to_string(),
+                            })
+                        })
+                        .collect();
+                    if entries.is_empty() {
+                        Some(AmlValue::Int(0))
+                    } else {
+                        let chosen = self.run_modal_popup(
+                            "Windows",
+                            entries,
+                            "Enter=Switch  Esc=Cancel",
+                        );
+                        if let Ok(n) = chosen.parse::<u32>() {
+                            let id = WinId::new(n);
+                            if self.wm.get(id).is_some() {
+                                self.target_win = Some(id);
+                                self.wm.bring_to_front(id);
+                                return Some(AmlValue::Int(n as i32));
+                            }
+                        }
+                        Some(AmlValue::Int(0))
+                    }
+                } else {
+                    Some(AmlValue::Int(self.wm.window_count() as i32))
+                }
+            }
+            "__ui_gotomenu" | "__ui_gotobar" => {
+                let target = a_str(0).to_ascii_lowercase();
+                let is_fmgr = self
+                    .effective_win()
+                    .and_then(|id| self.wm.get(id))
+                    .is_some_and(|w| w.kind == WindowKind::FileManager);
+                let bar = if is_fmgr {
+                    self.wm.fmgr_menubar.clone()
+                } else {
+                    self.wm.edit_menubar.clone()
+                };
+                let Some(bar) = bar else {
+                    return Some(AmlValue::Int(0));
+                };
+                let mut bar_index = 0usize;
+                let mut active_menu_name: Option<String> = None;
+                if !target.is_empty() {
+                    if let Some((idx, item)) = bar.items.iter().enumerate().find(|(_, it)| {
+                        it.submenu
+                            .as_deref()
+                            .is_some_and(|s| s.to_ascii_lowercase() == target)
+                            || it.parsed.display.to_ascii_lowercase() == target
+                    }) {
+                        bar_index = idx;
+                        active_menu_name = item.submenu.clone();
+                    } else if let Some((k, _)) = self
+                        .wm
+                        .menus
+                        .iter()
+                        .find(|(k, _)| k.to_ascii_lowercase() == target)
+                    {
+                        active_menu_name = Some(k.clone());
+                    }
+                } else {
+                    active_menu_name = bar.items.first().and_then(|i| i.submenu.clone());
+                }
+                self.wm.active_menu = Some(ActiveMenuState {
+                    bar_index,
+                    pulldown_open: true,
+                    active_menu_name,
+                    item_index: 0,
+                });
+                Some(AmlValue::Int(1))
+            }
+            "__fmgr_up" => {
+                self.pending_app_actions.push(AmlAppAction::FmgrUp);
+                Some(AmlValue::Int(1))
+            }
+            "__fmgr_update" => {
+                self.pending_app_actions.push(AmlAppAction::FmgrUpdate);
+                Some(AmlValue::Int(1))
+            }
+            "__fmgr_mark" => {
+                self.pending_app_actions
+                    .push(AmlAppAction::FmgrMark(a_str(0)));
+                Some(AmlValue::Int(1))
+            }
+            "__fmgr_is_marked" => Some(AmlValue::from_bool(self.fmgr_mirror.marked_count > 0)),
+            "__fmgr_sort" => {
+                let s = a_str(0);
+                self.fmgr_mirror.sort_code = s.clone();
+                self.pending_app_actions.push(AmlAppAction::FmgrSort(s));
+                Some(AmlValue::Int(1))
+            }
+            "__fmgr_getsort" => Some(AmlValue::Str(if self.fmgr_mirror.sort_code.is_empty() {
+                "n".into()
+            } else {
+                self.fmgr_mirror.sort_code.clone()
+            })),
+            "__fmgr_getopt" => Some(AmlValue::Str(self.fmgr_mirror.opt_flags.clone())),
+            "__fmgr_getfile" => Some(AmlValue::Str(self.fmgr_mirror.current_file.clone())),
+            "__fmgr_break" => {
+                self.fmgr_break_requested = true;
+                Some(AmlValue::Int(1))
+            }
+            "__key_assign" => {
+                self.aml_key_macros.insert(a_str(0), a_str(1));
+                Some(AmlValue::Int(1))
+            }
+            "__key_erase" => {
+                self.aml_key_macros.remove(&a_str(0));
+                Some(AmlValue::Int(1))
+            }
+            "__key_play" => {
+                let k = a_str(0);
+                if self.aml_key_macros.contains_key(&k) {
+                    self.pending_app_actions.push(AmlAppAction::PlayKey(k));
+                    Some(AmlValue::Int(1))
+                } else {
+                    Some(AmlValue::Int(0))
+                }
+            }
+            "__key_save" => {
+                let path = a_str(0);
+                let mut keys: Vec<(&String, &String)> = self.aml_key_macros.iter().collect();
+                keys.sort_by_key(|(k, _)| *k);
+                let mut out = String::new();
+                for (k, v) in keys {
+                    out.push_str(&format!("KEY {k}\t{v}\n"));
+                }
+                let ok = std::fs::write(&path, out).is_ok();
+                Some(AmlValue::from_bool(ok))
+            }
+            "__key_open" => {
+                let path = a_str(0);
+                if let Ok(content) = std::fs::read_to_string(&path) {
+                    let mut count = 0i32;
+                    for line in content.lines() {
+                        if let Some(rest) = line.strip_prefix("KEY ")
+                            && let Some((k, v)) = rest.split_once('\t')
+                        {
+                            self.aml_key_macros.insert(k.to_string(), v.to_string());
+                            count += 1;
+                        }
+                    }
+                    Some(AmlValue::Int(count.max(1)))
+                } else {
+                    Some(AmlValue::Int(0))
+                }
             }
             "__dlg_field" => {
                 if let Some(d) = &mut self.aml_dlg_draft {
@@ -1021,9 +1384,15 @@ impl HostUi for TuiHost {
                         self.last_dialog_values = vals;
                         Some(AmlValue::Str(btn))
                     } else {
-                        self.last_dialog_values = d.fields.iter().map(|f| f.value.clone()).collect();
+                        let mut vals: Vec<String> =
+                            d.fields.iter().map(|f| f.value.clone()).collect();
+                        if let Some(lb) = &d.listbox {
+                            vals.push(lb.items.get(lb.selected).cloned().unwrap_or_default());
+                        }
+                        self.last_dialog_values = vals;
                         self.pending_aml_dialog = Some(d);
-                        Some(AmlValue::Str("Ok".into()))
+                        let btn = d_btn_fallback(&self.pending_aml_dialog);
+                        Some(AmlValue::Str(btn))
                     }
                 } else {
                     Some(AmlValue::Str(String::new()))
@@ -1059,6 +1428,12 @@ impl HostUi for TuiHost {
             _ => None,
         }
     }
+}
+
+fn d_btn_fallback(d: &Option<FormDialog>) -> String {
+    d.as_ref()
+        .and_then(|f| f.custom_buttons.first().cloned())
+        .unwrap_or_else(|| "Ok".into())
 }
 
 fn pickfile_glob_match(pattern: &str, name: &str) -> bool {

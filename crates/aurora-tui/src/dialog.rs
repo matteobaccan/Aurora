@@ -652,15 +652,7 @@ pub fn hit_test_form_dialog(
     x: i32,
     y: i32,
 ) -> Option<FormFocus> {
-    if sw < 36 || sh < 10 {
-        return None;
-    }
-    let box_w = 56.min(sw - 4);
-    let field_rows = (form.fields.len() as i32) * 2;
-    let check_rows = form.checks.len().div_ceil(2) as i32;
-    let box_h = (4 + field_rows + check_rows + 3).min(sh - 2);
-    let x1 = (sw - box_w) / 2;
-    let y1 = (sh - box_h) / 2;
+    let (x1, y1, box_w, box_h) = form_rect(sw, sh, form, (0, 0))?;
     let x2 = x1 + box_w - 1;
     let y2 = y1 + box_h - 1;
     if x < x1 || x > x2 || y < y1 || y > y2 {
@@ -683,7 +675,32 @@ pub fn hit_test_form_dialog(
             return Some(FormFocus::Check(idx));
         }
     }
+    cur_y += form.checks.len().div_ceil(2) as i32;
+    if let Some(lb) = &form.listbox {
+        let vis = lb.height.clamp(2, 8) as i32;
+        if y >= cur_y && y < cur_y + vis && x >= x1 + 2 && x < x2 - 1 {
+            return Some(FormFocus::Listbox);
+        }
+    }
     let btn_y = y2 - 2;
+    if !form.custom_buttons.is_empty() {
+        let gap = 2;
+        let widths: Vec<i32> = form
+            .custom_buttons
+            .iter()
+            .map(|lbl| (lbl.chars().count() as i32 + 2).max(8))
+            .collect();
+        let total_w: i32 =
+            widths.iter().sum::<i32>() + (widths.len().saturating_sub(1) as i32) * gap;
+        let mut bx = x1 + ((box_w - total_w) / 2).max(2);
+        for (idx, bw) in widths.iter().enumerate() {
+            if y == btn_y && x >= bx && x < bx + *bw {
+                return Some(FormFocus::Button(idx));
+            }
+            bx += *bw + gap;
+        }
+        return None;
+    }
     let ok_x = x1 + (box_w / 2) - 11;
     let can_x = x1 + (box_w / 2) + 2;
     if y == btn_y && x >= ok_x && x < ok_x + 9 {
@@ -741,11 +758,22 @@ pub struct FormCheck {
     pub hotkey: char,
 }
 
+/// Scrollable listbox inside a `FormDialog` (bridged from AML `listbox`).
+#[derive(Debug, Clone)]
+pub struct FormListbox {
+    pub items: Vec<String>,
+    pub selected: usize,
+    pub scroll_top: usize,
+    pub height: usize,
+}
+
 /// Which widget inside a `FormDialog` currently holds focus.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FormFocus {
     Field(usize),
     Check(usize),
+    Listbox,
+    Button(usize),
     OkButton,
     CancelButton,
 }
@@ -771,6 +799,8 @@ pub struct FormDialog {
     pub title: String,
     pub fields: Vec<FormField>,
     pub checks: Vec<FormCheck>,
+    pub listbox: Option<FormListbox>,
+    pub custom_buttons: Vec<String>,
     pub focus: FormFocus,
 }
 
@@ -798,6 +828,8 @@ impl FormDialog {
                 FormCheck { label: "Marked block".into(), checked: block_only, hotkey: 'b' },
                 FormCheck { label: "Skip folds".into(), checked: false, hotkey: 's' },
             ],
+            listbox: None,
+            custom_buttons: Vec::new(),
             focus: FormFocus::Field(0),
         }
     }
@@ -832,6 +864,8 @@ impl FormDialog {
                 FormCheck { label: "Replace all".into(), checked: replace_all, hotkey: 'a' },
                 FormCheck { label: "Skip folds".into(), checked: false, hotkey: 's' },
             ],
+            listbox: None,
+            custom_buttons: Vec::new(),
             focus: FormFocus::Field(0),
         }
     }
@@ -846,6 +880,8 @@ impl FormDialog {
                 FormCheck { label: "Descending order".into(), checked: descending, hotkey: 'd' },
                 FormCheck { label: "Numeric compare".into(), checked: numeric, hotkey: 'n' },
             ],
+            listbox: None,
+            custom_buttons: Vec::new(),
             focus: FormFocus::Check(0),
         }
     }
@@ -878,6 +914,8 @@ impl FormDialog {
                 FormCheck { label: "Line nums".into(), checked: opt_lnum, hotkey: 'l' },
                 FormCheck { label: "Formfeed".into(), checked: opt_eject, hotkey: 'e' },
             ],
+            listbox: None,
+            custom_buttons: Vec::new(),
             focus: FormFocus::Field(0),
         }
     }
@@ -893,6 +931,8 @@ impl FormDialog {
                 FormCheck { label: "System".into(), checked: system, hotkey: 's' },
                 FormCheck { label: "Archive".into(), checked: archive, hotkey: 'a' },
             ],
+            listbox: None,
+            custom_buttons: Vec::new(),
             focus: FormFocus::Check(0),
         }
     }
@@ -917,64 +957,107 @@ impl FormDialog {
                 FormField { label: "FormatOpt:".into(), value: format_opt.into() },
             ],
             checks: vec![],
+            listbox: None,
+            custom_buttons: Vec::new(),
             focus: FormFocus::Field(0),
         }
     }
 
     /// Cycles focus forward (Tab / Down).
     pub fn focus_next(&mut self) {
+        let first_btn = if !self.custom_buttons.is_empty() {
+            FormFocus::Button(0)
+        } else {
+            FormFocus::OkButton
+        };
+        let first_any = if !self.fields.is_empty() {
+            FormFocus::Field(0)
+        } else if !self.checks.is_empty() {
+            FormFocus::Check(0)
+        } else if self.listbox.is_some() {
+            FormFocus::Listbox
+        } else {
+            first_btn
+        };
         self.focus = match self.focus {
             FormFocus::Field(i) => {
                 if i + 1 < self.fields.len() {
                     FormFocus::Field(i + 1)
                 } else if !self.checks.is_empty() {
                     FormFocus::Check(0)
+                } else if self.listbox.is_some() {
+                    FormFocus::Listbox
                 } else {
-                    FormFocus::OkButton
+                    first_btn
                 }
             }
             FormFocus::Check(i) => {
                 if i + 1 < self.checks.len() {
                     FormFocus::Check(i + 1)
+                } else if self.listbox.is_some() {
+                    FormFocus::Listbox
                 } else {
-                    FormFocus::OkButton
+                    first_btn
+                }
+            }
+            FormFocus::Listbox => first_btn,
+            FormFocus::Button(i) => {
+                if i + 1 < self.custom_buttons.len() {
+                    FormFocus::Button(i + 1)
+                } else {
+                    first_any
                 }
             }
             FormFocus::OkButton => FormFocus::CancelButton,
-            FormFocus::CancelButton => {
-                if !self.fields.is_empty() {
-                    FormFocus::Field(0)
-                } else if !self.checks.is_empty() {
-                    FormFocus::Check(0)
-                } else {
-                    FormFocus::OkButton
-                }
-            }
+            FormFocus::CancelButton => first_any,
         };
     }
 
     /// Cycles focus backward (Shift+Tab / Up).
     pub fn focus_prev(&mut self) {
+        let last_btn = if !self.custom_buttons.is_empty() {
+            FormFocus::Button(self.custom_buttons.len() - 1)
+        } else {
+            FormFocus::CancelButton
+        };
+        let after_checks = if self.listbox.is_some() {
+            FormFocus::Listbox
+        } else {
+            last_btn
+        };
         self.focus = match self.focus {
-            FormFocus::Field(0) => FormFocus::CancelButton,
+            FormFocus::Field(0) => last_btn,
             FormFocus::Field(i) => FormFocus::Field(i - 1),
             FormFocus::Check(0) => {
                 if !self.fields.is_empty() {
                     FormFocus::Field(self.fields.len() - 1)
                 } else {
-                    FormFocus::CancelButton
+                    last_btn
                 }
             }
             FormFocus::Check(i) => FormFocus::Check(i - 1),
-            FormFocus::OkButton => {
+            FormFocus::Listbox => {
                 if !self.checks.is_empty() {
                     FormFocus::Check(self.checks.len() - 1)
                 } else if !self.fields.is_empty() {
                     FormFocus::Field(self.fields.len() - 1)
                 } else {
-                    FormFocus::CancelButton
+                    last_btn
                 }
             }
+            FormFocus::Button(0) => {
+                if self.listbox.is_some() {
+                    FormFocus::Listbox
+                } else if !self.checks.is_empty() {
+                    FormFocus::Check(self.checks.len() - 1)
+                } else if !self.fields.is_empty() {
+                    FormFocus::Field(self.fields.len() - 1)
+                } else {
+                    last_btn
+                }
+            }
+            FormFocus::Button(i) => FormFocus::Button(i - 1),
+            FormFocus::OkButton => after_checks,
             FormFocus::CancelButton => FormFocus::OkButton,
         };
     }
@@ -1000,7 +1083,12 @@ fn form_rect(
     let box_w = 56.min(sw - 4);
     let field_rows = (form.fields.len() as i32) * 2;
     let check_rows = form.checks.len().div_ceil(2) as i32;
-    let box_h = (4 + field_rows + check_rows + 3).min(sh - 2);
+    let listbox_rows = if let Some(lb) = &form.listbox {
+        lb.height.clamp(2, 8) as i32 + 1
+    } else {
+        0
+    };
+    let box_h = (4 + field_rows + check_rows + listbox_rows + 3).min(sh - 2);
     let max_x1 = (sw - box_w).max(0);
     let max_y1 = (sh - box_h).max(0);
     let x1 = ((sw - box_w) / 2 + offset.0).clamp(0, max_x1);
@@ -1130,9 +1218,72 @@ pub fn render_form_dialog_at(
             screen.write_str(cx, cy, &clipped, attr);
         }
     }
+    cur_y += form.checks.len().div_ceil(2) as i32;
+
+    // Optional scrollable listbox (AML `listbox`)
+    if let Some(lb) = &form.listbox {
+        let vis = lb.height.clamp(2, 8);
+        let inner_w = (x2 - 1 - (x1 + 2)).max(4) as usize;
+        let mut scroll_top = lb.scroll_top;
+        if lb.selected < scroll_top {
+            scroll_top = lb.selected;
+        } else if lb.selected >= scroll_top + vis {
+            scroll_top = lb.selected + 1 - vis;
+        }
+        let focused = form.focus == FormFocus::Listbox;
+        for dy in 0..vis {
+            let sy = cur_y + dy as i32;
+            if sy >= y2 - 2 {
+                break;
+            }
+            let idx = scroll_top + dy;
+            let is_sel = idx == lb.selected && !lb.items.is_empty();
+            let row_attr = if is_sel && focused {
+                sel_chk_attr
+            } else {
+                field_attr
+            };
+            for dx in 0..(inner_w as i32) {
+                screen.set_cell(x1 + 2 + dx, sy, ' ', row_attr);
+            }
+            if let Some(item) = lb.items.get(idx) {
+                let txt: String = format!(" {item}").chars().take(inner_w).collect();
+                screen.write_str(x1 + 2, sy, &txt, row_attr);
+            }
+        }
+    }
 
     // Buttons at y2 - 2
     let btn_y = y2 - 2;
+    if !form.custom_buttons.is_empty() {
+        let gap = 2;
+        let widths: Vec<i32> = form
+            .custom_buttons
+            .iter()
+            .map(|lbl| (lbl.chars().count() as i32 + 2).max(8))
+            .collect();
+        let total_w: i32 =
+            widths.iter().sum::<i32>() + (widths.len().saturating_sub(1) as i32) * gap;
+        let mut bx = x1 + ((box_w - total_w) / 2).max(2);
+        for (idx, (lbl, bw)) in form.custom_buttons.iter().zip(widths.iter()).enumerate() {
+            let sel = form.focus == FormFocus::Button(idx)
+                || (idx == 0 && matches!(form.focus, FormFocus::Field(_)));
+            draw_dialog_button(
+                screen,
+                bx,
+                btn_y,
+                *bw,
+                lbl,
+                0,
+                if sel { btn_act } else { btn_norm },
+                if sel { btn_act_hk } else { btn_hk },
+                btn_shadow,
+            );
+            bx += *bw + gap;
+        }
+        screen.cursor_pos = cursor_xy;
+        return;
+    }
     let ok_x = x1 + (box_w / 2) - 11;
     let can_x = x1 + (box_w / 2) + 2;
     let ok_sel = form.focus == FormFocus::OkButton || matches!(form.focus, FormFocus::Field(_));

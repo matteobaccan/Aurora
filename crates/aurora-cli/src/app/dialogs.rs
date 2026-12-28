@@ -349,16 +349,63 @@ impl AuroraApp {
             "<esc>" => {
                 // Cancel
             }
-            "<tab>" | "<down>" => {
+            "<tab>" => {
                 form.focus_next();
                 self.form_dialog = Some(form);
             }
-            "<shift tab>" | "<up>" => {
+            "<shift tab>" => {
                 form.focus_prev();
+                self.form_dialog = Some(form);
+            }
+            "<down>" => {
+                if form.focus == FormFocus::Listbox
+                    && let Some(lb) = &mut form.listbox
+                    && !lb.items.is_empty()
+                {
+                    lb.selected = (lb.selected + 1) % lb.items.len();
+                    let vis = lb.height.clamp(2, 8);
+                    if lb.selected < lb.scroll_top {
+                        lb.scroll_top = lb.selected;
+                    } else if lb.selected >= lb.scroll_top + vis {
+                        lb.scroll_top = lb.selected + 1 - vis;
+                    }
+                } else {
+                    form.focus_next();
+                }
+                self.form_dialog = Some(form);
+            }
+            "<up>" => {
+                if form.focus == FormFocus::Listbox
+                    && let Some(lb) = &mut form.listbox
+                    && !lb.items.is_empty()
+                {
+                    lb.selected = if lb.selected > 0 {
+                        lb.selected - 1
+                    } else {
+                        lb.items.len() - 1
+                    };
+                    let vis = lb.height.clamp(2, 8);
+                    if lb.selected < lb.scroll_top {
+                        lb.scroll_top = lb.selected;
+                    } else if lb.selected >= lb.scroll_top + vis {
+                        lb.scroll_top = lb.selected + 1 - vis;
+                    }
+                } else {
+                    form.focus_prev();
+                }
                 self.form_dialog = Some(form);
             }
             "<enter>" => match form.focus {
                 FormFocus::CancelButton => {}
+                FormFocus::Button(i) => {
+                    let is_cancel = form
+                        .custom_buttons
+                        .get(i)
+                        .is_some_and(|b| b.eq_ignore_ascii_case("cancel") || b.eq_ignore_ascii_case("abort"));
+                    if !is_cancel {
+                        self.submit_form_dialog(form);
+                    }
+                }
                 FormFocus::Field(0) if form.fields.len() > 1 => {
                     form.focus = FormFocus::Field(1);
                     self.form_dialog = Some(form);

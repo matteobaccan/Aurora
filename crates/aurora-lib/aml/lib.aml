@@ -321,6 +321,8 @@ function dialog (title width height color)
     set "_dlg_w" (if? width width 50) "prf"
     set "_dlg_h" (if? height height 12) "prf"
     set "_dlg_fields" (array 0) "prf"
+    set "_dlg_onenter" "" "prf"
+    set "_dlg_onselect" "" "prf"
     __dlg_new t
     ondialog
     return 1
@@ -336,7 +338,9 @@ function field (prompt x y width defval histname)
 end
 
 function button (label x y width)
-    set "_dlg_last_btn" (if? label label "Ok") "prf"
+    lbl = if? label label "Ok"
+    set "_dlg_last_btn" lbl "prf"
+    __dlg_button lbl
     return 1
 end
 
@@ -354,7 +358,23 @@ function setgroupbox (val)
 end
 
 function listbox (x y width height bufid)
-    set "_dlg_listbox_buf" (if? bufid bufid 0) "prf"
+    b = if? bufid bufid 0
+    set "_dlg_listbox_buf" b "prf"
+    items = ""
+    if b then
+        prev = getcurrbuf
+        currbuf b
+        n = getlines
+        for i = 1 to n do
+            if i > 1 then
+                items = items + "\n"
+            end
+            items = items + (gettext 1 999 i)
+        end
+        currbuf prev
+    end
+    h = if? height height 5
+    __dlg_listbox items h
     return 1
 end
 
@@ -390,6 +410,16 @@ function getdialog (v1 v2 v3 v4 v5)
     if (arg >= 5) then
         v5 = __dlg_get 4
     end
+    if btn then
+        onsel = lookup "_dlg_onselect" "prf"
+        if onsel then
+            send onsel (__dlg_get 0)
+        end
+        onent = lookup "_dlg_onenter" "prf"
+        if onent then
+            send onent btn
+        end
+    end
     onclosedlg
     return btn
 end
@@ -399,6 +429,7 @@ function assignkey (keyname macrostr)
     if keyname then
         val = if? macrostr macrostr ""
         set ("_keymac_" + keyname) val "prf"
+        __key_assign keyname val
         return 1
     end
     return 0
@@ -407,6 +438,7 @@ end
 function erasekey (keyname)
     if keyname then
         destroyvar ("_keymac_" + keyname) "prf"
+        __key_erase keyname
         return 1
     end
     return 0
@@ -414,28 +446,19 @@ end
 
 function playkey (keyname)
     if keyname then
-        seq = lookup ("_keymac_" + keyname) "prf"
-        if seq then
-            return 1
-        end
+        return __key_play keyname
     end
     return 0
 end
 
 function savekey (file)
     target = if? file file (bootpath "aurora.key")
-    h = openfile target "w"
-    if h then
-        writefile h "# Aurora-RS Key Macros\n"
-        closefile h
-        return 1
-    end
-    return 0
+    return __key_save target
 end
 
 function openkey (file)
     target = if? file file (bootpath "aurora.key")
-    return if? (file? target) 1 0
+    return __key_open target
 end
 
 // --- Video & Mouse ---
@@ -462,29 +485,23 @@ function currwin (winid)
 end
 
 function maximize
-    set "_win_max" 1 "win"
-    set "_win_min" 0 "win"
-    return 1
+    return __win_maximize
 end
 
 function minimize
-    set "_win_min" 1 "win"
-    set "_win_max" 0 "win"
-    return 1
+    return __win_minimize
 end
 
 function restore
-    set "_win_max" 0 "win"
-    set "_win_min" 0 "win"
-    return 1
+    return __win_restore
 end
 
 function max?
-    return if? (lookup "_win_max" "win") 1 0
+    return __win_is_max
 end
 
 function min?
-    return if? (lookup "_win_min" "win") 1 0
+    return __win_is_min
 end
 
 function tile (opt)
@@ -541,25 +558,25 @@ function deletewin
     return destroywindow
 end
 
-function toolbar
-    return 1
+function toolbar (opt)
+    return __win_toolbar (if? opt opt "")
 end
 
 function winlist
-    return getwincount
+    return __ui_winlist
 end
 
 // --- Menus and Menubars (5 functions) ---
 function gotobar (name)
-    return 1
+    return __ui_gotobar (if? name name "")
 end
 
 function gotobar2 (name)
-    return 1
+    return __ui_gotobar (if? name name "")
 end
 
 function gotomenu (name)
-    return 1
+    return __ui_gotomenu (if? name name "")
 end
 
 function popup (name x y)
@@ -657,39 +674,39 @@ end
 object fmgr (a edit_fmgr)
 
 function fgetfile
+    f = __fmgr_getfile
+    if f then
+        return f
+    end
     return gettext
 end
 
 function fmark (opt)
-    set "_fmgr_marked" 1 "fmgr"
-    return 1
+    return __fmgr_mark (if? opt opt "")
 end
 
 function fmark?
-    return if? (lookup "_fmgr_marked" "fmgr") 1 0
+    return __fmgr_is_marked
 end
 
 function fsort (opt)
-    set "_fmgr_sort" (if? opt opt "n") "fmgr"
-    return 1
+    return __fmgr_sort (if? opt opt "n")
 end
 
 function fgetsort
-    s = lookup "_fmgr_sort" "fmgr"
-    return if? s s "n"
+    return __fmgr_getsort
 end
 
 function fgetopt
-    o = lookup "_fmgr_opt" "fmgr"
-    return if? o o ""
+    return __fmgr_getopt
 end
 
 function fup
-    return 1
+    return __fmgr_up
 end
 
 function fupdate
-    return 1
+    return __fmgr_update
 end
 
 function fcommand (cmd)
@@ -700,7 +717,7 @@ function fcommand (cmd)
 end
 
 function fbreak
-    return 1
+    return __fmgr_break
 end
 
 function fstatus

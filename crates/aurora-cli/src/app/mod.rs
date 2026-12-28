@@ -56,7 +56,8 @@ use aurora_regex::SearchOptions;
 use aurora_syntax::SyntaxDef;
 use aurora_tui::{
     ActiveMenuState, AnsiTerminalBackend, AsciiChartDialog, DiffViewState, FormDialog, FormFocus,
-    FormKind, HeadlessBackend, InputEvent, PopupEntry, PopupList, PromptHit, RawTerminal, Rect,
+    FormKind, FormListbox, HeadlessBackend, InputEvent, PopupEntry, PopupList, PromptHit,
+    RawTerminal, Rect,
     TerminalBackend, UiMenu, UiMenuItem, VirtualScreen, WindowKind, WindowManager, WindowRegion,
     default_menus, get_system_clipboard, hit_test_confirm_dialog, hit_test_form_dialog,
     hit_test_popup_list, hit_test_prompt_dialog, is_on_form_titlebar, is_on_popup_titlebar,
@@ -331,6 +332,8 @@ pub struct AuroraApp {
     pub modal_offset: (i32, i32),
     /// Titlebar grab anchor `(x - dx, y - dy)` while dragging a modal dialog.
     pub modal_drag_grab: Option<(i32, i32)>,
+    /// Recursion guard while replaying an AML `playkey` macro sequence.
+    pub in_aml_key_replay: bool,
 }
 
 impl AuroraApp {
@@ -481,6 +484,7 @@ impl AuroraApp {
             last_menu_bar_index: 0,
             modal_offset: (0, 0),
             modal_drag_grab: None,
+            in_aml_key_replay: false,
         };
 
         // 3. Comportamento classico Aurora (`CONFIG.AML` `BootOpt`: f=fmgr, n=new, d=desk, o=open, t=tree)!
@@ -1272,8 +1276,212 @@ impl AuroraApp {
         }
     }
 
+    /// Synchronizes the read-only `fmgr_mirror` snapshot exposed to AML `f*` queries.
+    pub fn sync_fmgr_mirror(&mut self) {
+        let target_wid = self
+            .host
+            .wm
+            .top_window()
+            .filter(|wid| self.fmgr_windows.contains_key(wid))
+            .or_else(|| self.fmgr_windows.keys().next().copied());
+        let Some(wid) = target_wid else {
+            self.host.fmgr_mirror.current_file.clear();
+            self.host.fmgr_mirror.marked_count = 0;
+            self.host.fmgr_mirror.opt_flags = self.config.fmgr_opt.clone();
+            return;
+        };
+        let row = self
+            .host
+            .wm
+            .get(wid)
+            .and_then(|w| w.cursor_id)
+            .and_then(|cid| self.vm.buffers.cursor(cid))
+            .map(|c| c.pos.row)
+            .unwrap_or(1);
+        if let Some(fm) = self.fmgr_windows.get(&wid) {
+            let current_file = fm
+                .entry_at_row(row)
+                .map(|e| e.path.to_string_lossy().to_string())
+                .unwrap_or_default();
+            let sort_code = match fm.sort {
+                FmgrSort::Name => "n",
+                FmgrSort::Extension => "e",
+                FmgrSort::Size => "s",
+                FmgrSort::Date => "d",
+                FmgrSort::DefaultOrder => "o",
+            };
+            self.host.fmgr_mirror = host::FmgrMirror {
+                current_file,
+                marked_count: fm.marked_count(),
+                sort_code: sort_code.into(),
+                opt_flags: self.config.fmgr_opt.clone(),
+            };
+        }
+    }
+
+    /// Drains queued `LIB.X` actions emitted by AML scripts and executes them on `AuroraApp`.
+    pub fn drain_aml_app_actions(&mut self) {
+        if self.host.pending_app_actions.is_empty() {
+            return;
+        }
+        let actions = std::mem::take(&mut self.host.pending_app_actions);
+        for action in actions {
+            match action {
+                host::AmlAppAction::FmgrUp => {
+                    let target = self
+                        .host
+                        .wm
+                        .top_window()
+                        .filter(|wid| self.fmgr_windows.contains_key(wid))
+                        .or_else(|| self.fmgr_windows.keys().next().copied());
+                    if let Some(wid) = target {
+                        let parent = self
+                            .fmgr_windows
+                            .get(&wid)
+                            .and_then(|fm| fm.dir.parent().map(|p| p.to_path_buf()));
+                        if let Some(p) = parent {
+                            self.fmgr_enter_dir(wid, &p);
+                        }
+                    }
+                    self.sync_fmgr_mirror();
+                }
+                host::AmlAppAction::FmgrUpdate => {
+                    let target = self
+                        .host
+                        .wm
+                        .top_window()
+                        .filter(|wid| self.fmgr_windows.contains_key(wid))
+                        .or_else(|| self.fmgr_windows.keys().next().copied());
+                    if let Some(wid) = target
+                        && let Some(fm) = self.fmgr_windows.get_mut(&wid)
+                    {
+                        let _ = fm.refresh();
+                        let sr = fm.status_right();
+                        if let Some(bid) = self.host.wm.get(wid).and_then(|w| w.buf_id)
+                            && let Some(buf) = self.vm.buffers.get_mut(bid)
+                        {
+                            fm.populate_buffer(buf);
+                        }
+                        if let Some(w) = self.host.wm.get_mut(wid) {
+                            w.fmgr_status_right = sr;
+                        }
+                    }
+                    self.sync_fmgr_mirror();
+                }
+                host::AmlAppAction::FmgrMark(opt) => {
+                    let target = self
+                        .host
+                        .wm
+                        .top_window()
+                        .filter(|wid| self.fmgr_windows.contains_key(wid))
+                        .or_else(|| self.fmgr_windows.keys().next().copied());
+                    if let Some(wid) = target {
+                        let mode = opt.to_ascii_lowercase();
+                        let row = self
+                            .host
+                            .wm
+                            .get(wid)
+                            .and_then(|w| w.cursor_id)
+                            .and_then(|cid| self.vm.buffers.cursor(cid))
+                            .map(|c| c.pos.row)
+                            .unwrap_or(1);
+                        if let Some(fm) = self.fmgr_windows.get_mut(&wid) {
+                            match mode.as_str() {
+                                "a" => fm.mark_all(true),
+                                "u" => fm.mark_all(false),
+                                "i" => fm.invert_marks(),
+                                _ => {
+                                    let _ = fm.toggle_mark(row);
+                                }
+                            }
+                            let sr = fm.status_right();
+                            if let Some(bid) = self.host.wm.get(wid).and_then(|w| w.buf_id)
+                                && let Some(buf) = self.vm.buffers.get_mut(bid)
+                            {
+                                fm.populate_buffer(buf);
+                            }
+                            if let Some(w) = self.host.wm.get_mut(wid) {
+                                w.fmgr_status_right = sr;
+                            }
+                        }
+                    }
+                    self.sync_fmgr_mirror();
+                }
+                host::AmlAppAction::FmgrSort(opt) => {
+                    let sort = match opt.to_ascii_lowercase().chars().next().unwrap_or('n') {
+                        'e' => FmgrSort::Extension,
+                        's' => FmgrSort::Size,
+                        'd' => FmgrSort::Date,
+                        'o' => FmgrSort::DefaultOrder,
+                        _ => FmgrSort::Name,
+                    };
+                    let target = self
+                        .host
+                        .wm
+                        .top_window()
+                        .filter(|wid| self.fmgr_windows.contains_key(wid))
+                        .or_else(|| self.fmgr_windows.keys().next().copied());
+                    if let Some(wid) = target
+                        && let Some(fm) = self.fmgr_windows.get_mut(&wid)
+                    {
+                        fm.sort = sort;
+                        fm.sort_descending = false;
+                        let _ = fm.refresh();
+                        let sr = fm.status_right();
+                        if let Some(bid) = self.host.wm.get(wid).and_then(|w| w.buf_id)
+                            && let Some(buf) = self.vm.buffers.get_mut(bid)
+                        {
+                            fm.populate_buffer(buf);
+                        }
+                        if let Some(w) = self.host.wm.get_mut(wid) {
+                            w.fmgr_status_right = sr;
+                        }
+                    }
+                    self.sync_fmgr_mirror();
+                }
+                host::AmlAppAction::PlayKey(keyname) => {
+                    if self.in_aml_key_replay {
+                        continue;
+                    }
+                    let seq_opt = self.host.aml_key_macros.get(&keyname).cloned();
+                    if let Some(seq) = seq_opt {
+                        self.in_aml_key_replay = true;
+                        let mut chars = seq.chars().peekable();
+                        while let Some(c) = chars.next() {
+                            if c == '<' {
+                                let mut tok = String::from("<");
+                                for nc in chars.by_ref() {
+                                    tok.push(nc);
+                                    if nc == '>' {
+                                        break;
+                                    }
+                                }
+                                let ch = if tok.eq_ignore_ascii_case("<space>") {
+                                    Some(' ')
+                                } else {
+                                    None
+                                };
+                                self.handle_event(InputEvent::Key {
+                                    aml_name: tok.to_ascii_lowercase(),
+                                    ch,
+                                });
+                            } else {
+                                self.handle_event(InputEvent::Key {
+                                    aml_name: c.to_string(),
+                                    ch: Some(c),
+                                });
+                            }
+                        }
+                        self.in_aml_key_replay = false;
+                    }
+                }
+            }
+        }
+    }
+
     pub(super) fn handle_normal_key(&mut self, key: &str, ch: Option<char>) {
         // Live AML runtime `key <...>` overrides take precedence over hardcoded Rust bindings!
+        self.sync_fmgr_mirror();
         let aml_obj = if self.active_window_kind() == Some(WindowKind::FileManager) {
             "fmgr"
         } else {
@@ -1285,6 +1493,7 @@ impl AuroraApp {
             if let Err(e) = res {
                 self.set_status(&format!("AML key error: {e}"));
             }
+            self.drain_aml_app_actions();
             self.ensure_cursor_visible();
             return;
         }

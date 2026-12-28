@@ -3604,4 +3604,208 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&tmp);
     }
+
+    #[test]
+    fn m31_libx_bridge_dialog_listbox_buttons_callbacks_win_fmgr_and_key_macros() {
+        let tmp = std::env::temp_dir().join("aurora_rs_m31_test");
+        let _ = std::fs::remove_dir_all(&tmp);
+        let sub = tmp.join("sub");
+        std::fs::create_dir_all(&sub).unwrap();
+
+        let fa = tmp.join("a.txt");
+        let fb = sub.join("alpha.txt");
+        let fc = sub.join("beta.txt");
+        std::fs::write(&fa, "").unwrap();
+        std::fs::write(&fb, "small").unwrap();
+        std::fs::write(&fc, "a much larger file payload").unwrap();
+
+        let mut app = AuroraApp::boot(&tmp, &tmp, std::slice::from_ref(&fa), 96, 28).unwrap();
+        app.host.use_os_clipboard = false;
+        let edit_wid = app.host.wm.top_window().unwrap();
+        let edit_bid = app.host.wm.get(edit_wid).unwrap().buf_id.unwrap();
+
+        // 1. AML Dialog Builder: `field` + buffer-backed `listbox` + custom `button` + `whenselect`/`whenenter`
+        let lb_bid = app.vm.buffers.create_buf("lb_items");
+        {
+            let b = app.vm.buffers.get_mut(lb_bid).unwrap();
+            b.lines[0].text = "One".into();
+            b.add_line("Two");
+            b.add_line("Three");
+        }
+        app.host.modal_scripted_events.extend([
+            ch_key('B'),
+            ch_key('o'),
+            ch_key('b'),
+            key("<tab>"),   // -> Listbox ("One")
+            key("<down>"),  // -> Listbox ("Two")
+            key("<tab>"),   // -> Button(0) ("Apply")
+            key("<enter>"), // -> submit "Apply"
+        ]);
+        let aml_dlg = format!(
+            r#"
+            object edit
+            function on_sel (val)
+                say "SEL:" + val
+            end
+            function on_ent (btn)
+                say "ENT:" + btn
+            end
+            function run_m31_dlg
+                dialog "M31 Dialog" 50 14
+                field "Name:" 2 2 20 ""
+                listbox 2 4 30 3 {}
+                button "Apply" 10 10 10
+                button "Abort" 24 10 10
+                whenselect "on_sel"
+                whenenter "on_ent"
+                fval = ""
+                lval = ""
+                btn = getdialog (ref fval) (ref lval)
+                return btn + "|" + fval + "|" + lval
+            end
+        "#,
+            lb_bid.as_u32()
+        );
+        app.vm
+            .eval_source("m31_dlg.aml", &aml_dlg, &mut app.host)
+            .unwrap();
+        let dlg_res = app
+            .vm
+            .invoke_on_object("edit", "run_m31_dlg", vec![], &mut app.host)
+            .unwrap()
+            .unwrap()
+            .to_aml_string();
+        assert_eq!(dlg_res, "Apply|Bob|Two");
+        assert!(app.host.messages.iter().any(|m| m == "SEL:Bob"));
+        assert!(app.host.messages.iter().any(|m| m == "ENT:Apply"));
+
+        // 2. Window & menu control directly on `WindowManager`
+        let fmgr_wid = app.open_file_manager(&sub).unwrap();
+        assert_ne!(fmgr_wid, edit_wid);
+        app.host.target_win = Some(edit_wid);
+        let aml_win = r#"
+            object edit
+            function run_m31_win
+                maximize
+                m1 = max?
+                minimize
+                m2 = min?
+                restore
+                m3 = max?
+                m4 = min?
+                tb = toolbar "on"
+                gm = gotomenu "editFile"
+                return (m1 + "") + "|" + (m2 + "") + "|" + (m3 + "") + "|" + (m4 + "") + "|" + (tb + "") + "|" + (gm + "")
+            end
+        "#;
+        app.vm
+            .eval_source("m31_win.aml", aml_win, &mut app.host)
+            .unwrap();
+        let win_res = app
+            .vm
+            .invoke_on_object("edit", "run_m31_win", vec![], &mut app.host)
+            .unwrap()
+            .unwrap()
+            .to_aml_string();
+        assert_eq!(win_res, "1|1|0|0|1|1");
+        assert!(app.host.wm.get(edit_wid).unwrap().has_toolbar);
+        assert!(app.host.wm.active_menu.is_some());
+        app.host.wm.active_menu = None;
+        // Interactive `winlist` modal switch
+        app.host
+            .modal_scripted_events
+            .extend([key("<down>"), key("<enter>")]);
+        let switched = app
+            .vm
+            .eval_source("m31_winlist.aml", "return winlist\n", &mut app.host)
+            .unwrap()
+            .to_int();
+        assert!(switched > 0);
+        assert_eq!(app.host.wm.top_window().unwrap().as_u32() as i32, switched);
+
+        // 3. File Manager bridge (`fgetfile`, `fmark`, `fmark?`, `fsort`, `fgetsort`, `fup`, `fupdate`)
+        app.host.wm.bring_to_front(fmgr_wid);
+        app.sync_fmgr_mirror();
+        let fget = app
+            .vm
+            .invoke_on_object("fmgr", "fgetfile", vec![], &mut app.host)
+            .unwrap()
+            .unwrap()
+            .to_aml_string();
+        assert!(!fget.is_empty());
+        app.vm
+            .invoke_on_object("fmgr", "fmark", vec![AmlValue::Str("a".into())], &mut app.host)
+            .unwrap();
+        app.drain_aml_app_actions();
+        let marked = app
+            .vm
+            .invoke_on_object("fmgr", "fmark?", vec![], &mut app.host)
+            .unwrap()
+            .unwrap()
+            .to_int();
+        assert_eq!(marked, 1);
+        app.vm
+            .invoke_on_object("fmgr", "fsort", vec![AmlValue::Str("s".into())], &mut app.host)
+            .unwrap();
+        app.drain_aml_app_actions();
+        let sort_code = app
+            .vm
+            .invoke_on_object("fmgr", "fgetsort", vec![], &mut app.host)
+            .unwrap()
+            .unwrap()
+            .to_aml_string();
+        assert_eq!(sort_code, "s");
+        assert_eq!(
+            app.fmgr_windows.get(&fmgr_wid).unwrap().sort,
+            crate::fmgr::FmgrSort::Size
+        );
+        app.vm
+            .invoke_on_object("fmgr", "fup", vec![], &mut app.host)
+            .unwrap();
+        app.drain_aml_app_actions();
+        assert_eq!(
+            app.fmgr_windows.get(&fmgr_wid).unwrap().dir,
+            crate::fmgr::clean_display_path(std::fs::canonicalize(&tmp).unwrap_or_else(|_| tmp.clone()))
+        );
+        app.vm
+            .invoke_on_object("fmgr", "fupdate", vec![], &mut app.host)
+            .unwrap();
+        app.drain_aml_app_actions();
+
+        // 4. Key macro bridge (`assignkey`, `savekey`, `erasekey`, `openkey`, `playkey`)
+        app.host.wm.bring_to_front(edit_wid);
+        let key_file = tmp.join("m31.key").to_string_lossy().replace('\\', "/");
+        let aml_key = format!(
+            r#"
+            object edit
+            function run_m31_keys
+                assignkey "<f9>" "HI"
+                s = savekey "{key_file}"
+                erasekey "<f9>"
+                p0 = playkey "<f9>"
+                o = openkey "{key_file}"
+                p1 = playkey "<f9>"
+                return (s + "") + "|" + (p0 + "") + "|" + (o + "") + "|" + (p1 + "")
+            end
+        "#
+        );
+        app.vm
+            .eval_source("m31_keys.aml", &aml_key, &mut app.host)
+            .unwrap();
+        let k_res = app
+            .vm
+            .invoke_on_object("edit", "run_m31_keys", vec![], &mut app.host)
+            .unwrap()
+            .unwrap()
+            .to_aml_string();
+        assert_eq!(k_res, "1|0|1|1");
+        app.drain_aml_app_actions();
+        assert!(
+            app.vm.buffers.get(edit_bid).unwrap().lines[0]
+                .text
+                .contains("HI")
+        );
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
 }

@@ -68,6 +68,21 @@ impl AuroraApp {
                                 f.toggle_focused_check();
                             }
                         }
+                        FormFocus::Listbox => {
+                            if let Some(f) = &mut self.form_dialog {
+                                f.focus = FormFocus::Listbox;
+                            }
+                        }
+                        FormFocus::Button(i) => {
+                            let is_cancel = form.custom_buttons.get(i).is_some_and(|b| {
+                                b.eq_ignore_ascii_case("cancel") || b.eq_ignore_ascii_case("abort")
+                            });
+                            if is_cancel {
+                                self.form_dialog = None;
+                            } else if let Some(f) = self.form_dialog.take() {
+                                self.submit_form_dialog(f);
+                            }
+                        }
                         FormFocus::OkButton => {
                             if let Some(f) = self.form_dialog.take() {
                                 self.submit_form_dialog(f);
@@ -210,6 +225,7 @@ impl AuroraApp {
         }
 
         // Live AML runtime `MOUSE.AML` override dispatch (when no modal dialog/menu is active)
+        self.sync_fmgr_mirror();
         let aml_obj = if self.active_window_kind() == Some(WindowKind::FileManager) {
             "fmgr"
         } else {
@@ -221,6 +237,7 @@ impl AuroraApp {
             if let Err(e) = res {
                 self.set_status(&format!("AML mouse error: {e}"));
             }
+            self.drain_aml_app_actions();
             self.ensure_cursor_visible();
             return;
         }

@@ -512,6 +512,8 @@ impl AuroraApp {
                             hotkey: 'q',
                         },
                     ],
+                    listbox: None,
+                    custom_buttons: Vec::new(),
                     focus: FormFocus::Field(0),
                 };
                 self.form_dialog = Some(f);
